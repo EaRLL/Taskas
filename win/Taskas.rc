@@ -4,7 +4,7 @@
 
 // VERSIONINFO must be declared directly in the .rc: rc.exe ignores this
 // resource when it comes from an included header (.res ends up empty with
-// no diagnostics). version_res.h is kept only as a version-macro include.
+// no diagnostics).
 VS_VERSION_INFO VERSIONINFO
 FILEVERSION    APP_VERSION_MAJOR, APP_VERSION_BUILD, 0, 0
 PRODUCTVERSION APP_VERSION_MAJOR, APP_VERSION_BUILD, 0, 0
@@ -34,11 +34,3 @@ END
 END
 
 IDI_APP_ICON ICON "app.ico"
-
-IDR_ICON_ADD      RCDATA "res\\add.png"
-IDR_ICON_SETTINGS RCDATA "res\\opt.png"
-IDR_ICON_SYNC     RCDATA "res\\sync.png"
-IDR_DROP_PNG      RCDATA "res\\drop.png"
-IDR_STOP_PNG      RCDATA "res\\stop.png"
-IDR_ICON_MINUS    RCDATA "res\\minus.png"
-IDR_ICON_SAVE     RCDATA "res\\save.png"

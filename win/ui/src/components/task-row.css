@@ -38,9 +38,6 @@
         background: var(--taskas-row-red);
     }
 
-        /* Для красных строк ховер должен быть темно-красным (сгенерированным программно) */
-        /* Но так как у нас RowHover теперь вычисляется от RowNormal, 
-   а для красных он не подходит, давайте для красных зададим свой мягкий ховер */
         .task-row.red:hover {
             background-color: var(--taskas-row-red) !important;
             filter: brightness(1.15); /* Красный будет чуть ярче, но не станет серым */
@@ -218,8 +215,7 @@
 
 
 .task-line-text {
-    /* Текст задачи можно выделять и копировать (user-select:none у body
-       раньше это запрещал — «Копировать» из меню не работало). */
+    /* Текст задачи можно выделять и копировать. */
     user-select: text;
     -webkit-user-select: text;
 }
@@ -255,7 +251,6 @@
 .task-list-inner {
     display: flex;
     flex-direction: column;
-    /*gap: 6px;*/
     padding-bottom: 8px;
 }
 

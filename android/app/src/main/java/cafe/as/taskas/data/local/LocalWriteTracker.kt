@@ -5,7 +5,7 @@ import java.util.concurrent.locks.ReentrantLock
 import kotlin.concurrent.withLock
 
 /**
- * Учёт локальных записей для защиты от гонки с синхронизацией (H4).
+ * Учёт локальных записей для защиты от гонки с синхронизацией.
  *
  * - [revision] растёт на каждой успешной записи задач/заметок/папок в SQLite
  *   (в том числе из UI);
@@ -27,9 +27,4 @@ object LocalWriteTracker {
     }
 
     fun current(): Long = revision.get()
-
-    /** Только для unit-тестов, использующих AndroidLocalState вне процесса. */
-    fun resetForTests() {
-        revision.set(0)
-    }
 }

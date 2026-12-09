@@ -6,7 +6,6 @@ declare(strict_types=1);
  * POST /api/files_prepare.php
  * Тело: {"sha256":"...","size":123,"name":"...","mime":"..."}
  * Ответ (файл уже есть у пользователя): {"ok":true,"dedup":true,"code":"0427"}
- * (32-hex file_id в ответах больше нет — решение владельца «32hex не нужен нигде»)
  * Ответ (нужна загрузка):              {"ok":true,"dedup":false,"upload_id":"...",
  *                                        "chunk_size":4194304,"next_offset":0}
  *
@@ -62,7 +61,7 @@ json_endpoint('POST', static function (): void {
     if ($existing !== false && blob_exists($sha)) {
         $existingId = (string) $existing['id'];
         $existingCode = is_string($existing['short_code'] ?? null) ? (string) $existing['short_code'] : null;
-        // N-01: блокируем счётчик ДО назначения кода (short_code_ensure сам
+        // Блокируем счётчик ДО назначения кода (short_code_ensure сам
         // берёт строку FOR UPDATE и не перезаписывает уже назначенный код).
         // Заодно продлеваем «последнее использование» — ретеншен считает срок
         // по updated_at, чтобы повторно загруженный файл не сгорал от первой загрузки.
@@ -80,7 +79,7 @@ json_endpoint('POST', static function (): void {
     check_quota($pdo, $userId, $size);
 
     // Уборка брошенных загрузок — детерминированно (не чаще раза в минуту),
-    // затем проверка общего потолка объёма tmp (SRV-03).
+    // затем проверка общего потолка объёма tmp.
     cleanup_stale_uploads_throttled();
     check_upload_tmp_capacity();
 

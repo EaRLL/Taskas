@@ -13,7 +13,6 @@ declare(strict_types=1);
  */
 
 require_once dirname(__DIR__) . '/lib/json.php';
-require_once dirname(__DIR__) . '/lib/db.php';
 require_once dirname(__DIR__) . '/lib/auth.php';
 require_once dirname(__DIR__) . '/lib/files.php';
 
@@ -71,7 +70,7 @@ json_endpoint('POST', static function (): void {
         }
         $data = $raw;
     } else {
-        // SRV-14: в raw-режиме размер ограничен только post_max_size (40 МиБ),
+        // В raw-режиме размер ограничен только post_max_size (40 МиБ),
         // поэтому проверяем Content-Length ДО чтения тела в память.
         $declaredLength = (int) ($_SERVER['CONTENT_LENGTH'] ?? 0);
         if ($declaredLength > FILE_CHUNK_SIZE * 2) {

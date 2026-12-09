@@ -67,8 +67,6 @@ export interface RenderedMarkdownProps {
 }
 
 export const RenderedMarkdown: React.FC<RenderedMarkdownProps>=({text}) => {
-    // Раньше markdown рендерился и санитайзился на КАЖДОМ рендере родителя
-    // (в т.ч. при вводе в поиске и каждом TASKS_UPDATED на больших заметках).
     const html=useMemo(() => renderMarkdownToHtml(text||''),[text]);
     return (
         <div

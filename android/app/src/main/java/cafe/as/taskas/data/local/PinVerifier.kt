@@ -37,7 +37,7 @@ object PinVerifier {
         data object Invalid : Result
     }
 
-    /** Число итераций из настроек с валидацией, как в `AppSettings.cpp:254-257`. */
+    /** Число итераций из настроек с валидацией, как в `AppSettings.cpp`. */
     fun iterations(settings: SystemSettings): Int =
         settings.pinIterations.takeIf { it in PinCrypto.MIN_ITERATIONS..PinCrypto.MAX_ITERATIONS }
             ?: PinCrypto.DEFAULT_ITERATIONS
@@ -62,8 +62,7 @@ object PinVerifier {
 
     /**
      * @param countFailure `true` для явной попытки входа (нажатие «✓»):
-     *   только она увеличивает счётчик неудач. В текущей реализации все вызовы
-     *   из UI используют explicit=true; параметр оставлен для совместимости.
+     *   только она увеличивает счётчик неудач.
      * @param nowMs текущее время (параметр для тестов).
      */
     fun verify(

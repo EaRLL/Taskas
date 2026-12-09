@@ -3,7 +3,6 @@ package cafe.`as`.taskas.data.local
 import android.content.Context
 import android.util.Log
 import cafe.`as`.taskas.data.model.AppSettings
-import cafe.`as`.taskas.data.model.ServerSettings
 
 /**
  * Настройки приложения в таблице `settings(key, value)` SQLite.
@@ -39,25 +38,4 @@ object SettingsStore {
             false
         }
     }
-
-    /** Есть ли уже сохранённые настройки (используется диагностикой/тестами). */
-    fun exists(context: Context): Boolean = try {
-        SettingsDao(db(context).readableDatabase).count() > 0
-    } catch (e: Exception) {
-        false
-    }
-
-    /**
-     * Сменить адрес/логин сервера — это потенциально другой аккаунт:
-     * сбрасываем base_rev, чтобы следующий синк сделал полную сверку.
-     */
-    fun resetServerIdentity(context: Context) {
-        SyncStateStore.resetBaseRev(context)
-    }
-
-    /** Удобный хелпер: режим синхронизации только 0/2 (1 → 0). */
-    fun syncMode(settings: AppSettings): Int = SettingsCodec.normalizeSync(settings.system.sync)
-
-    fun isServerConfigured(settings: AppSettings): Boolean =
-        ServerSettings.isConfigured(settings)
 }

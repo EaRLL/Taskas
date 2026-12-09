@@ -29,7 +29,7 @@ namespace AppPaths {
     std::wstring SettingsPath();
 
     // Копия файла рядом с меткой времени: <path>.bad-ГГГГММДД-ЧЧММСС.
-    // Нужна, когда файл существует, но не прочитан/не разобран (H2, t34).
+    // Нужна, когда файл существует, но не прочитан/не разобран.
     // outBackupName (необязательный) — имя созданной копии для сообщения UI.
     bool BackupFileWithDate(const std::wstring& pathW,
         std::wstring* outBackupName = nullptr);

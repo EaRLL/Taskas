@@ -6,8 +6,7 @@ import android.util.Log
 /**
  * Служебное состояние синхронизации в таблице `sync_state`.
  *
- * `base_rev` — ревизия последней успешной синхронизации (раньше лежала в
- * `settings.server.lastRev` и в `settings.json`). Служебные флаги:
+ * `base_rev` — ревизия последней успешной синхронизации. Служебные флаги:
  * - [KEY_INITIAL_PUSH_QUEUED] — разовый полный push уже поставлен в outbox;
  * - [KEY_MIGRATION_STATUS] — итог миграции JSON → SQLite для диагностики.
  */
@@ -21,7 +20,7 @@ object SyncStateStore {
 
     private fun db(context: Context): TaskasDatabase = TaskasDatabase.get(context)
 
-    /** `base_rev` строкой, как раньше в `server.lastRev`; пусто — синка ещё не было. */
+    /** `base_rev` строкой, как в `server.lastRev`; пусто — синка ещё не было. */
     fun getBaseRev(context: Context): String = try {
         SyncStateDao(db(context).readableDatabase).get(KEY_BASE_REV)
     } catch (e: Exception) {

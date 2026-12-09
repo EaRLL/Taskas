@@ -12,8 +12,7 @@
 // Миграция: tasks_local.json / notes_local.json / config\settings.json
 // читаются РОВНО ОДИН РАЗ при первом запуске новой версии. После успешного
 // импорта рядом остаётся резервная копия, а оригиналы не удаляются.
-// Повреждённый JSON не удаляется: копия .bad-<дата> + блокировка записи
-// (SAFE-01), как и в прежней версии на файлах.
+// Повреждённый JSON не удаляется: копия .bad-<дата> + блокировка записи.
 #define NOMINMAX
 #include "SqlStore.h"
 
@@ -50,7 +49,7 @@ namespace {
     bool g_ready = false;
     bool g_justMigrated = false;
 
-    // SAFE-01: JSON существовал, но не разобран — запись блокируем.
+    // JSON существовал, но не разобран — запись блокируем.
     bool g_settingsLoadFailed = false;
     bool g_tasksLoadFailed = false;
     std::wstring g_tasksLoadBackup;
@@ -1266,7 +1265,7 @@ namespace SqlStore {
         OutputDebugStringW((L"[SqlStore] БД: " + g_dbPath + L"\n").c_str());
 
         // Разовая миграция JSON. Ошибка отдельного файла не роняет БД:
-        // соответствующий раздел просто блокируется (SAFE-01).
+        // соответствующий раздел просто блокируется.
         ImportSettingsFromJson();
         ImportTasksFromJson();
         ImportNotesFromJson();
@@ -1297,7 +1296,6 @@ namespace SqlStore {
     }
 
     bool IsReady() { return g_ready; }
-    std::wstring DbPath() { return g_dbPath; }
     std::wstring LastError() { return g_lastError; }
     bool JustMigrated() { return g_justMigrated; }
 
@@ -1684,22 +1682,6 @@ namespace SqlStore {
         return true;
     }
 
-    bool SettingsSet(const std::wstring& key, const std::wstring& value) {
-        std::lock_guard<std::recursive_mutex> lk(g_mutex);
-        if (!g_ready || key.empty()) return false;
-        Stmt st;
-        if (!st.Prepare(L"INSERT OR REPLACE INTO settings(key,value)"
-            L" VALUES(?1,?2)"))
-            return false;
-        BindText(st.get(), 1, key);
-        BindText(st.get(), 2, value);
-        if (sqlite3_step(st.get()) != SQLITE_DONE) {
-            SetErrorDb(L"upsert settings");
-            return false;
-        }
-        return true;
-    }
-
     bool SettingsSetMany(
         const std::vector<std::pair<std::wstring, std::wstring>>& kv)
     {
@@ -1724,21 +1706,6 @@ namespace SqlStore {
             }
         }
         return tx.Commit();
-    }
-
-    bool SettingsLoadAll(
-        std::vector<std::pair<std::wstring, std::wstring>>& out)
-    {
-        std::lock_guard<std::recursive_mutex> lk(g_mutex);
-        out.clear();
-        if (!g_ready) return false;
-        Stmt st;
-        if (!st.Prepare(L"SELECT key,value FROM settings")) return false;
-        int rc;
-        while ((rc = sqlite3_step(st.get())) == SQLITE_ROW) {
-            out.emplace_back(ColumnW(st.get(), 0), ColumnW(st.get(), 1));
-        }
-        return rc == SQLITE_DONE;
     }
 
     bool SyncStateGet(const std::wstring& key, std::wstring& outValue) {
@@ -1818,14 +1785,6 @@ namespace SqlStore {
         return sqlite3_step(st.get()) == SQLITE_DONE;
     }
 
-    bool OutboxClear() {
-        std::lock_guard<std::recursive_mutex> lk(g_mutex);
-        if (!g_ready) return false;
-        Stmt st;
-        if (!st.Prepare(L"DELETE FROM outbox")) return false;
-        return sqlite3_step(st.get()) == SQLITE_DONE;
-    }
-
     bool OutboxLoad(std::vector<SqlOutboxRow>& out) {
         std::lock_guard<std::recursive_mutex> lk(g_mutex);
         out.clear();
@@ -1846,7 +1805,7 @@ namespace SqlStore {
     }
 
     // =============================================================
-    // SAFE-01
+    // Повреждённый JSON при миграции
     // =============================================================
     bool TasksLoadFailed(std::wstring& outMessage, std::wstring& outBackupName) {
         outMessage.clear();

@@ -6,7 +6,7 @@ declare(strict_types=1);
  * lib/json.php — JSON-ответы, разбор тела запроса, единый обработчик ошибок API.
  *
  * Правила:
- *   * любой ответ API — JSON (кроме /admin/ и files_get.php);
+ *   * любой ответ API — JSON (кроме /panel/ и files_get.php);
  *   * ошибки: {"error":{"code":"...","message":"..."}};
  *   * клиенту не уходят детали исключений — только общий текст,
  *     подробности пишутся в error_log.

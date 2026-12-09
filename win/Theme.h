@@ -117,7 +117,7 @@ extern const int TEXT_LEFT;
 extern const int DUE_RIGHT_PAD;
 
 // =============================================================
-// Манифест полей темы (ранее — ThemeFields.h).
+// Манифест полей темы.
 // Из него генерируются ApplyActive (ThemeStore), ColorsJson (IpcHandlers),
 // CSS-переменные (NativeNoteWindow) и THEME-сообщение для React.
 //

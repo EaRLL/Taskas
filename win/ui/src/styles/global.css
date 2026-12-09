@@ -147,7 +147,7 @@ button:focus:not(:focus-visible),
     pointer-events: auto;
 }
 
-/* SAFE-01 (t40): постоянный баннер «локальные данные не загружены». */
+/* Постоянный баннер «локальные данные не загружены». */
 .app-alerts-safe {
     padding-top: 8px;
 }
@@ -199,10 +199,6 @@ button:focus:not(:focus-visible),
     border-bottom: 1px solid var(--taskas-border); /* Линия под всеми вкладками */
     position: relative;
     z-index: 10;
-}
-
-.top-tabs-spacer {
-    flex: 1 1 auto;
 }
 
 .top-tab {
@@ -328,33 +324,32 @@ button:focus:not(:focus-visible),
 
 
 
-.tag-chip, .dlg-tag-chip {
+.dlg-tag-chip {
     text-decoration: none !important;
 }
 
-.tag-chip.hashtag, .dlg-tag-chip.hashtag {
+.dlg-tag-chip.hashtag {
     border-color: var(--taskas-accent);
     color: var(--taskas-accent);
 }
 
-    .tag-chip.hashtag:hover, .dlg-tag-chip.hashtag:hover {
+    .dlg-tag-chip.hashtag:hover {
         background: var(--taskas-accent);
         color: var(--taskas-accent-normal-text);
     }
 
-    .label, .tag-chip.label, .dlg-tag-chip.label {
+    .label, .dlg-tag-chip.label {
         border-color: var(--taskas-label-border);
         color: var(--taskas-label-text);
     }
 
-        .label:hover, .tag-chip.label:hover, .dlg-tag-chip.label:hover {
+        .label:hover, .dlg-tag-chip.label:hover {
             background: var(--taskas-label-bg-hover);
             color: var(--taskas-label-text);
         }
 
 /* =============================================================
-   Markdown-просмотр (заметки). Раньше стилей не было вообще:
-   таблицы/цитаты/код рендерились «голым» браузерным CSS.
+   Markdown-просмотр (заметки)
    ============================================================= */
 .markdown-body {
     line-height: 1.55;

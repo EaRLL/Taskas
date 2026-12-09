@@ -2,7 +2,7 @@
 //
 // Тема — это CSS-файл (themes/*.css). C++ присылает его текст в
 // SETTINGS/THEME; здесь он вставляется в <style id="taskas-theme"> ПОСЛЕ
-// бандла стилей. Inline-переменные больше не используются, иначе они
+// бандла стилей. Inline-переменные не используются, иначе они
 // перебивали бы CSS темы.
 import React,{useEffect} from 'react';
 import {sendMessage,onMessage} from '../ipc';

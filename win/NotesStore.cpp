@@ -74,11 +74,6 @@ static Note* FindNote(std::vector<Note>& v, const std::wstring& id) {
     for (auto& n : v) if (n.id == id) return &n;
     return nullptr;
 }
-static const Note* FindNote(const std::vector<Note>& v, const std::wstring& id) {
-    for (const auto& n : v) if (n.id == id) return &n;
-    return nullptr;
-}
-
 bool NotesStore_LoadLocal() {
     g_notes.clear();
     g_noteFolders.clear();

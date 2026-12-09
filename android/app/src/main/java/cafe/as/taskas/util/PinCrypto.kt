@@ -6,7 +6,7 @@ import javax.crypto.SecretKeyFactory
 import javax.crypto.spec.PBEKeySpec
 
 /**
- * Криптография PIN-кода — совместимая с десктопной версией 4.723.
+ * Криптография PIN-кода — совместимая с десктопной версией.
  *
  * Десктоп использует PBKDF2-HMAC-SHA256 через Windows CNG (`Sha256.cpp:132-155`):
  * 100 000 итераций по умолчанию, соль 16 байт, результат и соль хранятся
@@ -23,7 +23,7 @@ object PinCrypto {
 
     const val DEFAULT_ITERATIONS = 100_000
 
-    /** Диапазон, который валидирует десктоп (`AppSettings.cpp:254-257`). */
+    /** Диапазон, который валидирует десктоп (`AppSettings.cpp`). */
     const val MIN_ITERATIONS = 10_000
     const val MAX_ITERATIONS = 10_000_000
 

@@ -10,7 +10,6 @@ package cafe.`as`.taskas.ai
 internal object CommandTemplateLearner {
 
     private val WORD = Regex("""[\p{L}\p{N}_]+""")
-    private val PUNCT_END = Regex("""[\s,;:.!?]+$""")
     private val TEMPORAL_SLOT = Regex("""\{(?:date|time|duration)\}""")
     private val REMINDER_WORD = Regex("""напомн|забудь|забыть""")
 

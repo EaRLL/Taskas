@@ -38,14 +38,14 @@ export interface NoteSaveResultPayload {
     ok: boolean;
     id: string;
     error?: string;
-    cloudPending?: boolean;   // NEW
-    /** t24: текст не изменился — C++ не двигал modified/rev. */
+    cloudPending?: boolean;
+    /** Текст не изменился — C++ не двигал modified/rev. */
     unchanged?: boolean;
-    /** t24: актуальное поколение заметки после операции. */
+    /** Актуальное поколение заметки после операции. */
     modified?: string;
-    /** SAFE-01 (t43): notes_local.json не загружен — запись заблокирована. */
+    /** notes_local.json не загружен — запись заблокирована. */
     dataLoadError?: boolean;
-    /** SAFE-01: путь резервной копии, если C++ его передал отдельно. */
+    /** Путь резервной копии, если C++ его передал отдельно. */
     backupPath?: string;
 }
 
@@ -67,13 +67,13 @@ export interface SyncStatusPayload {
     lastSyncHms?: string;
     stageCur?: number;
     stageTotal?: number;
-    /** SAFE-01 (t40): флаги незагруженных локальных JSON. */
+    /** Флаги незагруженных локальных JSON. */
     dataLoadError?: DataLoadErrorFlags;
-    /** SAFE-01 (t40): готовый текст для статус-бара/баннера. */
+    /** Готовый текст для статус-бара/баннера. */
     dataLoadErrorText?: string;
 }
 
-/** SAFE-01 (t40): секции локальных данных, которые не удалось прочитать. */
+/** Секции локальных данных, которые не удалось прочитать. */
 export interface DataLoadErrorSection {
     failed?: boolean;
     message?: string;
@@ -87,7 +87,7 @@ export interface DataLoadErrorPayload {
 }
 
 /**
- * Флаги SAFE-01 в SETTINGS/SYNC_STATUS. Все поля необязательны: старые
+ * Флаги незагруженных локальных JSON в SETTINGS/SYNC_STATUS. Все поля необязательны: старые
  * сборки C++ их не присылают, и UI должен работать как раньше.
  */
 export interface DataLoadErrorFlags {
@@ -124,7 +124,7 @@ export interface SettingsPayload {
     colors: ThemeColors;
     /** CSS активной темы (themes/*.css), вставляется в <style id="taskas-theme">. */
     css?: string;
-    /** SAFE-01 (t40): флаги незагруженных локальных JSON. */
+    /** Флаги незагруженных локальных JSON. */
     dataLoadError?: DataLoadErrorFlags;
     dataLoadErrorText?: string;
 }
@@ -139,12 +139,12 @@ export interface NoteTextPayload {
     text: string;
     /** Полный путь папки заметки для шапки; "" — без папки. */
     folderPath?: string;
-    /** t24: поколение заметки (для сверки без передачи текста). */
+    /** Поколение заметки (для сверки без передачи текста). */
     modified?: string;
-    /** SAFE-01 (t43): notes_local.json не загружен — окно только для чтения. */
+    /** notes_local.json не загружен — окно только для чтения. */
     dataLoadError?: boolean;
     error?: string;
-    /** SAFE-01: путь резервной копии, если C++ его передал отдельно. */
+    /** Путь резервной копии, если C++ его передал отдельно. */
     backupPath?: string;
 }
 export interface PickedFilePayload {ok: boolean; path: string; name: string;}
@@ -159,9 +159,9 @@ export interface UploadDonePayload {
      * Поле `md5` — хеш ИМЕНИ файла на Диске, не содержимого.
      */
     contentMd5?: string;
-    /** t34: машинный код ошибки сервера (`codes_exhausted`, `quota_exceeded`...). */
+    /** Машинный код ошибки сервера (`codes_exhausted`, `quota_exceeded`...). */
     errorCode?: string;
-    /** t34: файл уже был на сервере (dedup), code/opId прежние. */
+    /** Файл уже был на сервере (dedup), code/opId прежние. */
     dedup?: boolean;
 }
 export interface DownloadDonePayload {
@@ -169,52 +169,14 @@ export interface DownloadDonePayload {
     /** Пользователь закрыл/отменил диалог сохранения (или скачивание). */
     canceled?: boolean;
     /**
-     * t34: подтверждена ли целостность скачанного файла.
+     * Подтверждена ли целостность скачанного файла.
      * undefined — поле ещё не пришло (старый C++): статус «не проверено»,
      * проверку НЕ обещаем.
      */
     checksumVerified?: boolean;
-    /** t34: машинный код ошибки сервера (`file_not_found`, `quota_exceeded`...). */
+    /** Машинный код ошибки сервера (`file_not_found`, `quota_exceeded`...). */
     errorCode?: string;
 }
-
-export type ClientMessage=
-    |{type: 'OPEN_NOTE_WINDOW'; payload: {id: string; title: string}}
-    |{type: 'GET_TASKS'}
-    |{type: 'SAVE_TASK'; payload: {task: Task}}
-    |{type: 'DELETE_TASK'; payload: {id: string}}
-    |{type: 'GET_SETTINGS'}
-    |{type: 'SAVE_SETTINGS'; payload: Partial<SettingsPayload>}
-    |{type: 'GET_TAGS_FOR_DIALOG'}
-    |{type: 'GET_NOTES'}
-    |{type: 'GET_NOTE_TEXT'; payload: {id: string}}
-    |{type: 'SAVE_NOTE_TEXT'; payload: {id: string; title: string; text: string}}
-    |{type: 'CREATE_NOTE'; payload: {title: string; folderId?: string}}
-    |{type: 'DELETE_NOTE'; payload: {id: string}}
-    |{type: 'MOVE_NOTE'; payload: {id: string; folderId: string}}
-    |{type: 'CREATE_FOLDER'; payload: {name: string; color: string; parentId: string}}
-    |{type: 'RENAME_FOLDER'; payload: {id: string; name?: string; color?: string}}
-    |{type: 'MOVE_FOLDER'; payload: {id: string; parentId: string}}
-    |{type: 'DELETE_FOLDER'; payload: {id: string; mode: 'delete_notes'|'move_up'}}
-    |{type: 'WINDOW_MINIMIZE'}
-    |{type: 'WINDOW_TOGGLE_MAXIMIZE'}
-    |{type: 'WINDOW_CLOSE'}
-    |{type: 'WINDOW_DRAG'}
-    |{type: 'WINDOW_GET_STATE'}
-    |{type: 'NOTE_WINDOW_MINIMIZE'}
-    |{type: 'NOTE_WINDOW_TOGGLE_MAXIMIZE'}
-    |{type: 'NOTE_WINDOW_CLOSE'}
-    |{type: 'NOTE_WINDOW_DRAG'}
-    |{type: 'NOTE_WINDOW_GET_STATE'}
-    |{type: 'PICK_FILE'}
-    |{type: 'UPLOAD_FILE'; payload: {path: string; originalName: string}}
-    |{type: 'DOWNLOAD_FILE'; payload: {opId: string}}
-    |{type: 'CANCEL_UPLOAD'}
-    |{type: 'CANCEL_DOWNLOAD'}
-    |{type: 'COPY_QR_IMAGE'; payload: {dataUrl: string}}
-    |{type: 'GET_SYNC_STATUS'}
-    |{type: 'MANUAL_SYNC'}
-    |{type: 'SERVER_TEST'};
 
 export interface ErrorPayload {
     message: string;
@@ -231,7 +193,7 @@ export interface MarkdownAsset {
     error?: string;
 }
 
-/** SAFE-01 (t46): список заметок может прийти с причиной блокировки. */
+/** Список заметок может прийти с причиной блокировки. */
 export interface NotesListPayload {
     notes: Note[];
     folders?: NoteFolder[];
@@ -240,34 +202,7 @@ export interface NotesListPayload {
     backupPath?: string;
 }
 
-export type ServerMessage=
-    |{type: 'TASKS'; payload: {tasks: Task[]}}
-    |{type: 'TASKS_UPDATED'; payload: {tasks: Task[]}}
-    |{type: 'SETTINGS'; payload: SettingsPayload}
-    |{type: 'THEME'; payload: {colors: ThemeColors; css?: string}}
-    |{type: 'SYNC_STATUS'; payload: SyncStatusPayload}
-    |{type: 'WINDOW_STATE'; payload: {maximized: boolean}}
-|{type: 'NOTE_WINDOW_STATE'; payload: NoteWindowStatePayload}
-    |{type: 'TAGS_FOR_DIALOG'; payload: TagCountPayload}
-    |{type: 'NOTES'; payload: NotesListPayload}
-    |{type: 'NOTES_UPDATED'; payload: NotesListPayload}
-    |{type: 'NOTE_TEXT'; payload: NoteTextPayload}
-    |{type: 'PICKED_FILE'; payload: PickedFilePayload}
-    |{type: 'UPLOAD_PROGRESS'; payload: ProgressPayload}
-    |{type: 'UPLOAD_DONE'; payload: UploadDonePayload}
-    |{type: 'DOWNLOAD_PROGRESS'; payload: ProgressPayload}
-    |{type: 'DOWNLOAD_DONE'; payload: DownloadDonePayload}
-    |{type: 'COPY_QR_IMAGE_RESULT'; payload: {ok: boolean}}
-    |{type: 'MARKDOWN_EXTRAS'; payload: {css: MarkdownAsset[]; js: MarkdownAsset[]}}
-    |{type: 'SERVER_TEST_RESULT'; payload: {ok: boolean; message: string; httpStatus?: number}}
-    // Окно заметки закрывается нативно: C++ просит срочно прислать
-    // несохранённый текст (ждёт SAVE_NOTE_TEXT ~400 мс, затем закрывает окно).
-    |{type: 'FLUSH_NOTE'}
-    // SAFE-01 (t40): локальные JSON повреждены — запись заблокирована.
-    |{type: 'DATA_LOAD_ERROR'; payload: DataLoadErrorPayload}
-    |{type: 'ERROR'; payload: ErrorPayload};
-
-// guards (те же, что были)
+// guards
 export function isTASKS(msg: unknown): msg is {type: 'TASKS'; payload: {tasks: Task[]}} {
     return typeof msg==='object'&&msg!==null&&
         (msg as {type?: string}).type==='TASKS'&&
@@ -378,7 +313,7 @@ export function isFLUSH_NOTE(msg: unknown): msg is {type: 'FLUSH_NOTE'} {
         (msg as {type?: string}).type==='FLUSH_NOTE';
 }
 
-/** SAFE-01 (t40): сообщение о незагруженных локальных данных. */
+/** Сообщение о незагруженных локальных данных. */
 export function isDATA_LOAD_ERROR(msg: unknown): msg is {type: 'DATA_LOAD_ERROR'; payload: DataLoadErrorPayload} {
     if(typeof msg!=='object'||msg===null) return false;
     const m=msg as {type?: string; payload?: unknown};

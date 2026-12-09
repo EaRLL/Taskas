@@ -26,10 +26,6 @@ internal class SettingsDao(private val db: SQLiteDatabase) {
             db.insertOrThrow("settings", null, content)
         }
     }
-
-    fun count(): Int = db.rawQuery("SELECT COUNT(*) FROM settings", null).use {
-        if (it.moveToFirst()) it.getInt(0) else 0
-    }
 }
 
 /** SQL-доступ к `sync_state` (base_rev и служебные флаги миграции). */

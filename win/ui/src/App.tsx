@@ -32,7 +32,7 @@ const SYNC_STUCK_MS=120000;
 // ---------- Пользовательские JS-ошибки и баннер ----------
 type ScriptIssue={name: string; message: string};
 
-// Текст постоянного баннера SAFE-01: сообщение C++ + резервная копия +
+// Текст постоянного баннера: сообщение C++ + резервная копия +
 // просьба перезапустить приложение. Дубли не добавляем.
 function dataLoadBannerText(err: DataLoadSectionError): string {
     const parts=[err.message];
@@ -45,7 +45,7 @@ function dataLoadBannerText(err: DataLoadSectionError): string {
     return parts.join(' ');
 }
 
-// SAFE-01 (t46/t47): fallback-окно заметки может получить ошибку загрузки
+// fallback-окно заметки может получить ошибку загрузки
 // ещё до IPC — из window.__taskas_note_load_error (BuildFullHtml).
 interface EmbeddedNoteLoadError {
     message?: string;
@@ -73,7 +73,7 @@ function noteBlockedText(message?: string, backupPath?: string): string|null {
 
 const StandaloneNoteWindow: React.FC<{noteId: string}>=({noteId}) => {
     const {notes,loading,loadError}=useNotes();
-    // SAFE-01: если SETTINGS/SYNC_STATUS уже принесли флаг notes, тоже
+    // Если SETTINGS/SYNC_STATUS уже принесли флаг notes, тоже
     // показываем причину (fallback, если embedded-переменной нет).
     const {notes: dataLoadNotes}=useDataLoad();
     // Если список заметок не пришёл вовсе, не показываем вечное «Загрузка...».
@@ -89,9 +89,9 @@ const StandaloneNoteWindow: React.FC<{noteId: string}>=({noteId}) => {
         embedded?.backupPath??loadError?.backupPath??dataLoadNotes?.backupPath
     );
 
-    // t47: если заметки нет в списке и флагов нет, уточняем у C++ через
+    // Если заметки нет в списке и флагов нет, уточняем у C++ через
     // GET_NOTE_TEXT — при повреждённом notes_local.json ответ несёт
-    // dataLoadError/error (t46), а не «заметка удалена».
+    // dataLoadError/error, а не «заметка удалена».
     const note=notes.find((n) => n.id===noteId);
     const [probeBlocked,setProbeBlocked]=useState<string|null>(null);
     const [probeDone,setProbeDone]=useState(false);
@@ -118,7 +118,7 @@ const StandaloneNoteWindow: React.FC<{noteId: string}>=({noteId}) => {
 
     const effectiveBlocked=blockedMessage??probeBlocked;
 
-    // SAFE-01 (t46): notes_local.json повреждён — вместо «Заметка не найдена»
+    // notes_local.json повреждён — вместо «Заметка не найдена»
     // постоянный баннер и read-only-состояние (редактора нет вовсе).
     if(effectiveBlocked) {
         return (
@@ -283,7 +283,7 @@ const AppInner: React.FC=() => {
     const [tab,setTab]=useState<Tab>('tasks');
     const [taskFilter,setTaskFilter]=useState<TaskFilterType>('all');
     const {tasks,setSearchQuery}=useTasks();
-    // SAFE-01 (t40): повреждённые локальные JSON блокируют запись.
+    // Повреждённые локальные JSON блокируют запись.
     const {tasks: tasksLoadError,notes: notesLoadError,tasksBlocked,notesBlocked}=useDataLoad();
 
     const [showAdd,setShowAdd]=useState(false);
@@ -330,7 +330,7 @@ const AppInner: React.FC=() => {
 
     // Блокируем действия только пока синхронизация «живая».
     const uiLocked=isSyncing&&!syncStuck;
-    // SAFE-01: ошибка загрузки данных блокирует запись даже без синхронизации.
+    // Ошибка загрузки данных блокирует запись даже без синхронизации.
     const taskWriteLocked=uiLocked||tasksBlocked;
     const notesWriteLocked=uiLocked||notesBlocked;
     const taskWriteLockedRef=useRef(false);
@@ -341,7 +341,7 @@ const AppInner: React.FC=() => {
             __taskas_openEditTask?: (id: string) => void;
         };
         w.__taskas_openEditTask=(id: string) => {
-            // SAFE-01: из календаря/строки нельзя открыть редактор, пока
+            // Из календаря/строки нельзя открыть редактор, пока
             // данные не загружены (запись всё равно заблокирована в C++).
             if(taskWriteLockedRef.current) return;
             setEditingTaskId(id);

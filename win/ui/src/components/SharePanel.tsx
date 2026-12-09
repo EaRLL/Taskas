@@ -7,18 +7,16 @@ import Modal from './dialogs/Modal';
 import './share.css';
 
 // Во ВСЕХ режимах «Обмен» использует один короткий код — 4 цифры
-// (t25/t26: сервер Taskas отдаёт код как opId).
-// Раньше в серверном режиме был 32-hex file_id, из-за чего формат поля
-// «Скачать» зависел от режима; теперь код единый.
+// (сервер Taskas отдаёт код как opId).
 const CODE_LENGTH=4;
 
-// t26/t34: единственный пользовательский идентификатор — 4-значный код.
+// Единственный пользовательский идентификатор — 4-значный код.
 // 32-hex file_id в UI не показываем и QR с ним не строим.
 function isShortCode(value: string|undefined|null): boolean {
     return !!value&&/^\d{4}$/.test(value);
 }
 
-// t34: машинные коды ошибок сервера важнее текста C++ (который может
+// Машинные коды ошибок сервера важнее текста C++ (который может
 // описывать 507 как «квоту» и т.п.). Если поля нет — показываем текст C++.
 function fileErrorText(error: string|undefined, errorCode: string|undefined): string {
     switch(errorCode) {
@@ -45,7 +43,7 @@ function fileErrorText(error: string|undefined, errorCode: string|undefined): st
     }
 }
 
-// Куда реально уходят файлы «Обмена» (см. t14/t25):
+// Куда реально уходят файлы «Обмена»:
 //   server — собственный сервер Taskas;
 //   offline — обмена нет: доступен только при настроенном сервере;
 //   unknown — SETTINGS ещё не пришли, показываем нейтральные тексты.
@@ -116,7 +114,7 @@ const SharePanel: React.FC=() => {
         syncMode===0? 'offline':'unknown';
     const texts=SHARE_TEXTS[mode];
 
-    // Оффлайн: «Обмен» полностью заблокирован (H3/UI-01) — и в UI, и в C++.
+    // Оффлайн: «Обмен» полностью заблокирован — и в UI, и в C++.
     const exchangeBlocked=mode==='offline';
 
     const uploadCodeValid=!!uploadResult&&uploadResult.ok&&isShortCode(uploadResult.opId);
@@ -422,7 +420,7 @@ const SharePanel: React.FC=() => {
 };
 
 // Рисуем «Ночь» вручную: органические модули + квадратные глаза + знак Taskas.
-// Матрица — настоящий QR с коррекцией H; 400px — ровно x2 от прежних 200px.
+// Матрица — настоящий QR с коррекцией H.
 function drawUploadQr(canvas: HTMLCanvasElement,payload: string) {
     const cssSize=400;
     const dpr=Math.max(1,Math.min(3,window.devicePixelRatio||1));

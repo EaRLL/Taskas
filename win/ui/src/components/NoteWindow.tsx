@@ -38,9 +38,9 @@ type SyncState='idle'|'pending'|'synced'|'failed';
 // Общий счётчик z-index: клик по окну поднимает его поверх остальных.
 let topZ=100;
 
-// SAFE-01 (t43): текст ошибки для окна заметки. Приходит в NOTE_TEXT /
-// NOTE_SAVE_RESULT; путь копии обычно уже в тексте C++, отдельное поле —
-// на будущее. Возвращает null, если это обычный ответ без ошибки.
+// Текст ошибки для окна заметки. Приходит в NOTE_TEXT /
+// NOTE_SAVE_RESULT; путь копии обычно уже в тексте C++. Возвращает null,
+// если это обычный ответ без ошибки.
 function noteBlockedText(payload: {
     error?: string;
     dataLoadError?: boolean;
@@ -99,7 +99,7 @@ const NoteWindow: React.FC<Props>=({
     const [saveError,setSaveError]=useState<string|null>(null);
     const [dirty,setDirty]=useState(false);
     const [loadError,setLoadError]=useState<string|null>(null);
-    // SAFE-01 (t43): notes_local.json повреждён — окно только для чтения.
+    // notes_local.json повреждён — окно только для чтения.
     const [dataLoadError,setDataLoadError]=useState<string|null>(null);
     const readOnly=!!dataLoadError;
     const readOnlyRef=useRef(false);
@@ -262,7 +262,7 @@ const NoteWindow: React.FC<Props>=({
         const g=saveGuardRef.current;
         if(g.disabled||g.loading||g.loadError||g.dataLoadError) return;
         // Неизменённый текст сохранять нельзя: C++ обновит modified/rev,
-        // и заметка «помолодеет» без правок (HIGH из E2E), а при stale-тексте
+        // и заметка «помолодеет» без правок, а при stale-тексте
         // это ещё и перезапишет чужую версию.
         if(saveText===originalRef.current) return;
         sentQueueRef.current.push(saveText);
@@ -305,7 +305,7 @@ const NoteWindow: React.FC<Props>=({
                 // C++ присылает полный путь папки: в отдельном окне заметки
                 // список папок (GET_NOTES) не содержит folders.
                 setFolderPath(msg.payload.folderPath??'');
-                // SAFE-01 (t43): notes_local.json не загружен — показываем
+                // notes_local.json не загружен — показываем
                 // постоянный баннер, поле только для чтения, сохранять нельзя.
                 const blocked=noteBlockedText(msg.payload);
                 if(blocked) {
@@ -384,7 +384,7 @@ const NoteWindow: React.FC<Props>=({
                 setLoadError(null);
                 setDirtyBoth(false);
             } else if(isNOTE_SAVE_RESULT(msg)&&msg.payload.id===note.id) {
-                // SAFE-01 (t43): C++ отказал в записи из-за повреждённого
+                // C++ отказал в записи из-за повреждённого
                 // notes_local.json — переводим окно в read-only и не показываем
                 // ложное «Сохранено». Обычные ошибки записи (без флага)
                 // обрабатываются ниже как раньше.
@@ -433,7 +433,7 @@ const NoteWindow: React.FC<Props>=({
                 // Окно закрывают крестиком ОС: C++ ждёт SAVE_NOTE_TEXT ~400 мс
                 // и затем уничтожает WebView2.
                 // Без правок НЕ сохраняем вообще: иначе закрытие двигает
-                // modified/rev и может перезаписать чужую версию (HIGH из E2E).
+                // modified/rev и может перезаписать чужую версию.
                 const g=saveGuardRef.current;
                 if(!g.disabled&&!g.loading&&!g.loadError&&!g.dataLoadError&&
                     dirtyRef.current&&textRef.current!==originalRef.current&&
@@ -471,7 +471,7 @@ const NoteWindow: React.FC<Props>=({
                     setSaveState('error');
                     setSaveError(msg.payload.message);
                     setDirtyBoth(textRef.current!==originalRef.current);
-                    // SAFE-01: если это блокировка из-за повреждённого
+                    // Если это блокировка из-за повреждённого
                     // notes_local.json — окно только для чтения.
                     if(/данные заметок не загружены|запись заблокирована|notes_local\.json|повреждён/i.test(msg.payload.message)) {
                         setDataLoadError(msg.payload.message);
@@ -1007,7 +1007,7 @@ aria-readonly={readOnly||undefined}
 onChange={handleChange}
 onKeyDown={(e) => {
     if(!(e.ctrlKey||e.metaKey)) return;
-    // SAFE-01: в read-only ничего не меняем и не сохраняем.
+    // В read-only ничего не меняем и не сохраняем.
     if(readOnlyRef.current) return;
     // e.key зависит от раскладки: в русской Ctrl+B даёт 'и', Ctrl+Z — 'я'.
     // Поэтому ориентируемся на физическую клавишу (e.code), а e.key — запасной.

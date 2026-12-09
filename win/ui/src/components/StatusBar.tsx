@@ -31,7 +31,7 @@ function stageText(status: {stage: number; errorText: string; stageCur?: number;
 
 const StatusBar: React.FC=() => {
     const {status}=useSyncStatus();
-    // SAFE-01 (t40): «Синхронизировано» нельзя показывать, если локальные
+    // «Синхронизировано» нельзя показывать, если локальные
     // данные не загружены — синхронизация заблокирована в C++.
     const {blocked: dataBlocked,syncText}=useDataLoad();
     const [now,setNow]=useState(Date.now());

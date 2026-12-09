@@ -58,9 +58,9 @@ namespace {
         // Асинхронные колбэки WebView2 могут завершиться уже после закрытия
         // окна: проверяем флаг перед любым обращением к HWND/контроллеру.
         std::atomic<bool> alive{ true };
-        // Окно закрывается: ждём, пока UI пришлёт несохранённый текст (N7).
+        // Окно закрывается: ждём, пока UI пришлёт несохранённый текст.
         bool closePending = false;
-        // SAFE-01 (t46): заметки нет в памяти, потому что notes_local.json
+        // Заметки нет в памяти, потому что notes_local.json
         // повреждён — окно открывается read-only и показывает причину,
         // а не «Заметка не найдена».
         bool dataLoadError = false;
@@ -78,12 +78,12 @@ namespace {
     HWND g_hNoteHostWnd = nullptr;
 
     // Таймер отложенного закрытия окна заметки: даёт асинхронному
-    // SAVE_NOTE_TEXT из UI доехать до нативного обработчика (N7).
+    // SAVE_NOTE_TEXT из UI доехать до нативного обработчика.
     const UINT_PTR kNoteFlushTimerId = 0xB01;
     // Сообщение «закрыть немедленно» (без ожидания флаша).
     const UINT WM_APP_NOTE_DISCARD_CLOSE = WM_APP + 705;
 
-    // Освобождение контроллера WebView2 закрытого окна заметки (N1).
+    // Освобождение контроллера WebView2 закрытого окна заметки.
     // Вызывать только из главного потока: внутри WM_DESTROY окна заметки
     // WebView2 падает, поэтому освобождение откладывается сообщением.
     void ReleaseNoteState(std::shared_ptr<NoteState>* dying) {
@@ -94,9 +94,9 @@ namespace {
         delete dying;
     }
 
-    // ---------- SAFE-01 (t43): блокировка записи в окне заметки ----------
+    // ---------- блокировка записи в окне заметки ----------
     // Если notes_local.json повреждён и не загружен, любое сохранение из
-    // нативного окна запрещено (иначе окно обходило блокировку t40: писало
+    // нативного окна запрещено (иначе окно обходило блокировку: писало
     // в память/файл и запускало синхронизацию).
     bool NotesBlockedOnLoad(std::wstring& outBackup) {
         outBackup.clear();
@@ -180,7 +180,7 @@ namespace {
         // нельзя было внедрить код в WebView2 (доступ к chrome.webview).
         opt.preBodyScript = "window.__taskas_note_id = '" +
             EscapeJsSingleQuoted(W2U8(noteId)) + "';";
-        // SAFE-01 (t46): данные заметок не загружены — окно узнаёт причину и
+        // Данные заметок не загружены — окно узнаёт причину и
         // путь резервной копии ещё до первого IPC-запроса (read-only режим).
         if (!loadErrorText.empty()) {
             opt.preBodyScript +=
@@ -321,9 +321,9 @@ namespace {
             reply["payload"]["text"] = W2U8(text);
             // Путь папки для шапки: окно заметки не грузит список папок.
             reply["payload"]["folderPath"] = W2U8(NoteFolderPath(folderId));
-            // Поколение заметки: окно может сверять без лишних сохранений (t24).
+            // Поколение заметки: окно может сверять без лишних сохранений.
             if (!modified.empty()) reply["payload"]["modified"] = W2U8(modified);
-            // SAFE-01 (t43/t46): данные не загружены — окно показывает
+            // Данные не загружены — окно показывает
             // сообщение и не пытается сохранять (текст в памяти пуст/частичный).
             {
                 std::wstring blockedBackup;
@@ -331,7 +331,7 @@ namespace {
                     reply["payload"]["error"] =
                         W2U8(NoteBlockedSaveText(blockedBackup));
                     reply["payload"]["dataLoadError"] = true;
-                    // t46: путь резервной копии отдельным полем (для баннера).
+                    // Путь резервной копии отдельным полем (для баннера).
                     reply["payload"]["backupPath"] = W2U8(blockedBackup);
                     reply["payload"]["text"] = "";
                     if (st->title.empty())
@@ -366,7 +366,7 @@ namespace {
                 return S_OK;
             }
 
-            // SAFE-01 (t43): notes_local.json повреждён → НЕ пишем текст,
+            // notes_local.json повреждён → НЕ пишем текст,
             // не трогаем modified, не сохраняем файл и не помечаем dirty.
             // Окно получает ok:false с понятным текстом и не зависает.
             {
@@ -393,9 +393,9 @@ namespace {
                 }
             }
 
-            // Defense-in-depth (t24): сохранение без реального изменения текста
+            // Defense-in-depth: сохранение без реального изменения текста
             // не должно двигать modified/updated_at/rev, писать notes_local.json
-            // и запускать синхронизацию. UI с t21 такие SAVE не отправляет, но
+            // и запускать синхронизацию. UI такие SAVE не отправляет, но
             // FLUSH_NOTE/старые версии/гонки могли — режем в нативном слое.
             {
                 const Note* cur = nullptr;
@@ -420,7 +420,7 @@ namespace {
                 }
             }
 
-            // t52: текст — в памяти (SQLite), отдельных .md нет.
+            // Текст — в памяти (SQLite), отдельных .md нет.
             bool textOk = NotesStore_SetLocalText(st->id, text);
             std::wstring nowTs = NotesStore_MakeId();
             bool found = false;
@@ -443,7 +443,7 @@ namespace {
             // Тексты + надгробия удалений — в SQLite одной транзакцией.
             bool metaOk = NotesStore_SaveLocalRaw(g_notes, g_noteFolders,
                 g_deletedNotes, g_deletedNoteFolders, nowTs);
-            // CPP-04 (t34): предупреждаем про серверный лимит текста (1 МиБ).
+            // Предупреждаем про серверный лимит текста (1 МиБ).
             if (metaOk && W2U8(text).size() > kServerMaxNoteTextBytes) {
                 App_SetStatus(L"Заметка больше 1 МиБ — сервер её не примет, "
                     L"текст сохранён только локально", false);
@@ -467,7 +467,7 @@ namespace {
                 reply["payload"]["ok"] = textOk && metaOk;
                 reply["payload"]["id"] = W2U8(st->id);
                 reply["payload"]["cloudPending"] = cloudPending;   // NEW
-                // t24: здесь текст реально изменился (unchanged=false) +
+                // Здесь текст реально изменился (unchanged=false) +
                 // актуальное поколение заметки.
                 reply["payload"]["unchanged"] = false;
                 reply["payload"]["modified"] = W2U8(nowTs);
@@ -490,7 +490,7 @@ namespace {
                     PostMessage(g_hMainWnd, WM_APP_NOTES_SYNC_AFTER_SAVE, 0, 0);
                 }
             }
-            // N7: текст только что сохранён, а окно ждало флаша при закрытии —
+            // Текст только что сохранён, а окно ждало флаша при закрытии —
             // закрываем его (через сообщение: нельзя разрушать окно внутри
             // колбэка WebView2).
             if (st->closePending && st->hwnd) {
@@ -513,7 +513,7 @@ namespace {
             json reply;
             reply["type"] = "NOTES";
             reply["payload"]["notes"] = arr;
-            // SAFE-01 (t46): список пуст из-за повреждённого notes_local.json —
+            // Список пуст из-за повреждённого notes_local.json —
             // UI показывает причину вместо «Заметка не найдена».
             if (st->dataLoadError) {
                 reply["payload"]["dataLoadError"] = true;
@@ -537,7 +537,7 @@ namespace {
             reply["payload"]["themes"] = json::object();
             reply["payload"]["colors"] = colors;
             reply["payload"]["css"] = ThemeStore::CurrentCss();
-            // SAFE-01 (t46): постоянный флаг для баннера в окне заметки.
+            // Постоянный флаг для баннера в окне заметки.
             if (st->dataLoadError) {
                 reply["payload"]["dataLoadError"]["tasks"] = false;
                 reply["payload"]["dataLoadError"]["notes"] = true;
@@ -617,7 +617,7 @@ namespace {
         // «неудачная навигация» и не должно заменять страницу заметки.
         st->cancelledNavigations.fetch_add(1);
         args->put_Cancel(TRUE);
-        // N14: только безопасные схемы (см. UiHost).
+        // Только безопасные схемы (см. UiHost).
         static const wchar_t* kAllowedSchemes[] = {
             L"http:", L"https:", L"mailto:", L"tel:"
         };
@@ -849,10 +849,10 @@ namespace {
             HBRUSH bg = CreateSolidBrush(Theme::Bg);
             FillRect(hdc, &rc, bg);
             DeleteObject(bg);
-            // Titlebar больше не рисуется нативно: шапка живёт в React.
+            // Titlebar не рисуется нативно: шапка живёт в React.
             // Если WebView2 не поднялся — показываем причину. При обычной инициализации
-// (пока контроллер ещё создаётся) ничего не рисуем: иначе на долю секунды
-// мелькает красная надпись.
+            // (пока контроллер ещё создаётся) ничего не рисуем: иначе на долю секунды
+            // мелькает красная надпись.
             if (st && !st->webview && !st->initError.empty()) {
                 std::wstring msg = st->initError;
                 SetBkMode(hdc, TRANSPARENT);
@@ -916,7 +916,7 @@ namespace {
             DestroyWindow(hwnd);
             return 0;
         case WM_CLOSE:
-            // SAFE-01 (t43): при повреждённом notes_local.json сохранять
+            // При повреждённом notes_local.json сохранять
             // нельзя — закрываем окно без FLUSH и без записи (окно не виснет).
             {
                 std::wstring blockedBackup;
@@ -928,7 +928,7 @@ namespace {
                     return 0;
                 }
             }
-            // N7: UI при закрытии отправляет SAVE_NOTE_TEXT и сразу зовёт
+            // UI при закрытии отправляет SAVE_NOTE_TEXT и сразу зовёт
             // window.close(). Сообщение доставляется асинхронно, поэтому
             // мгновенный DestroyWindow терял хвост правок. Просим UI
             // сохранить черновик и закрываем окно по таймеру/после сохранения.
@@ -1084,7 +1084,7 @@ void NativeNoteWindow_Open(HWND parent, const std::wstring& noteId, const std::w
     st->id = noteId;
     st->title = noteTitle.empty() ? noteId : noteTitle;
 
-    // SAFE-01 (t46): заметки нет в памяти, потому что notes_local.json
+    // Заметки нет в памяти, потому что notes_local.json
     // повреждён — окно открываем, но в read-only режиме с причиной и путём
     // резервной копии (иначе UI показывал общий fallback «не найдена»).
     {

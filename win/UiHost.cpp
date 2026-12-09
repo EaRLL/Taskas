@@ -36,7 +36,7 @@ namespace UiHost {
 
             std::atomic<bool> ready{ false };
             std::atomic<bool> failed{ false };
-            // N22: Destroy() уже начался — обращения к webview/controller из
+            // Destroy() уже начался — обращения к webview/controller из
             // других потоков запрещены.
             std::atomic<bool> shuttingDown{ false };
 
@@ -96,8 +96,7 @@ namespace UiHost {
         static void Navigate() {
             if (!g_state.webview) return;
 
-            // Общая сборка HTML с окнами заметок (UiHtml) — один проверенный
-            // путь вместо двух разошедшихся копий.
+            // Общая сборка HTML с окнами заметок (UiHtml) — единый путь.
             UiHtml::Options opt;
             opt.indexHtmlPath = g_state.uiIndexPath;
             opt.themeCss = ThemeStore::CurrentCss();
@@ -182,7 +181,7 @@ namespace UiHost {
             return true;
         }
 
-        // N14: во внешнем обработчике открываем только безопасные схемы.
+        // Во внешнем обработчике открываем только безопасные схемы.
         // Иначе клик по ссылке мог запустить произвольный protocol handler
         // (ms-settings:, steam:, поиск и т.п.).
         static bool IsAllowedExternalScheme(const std::wstring& uri) {
@@ -278,8 +277,7 @@ namespace UiHost {
                         g_state.webview->get_Settings(&settings);
                         if (settings) {
                             settings->put_AreDefaultContextMenusEnabled(FALSE);
-                            // DevTools отключены (было TRUE временно на Этапе 2).
-                            // F12 больше не роняет процесс.
+                            // DevTools отключены: F12 не должен ронять процесс.
                             settings->put_AreDevToolsEnabled(FALSE);
                             // Не даём Chromium перехватывать Ctrl+B/I/S и др.
                             // (метод есть только в ICoreWebView2Settings3).
@@ -334,7 +332,7 @@ namespace UiHost {
     }
 
     void PostMessageToJs(const std::string& json) {
-        // N22: после начала Destroy() контроллер освобождается — обращения
+        // После начала Destroy() контроллер освобождается — обращения
         // из фоновых потоков (IPC-ответы) не должны к нему прикасаться.
         if (g_state.shuttingDown.load()) return;
         if (!g_state.webview || !g_state.ready.load()) return;
@@ -356,7 +354,7 @@ namespace UiHost {
     }
 
     void Destroy() {
-        // N22: выставляем флаг ДО освобождения указателей, чтобы фоновые
+        // Выставляем флаг ДО освобождения указателей, чтобы фоновые
         // потоки перестали вызывать PostMessageToJs (гонка на wil::com_ptr).
         g_state.shuttingDown = true;
         if (g_state.webview) {

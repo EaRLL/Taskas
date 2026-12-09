@@ -1,5 +1,4 @@
 <resources xmlns:tools="http://schemas.android.com/tools">
-    <!-- Base application theme: Taskas Air -->
     <style name="Base.Theme.Taskas" parent="Theme.Material3.Light.NoActionBar">
         <item name="android:windowBackground">@color/bg_main</item>
         <item name="android:statusBarColor">@color/bg_main</item>

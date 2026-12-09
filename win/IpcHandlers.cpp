@@ -192,7 +192,7 @@ namespace Ipc {
     }
 
     // ---- Task ----
-    // N15: id задачи из IPC. По духу совпадает с серверной IsValidEntityId:
+    // id задачи из IPC. По духу совпадает с серверной IsValidEntityId:
     // ≤64 символов и без символов, опасных в имени файла/пути. Без проверки
     // такие id сохранялись локально, но молча отбрасывались при push.
     static bool IsValidClientEntityId(const std::wstring& id) {
@@ -317,7 +317,7 @@ namespace Ipc {
     // Ответ окну заметки на SAVE_NOTE_TEXT. UI (NoteWindow.tsx) ждёт именно
     // NOTE_SAVE_RESULT с payload.id, а не NOTES_UPDATED: без него окно
     // навсегда остаётся в состоянии «Сохранение...» и кнопка блокируется.
-    // unchanged/modified добавлены для defense-in-depth (t24): окно может
+    // unchanged/modified добавлены для defense-in-depth: окно может
     // дёшево сверить поколение заметки; старые клиенты эти поля игнорируют.
     static void ReplyNoteSaveResult(const std::wstring& id, bool ok,
         bool cloudPending, const std::wstring& error,
@@ -336,7 +336,7 @@ namespace Ipc {
     }
 
     // Текущее поколение заметки (modified) из памяти — для NOTE_TEXT /
-    // NOTE_SAVE_RESULT (defense-in-depth, t24).
+    // NOTE_SAVE_RESULT (defense-in-depth).
     static std::wstring NoteModifiedById(const std::wstring& id) {
         for (const auto& n : g_notes) {
             if (n.id == id) return n.modified;
@@ -356,10 +356,10 @@ namespace Ipc {
         Reply(err);
     }
 
-    // ---- SAFE-01 (t40): локальные данные повреждены ----
+    // ---- локальные данные повреждены ----
     // Пользователь должен видеть ошибку и постоянный баннер, а мутации —
     // отклоняться (иначе добавленное теряется при выходе, т.к. запись
-    // заблокирована safe-save guard'ом H2).
+    // заблокирована safe-save guard'ом).
     static bool TasksDataBlocked(std::wstring& outMessage,
         std::wstring& outBackup)
     {
@@ -471,7 +471,7 @@ namespace Ipc {
         payload["stageTotal"] = g_stageTotal;
 
         if (g_haveLastSync) {
-            // t60: g_lastSyncTime хранится в ЛОКАЛЬНОМ времени (App_NowTime
+            // g_lastSyncTime хранится в ЛОКАЛЬНОМ времени (App_NowTime
             // → GetLocalTime), а SystemTimeToFileTime ожидает UTC. Без перевода
             // в UTC lastSyncMs уезжал на смещение TZ (+10 ч для Владивостока),
             // и UI (`Math.max(0, now - anchor)`) всегда показывал «0 сек назад».
@@ -505,7 +505,7 @@ namespace Ipc {
         json j;
         j["type"] = "SYNC_STATUS";
         BuildSyncStatusJson(j["payload"]);
-        // SAFE-01 (t40): постоянный баннер «данные не загружены».
+        // Постоянный баннер «данные не загружены».
         BuildDataLoadErrorJson(j["payload"]);
         Reply(j);
     }
@@ -565,7 +565,7 @@ namespace Ipc {
 
         s["colors"] = ColorsJson();
         s["css"] = ThemeStore::CurrentCss();
-        // SAFE-01 (t40): флаг и текст ошибки загрузки локальных данных.
+        // Флаг и текст ошибки загрузки локальных данных.
         BuildDataLoadErrorJson(s);
         return s;
     }
@@ -575,7 +575,7 @@ namespace Ipc {
         j["type"] = "SETTINGS";
         j["payload"] = BuildSettingsJson();
         Reply(j);
-        // SAFE-01: UI открывает настройки в т.ч. на старте — сообщаем отдельно.
+        // UI открывает настройки в т.ч. на старте — сообщаем отдельно.
         ReplyDataLoadErrorIfNeeded();
     }
 
@@ -789,7 +789,7 @@ namespace Ipc {
         j["type"] = "NOTE_TEXT";
         j["payload"]["id"] = W2U8(id);
         j["payload"]["text"] = W2U8(text);
-        // Поколение заметки: окно может сверять без лишних сохранений (t24).
+        // Поколение заметки: окно может сверять без лишних сохранений.
         if (!modified.empty()) j["payload"]["modified"] = W2U8(modified);
         Reply(j);
     }
@@ -906,8 +906,7 @@ namespace Ipc {
         json j;
         j["type"] = "UPLOAD_DONE";
         j["payload"]["ok"] = ok;
-        // opId — 4-значный код файла (в серверном режиме всегда код, t34);
-        // opId — историческое имя поля, теперь это всегда 4-значный код файла.
+        // opId — историческое имя поля, значение — 4-значный код файла.
         j["payload"]["opId"] = W2U8(opId);
         // md5 — хеш строки имени (имя файла на Диске), НЕ содержимого.
         j["payload"]["md5"] = W2U8(md5);
@@ -916,7 +915,7 @@ namespace Ipc {
         j["payload"]["remoteName"] = W2U8(remoteName);
         j["payload"]["originalName"] = W2U8(originalName);
         j["payload"]["error"] = W2U8(error);
-        // t34: сервер уже имел такой файл (dedup) — UI показывает свой статус.
+        // Сервер уже имел такой файл (dedup) — UI показывает свой статус.
         j["payload"]["dedup"] = dedup;
         Reply(j);
     }
@@ -933,7 +932,7 @@ namespace Ipc {
         j["payload"]["canceled"] = canceled;
         j["payload"]["originalName"] = W2U8(originalName);
         j["payload"]["error"] = W2U8(error);
-        // H1 (t34): файл сверен с ETag сервера (sha256). false — сверка
+        // Файл сверен с ETag сервера (sha256). false — сверка
         // невозможна (см. checksumNote) или не совпала (тогда ok=false).
         j["payload"]["checksumVerified"] = checksumVerified;
         // Код ошибки для точных сообщений UI (file_not_found, codes_exhausted,
@@ -956,7 +955,7 @@ namespace Ipc {
         Reply(j);
     }
 
-    // ---- N8: выбор пути сохранения на UI-потоке ----
+    // ---- выбор пути сохранения на UI-потоке ----
     // Рабочий поток не может корректно показать GetSaveFileNameW: на нём нет
     // COM (нужен STA), а owner-HWND принадлежит UI-потоку. Поэтому рабочий
     // поток просит главный показать диалог и ждёт события.
@@ -1035,7 +1034,7 @@ namespace Ipc {
             return true;
             };
         // Файл уходит на свой сервер (prepare → chunk → commit).
-        // CPP-05: креды — снимок, сделанный на главном потоке; фон глобалы
+        // Креды — снимок, сделанный на главном потоке; фон глобалы
         // настроек не читает.
         auto r = ServerFiles::UploadFile(serverCfg, path, originalName,
             progressCb, &g_uploadCancel);
@@ -1050,7 +1049,7 @@ namespace Ipc {
             SqlStore::SaveFileMeta(r.code, r.remoteName.empty()
                 ? r.originalName : r.remoteName, L"", size, r.sha256);
         }
-        // t34: opId = ТОЛЬКО 4-значный код файла (32-hex ID не используется).
+        // opId = ТОЛЬКО 4-значный код файла (32-hex ID не используется).
         ReplyUploadDone(r.ok, r.code, r.nameMd5, r.remoteName,
             r.originalName, r.error, r.contentMd5, r.dedup);
     }
@@ -1165,7 +1164,7 @@ namespace Ipc {
         }
         if (type == "GET_TASKS") {
             ReplyTasks("TASKS");
-            // SAFE-01 (t40): после готовности UI сообщаем о повреждённых данных.
+            // После готовности UI сообщаем о повреждённых данных.
             ReplyDataLoadErrorIfNeeded();
             return;
         }
@@ -1173,7 +1172,7 @@ namespace Ipc {
             if (!j.contains("payload") || !j["payload"].contains("task")) {
                 ReplyError("SAVE_TASK: missing payload.task"); return;
             }
-            // SAFE-01: повреждён tasks_local.json → запись заблокирована
+            // Повреждён tasks_local.json → запись заблокирована
             // (иначе задача молча потеряется при выходе).
             {
                 std::wstring blockedMsg, blockedBackup;
@@ -1187,7 +1186,7 @@ namespace Ipc {
             if (!JsonToTask(j["payload"]["task"], incoming)) {
                 ReplyError("SAVE_TASK: invalid task"); return;
             }
-            // N15: валидация id (как у сервера: ≤64 симв., без path-traversal)
+            // Валидация id (как у сервера: ≤64 симв., без path-traversal)
             // и лимит на текст. Иначе задача с id вида "..\..\x" сохранялась
             // локально, но молча отбрасывалась при push (IsValidEntityId).
             if (!IsValidClientEntityId(incoming.id)) {
@@ -1217,7 +1216,7 @@ namespace Ipc {
             if (!j.contains("payload") || !j["payload"].contains("id")) {
                 ReplyError("DELETE_TASK: missing payload.id"); return;
             }
-            // SAFE-01: запись задач заблокирована при повреждённом файле.
+            // Запись задач заблокирована при повреждённом файле.
             {
                 std::wstring blockedMsg, blockedBackup;
                 if (TasksDataBlocked(blockedMsg, blockedBackup)) {
@@ -1247,8 +1246,6 @@ namespace Ipc {
         if (type == "SAVE_SETTINGS") {
             if (!j.contains("payload")) { ReplyError("SAVE_SETTINGS: no payload"); return; }
             const auto& p = j["payload"];
-            int oldAutoSave = g_autoSaveMinutes;
-            bool oldSaveOnExit = g_saveOnExit;
             bool oldHide = g_hideCompleted;
             SyncMode oldSync = g_syncMode;
             std::wstring oldServerUrl = g_serverUrl;
@@ -1355,7 +1352,7 @@ namespace Ipc {
             if (!NotesStore_IsValidId(id)) {
                 ReplyError("GET_NOTE_TEXT: invalid id", "note_text", id); return;
             }
-            // Текст хранится в памяти (notes.json), файлов .md больше нет.
+            // Текст хранится в памяти (SQLite), отдельных .md нет.
             std::wstring text;
             NotesStore_GetLocalText(id, text);
             ReplyNoteText(id, text, NoteModifiedById(id));
@@ -1371,7 +1368,7 @@ namespace Ipc {
             if (!NotesStore_IsValidId(id)) {
                 ReplyError("OPEN_NOTE_WINDOW: invalid id", "note_window", id); return;
             }
-            // SAFE-01 (t46): если заметки нет в памяти из-за повреждённого
+            // Если заметки нет в памяти из-за повреждённого
             // notes_local.json, окно всё равно открывается — но в read-only
             // режиме и с причиной (данные передаёт NativeNoteWindow_Open).
             {
@@ -1412,7 +1409,7 @@ namespace Ipc {
                 ReplyNoteSaveResult(id, false, false, L"Некорректный id заметки");
                 return;
             }
-            // SAFE-01 (t40): notes_local.json повреждён → запись заблокирована.
+            // notes_local.json повреждён → запись заблокирована.
             // Окно заметки ждёт NOTE_SAVE_RESULT — отвечаем ok:false с текстом.
             {
                 std::wstring blockedMsg, blockedBackup;
@@ -1424,9 +1421,9 @@ namespace Ipc {
                     return;
                 }
             }
-            // Defense-in-depth (t24): сохранение БЕЗ реального изменения текста
+            // Defense-in-depth: сохранение БЕЗ реального изменения текста
             // (и заголовка) не должно двигать modified/updated_at/rev, писать
-            // notes_local.json и запускать синхронизацию. UI с t21 такие SAVE
+            // notes_local.json и запускать синхронизацию. UI такие SAVE
             // не отправляет, но старые версии UI, гонки и сторонние вызовы IPC
             // могли это делать — режем на уровне C++.
             {
@@ -1441,7 +1438,7 @@ namespace Ipc {
                     return;
                 }
             }
-            // t52: текст — в памяти (notes_local.json v3), отдельных .md нет.
+            // Текст — в памяти (SQLite), отдельных .md нет.
             bool found = NotesStore_SetLocalText(id, text);
             std::wstring newMod = NotesStore_MakeId();
             if (found) {
@@ -1461,9 +1458,9 @@ namespace Ipc {
                 n.text = text;
                 g_notes.push_back(n);
             }
-            // Сохраняем v3: тексты + надгробия удалений.
+            // Сохраняем тексты + надгробия удалений.
             bool saved = SaveNotesToDisk();
-            // CPP-04 (t34): предупреждаем, если текст больше серверного лимита
+            // Предупреждаем, если текст больше серверного лимита
             // (1 МиБ) — сервер такую заметку отклонит, останется только локально.
             if (saved && W2U8(text).size() > kServerMaxNoteTextBytes) {
                 App_SetStatus(L"Заметка больше 1 МиБ — сервер её не примет, "
@@ -1495,7 +1492,7 @@ namespace Ipc {
             if (!j.contains("payload") || !j["payload"].contains("title")) {
                 ReplyError("CREATE_NOTE: missing payload.title", "create_note"); return;
             }
-            // SAFE-01: повреждён notes_local.json → создание заблокировано.
+            // Повреждён notes_local.json → создание заблокировано.
             {
                 std::wstring blockedMsg, blockedBackup;
                 if (NotesDataBlocked(blockedMsg, blockedBackup)) {
@@ -1513,7 +1510,7 @@ namespace Ipc {
             n.title = title;
             n.folderId = folderId;
             n.modified = id;
-            // Текст пустой — новая заметка сразу в notes.json v4.
+            // Текст пустой — новая заметка сразу в SQLite.
             g_notes.push_back(n);
             SaveNotesToDisk();
             ReplyNotes("NOTES_UPDATED");
@@ -1530,7 +1527,7 @@ namespace Ipc {
             if (!NotesStore_IsValidId(id)) {
                 ReplyError("DELETE_NOTE: invalid id", "note_delete", id); return;
             }
-            // SAFE-01: повреждён notes_local.json → удаление заблокировано.
+            // Повреждён notes_local.json → удаление заблокировано.
             {
                 std::wstring blockedMsg, blockedBackup;
                 if (NotesDataBlocked(blockedMsg, blockedBackup)) {
@@ -1750,7 +1747,7 @@ namespace Ipc {
             if (path.empty() || originalName.empty()) {
                 ReplyError("UPLOAD_FILE: empty path/originalName"); return;
             }
-            // H3 (t34): оффлайн-режим — «Обмен» недоступен, никаких потоков
+            // Оффлайн-режим — «Обмен» недоступен, никаких потоков
             // и никаких сетевых запросов.
             if (g_syncMode.load() == SyncMode::Offline) {
                 ReplyUploadDone(false, L"", L"", L"", originalName,
@@ -1763,7 +1760,7 @@ namespace Ipc {
                     L"Укажите адрес, логин и пароль сервера Taskas в настройках");
                 return;
             }
-            // CPP-05: снимок кредов сервера на главном потоке — фоновый поток
+            // Снимок кредов сервера на главном потоке — фоновый поток
             // глобалы настроек не читает.
             const taskas_server::Config serverCfg = ServerFiles::ConfigFromSettings();
             g_uploadCancel = false;
@@ -1779,7 +1776,7 @@ namespace Ipc {
             // «opId» — историческое имя поля: это 4-значный код файла.
             std::wstring opId = U82W(j["payload"].value("opId", std::string{}));
             if (opId.empty()) { ReplyError("DOWNLOAD_FILE: empty code/opId"); return; }
-            // H3 (t34): оффлайн-режим — «Обмен» недоступен.
+            // Оффлайн-режим — «Обмен» недоступен.
             if (g_syncMode.load() == SyncMode::Offline) {
                 ReplyDownloadDone(false, L"", L"",
                     L"Обмен файлами недоступен в оффлайн-режиме", false,
@@ -1792,7 +1789,7 @@ namespace Ipc {
                     false, L"not_configured");
                 return;
             }
-            // t34: принимаем ТОЛЬКО 4-значный код (с нормализацией ведущих
+            // Принимаем ТОЛЬКО 4-значный код (с нормализацией ведущих
             // нулей: "427" -> "0427"); 32-hex ID больше не поддерживается.
             {
                 const std::wstring code = ServerFiles::NormalizeFileCode(opId);

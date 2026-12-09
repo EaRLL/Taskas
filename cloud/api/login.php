@@ -12,7 +12,6 @@ declare(strict_types=1);
  */
 
 require_once dirname(__DIR__) . '/lib/json.php';
-require_once dirname(__DIR__) . '/lib/db.php';
 require_once dirname(__DIR__) . '/lib/auth.php';
 
 json_endpoint('POST', static function (): void {

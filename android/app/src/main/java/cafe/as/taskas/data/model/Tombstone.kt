@@ -3,7 +3,7 @@ package cafe.`as`.taskas.data.model
 import com.google.gson.annotations.SerializedName
 
 /**
- * Надгробие удаления — порт `Tombstone` из десктопного `TaskMerge.h` (4.723).
+ * Надгробие удаления — порт `Tombstone` из десктопной версии.
  *
  * Удалённая сущность исчезает из массива `tasks`/`notes`, а в массив `deleted`
  * того же файла кладётся пара `{id, modified}`. Так удаление переживает

@@ -31,11 +31,8 @@ struct HttpResult {
     bool timedOut = false;   // true, если WinHTTP прервал запрос по таймауту
     std::string body;        // сырое тело ответа (не обрезается)
     std::wstring error;      // русский текст ошибки для UI; пуст при ok == true
-    // Метаданные файла (нужны HEAD перед выбором места сохранения):
+    // Имя файла из заголовков ответа (HEAD перед выбором места сохранения).
     std::wstring fileName;   // Content-Disposition / X-File-Name
-    std::wstring etag;       // ETag ответа
-    uint64_t contentLength = 0;
-    bool hasContentLength = false;
 };
 
 // base64(UTF-8("login:password")) — готовое значение для "Authorization: Basic".

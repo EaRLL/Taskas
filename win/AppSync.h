@@ -7,12 +7,12 @@
 #include <atomic>
 #include "NotesStore.h"   // struct Note
 
-// Приоритет задачи. Раньше жил в legacy-заголовке ClControls.h.
+// Приоритет задачи.
 enum class TaskPriority { None = -1, Info = 0, Urgent = 1, High = 2, Medium = 3, Low = 4 };
 
 
 // =============================================================
-// Этапы синхронизации (ранее — отдельный SyncStage.h).
+// Этапы синхронизации.
 // =============================================================
 enum class SyncStage : int {
     Idle = 0,          // "Синхронизировано в HH:MM:SS (N сек назад)"
@@ -98,7 +98,6 @@ struct ServerConflictInfo {
     bool hasTask = false;
     Task task;
     bool hasNote = false;
-    bool noteIsText = false;     // конфликт пришёл по note_texts
     Note note;
 };
 
@@ -113,13 +112,13 @@ void PruneTombstones();
 extern std::atomic<bool> g_syncRunning;
 extern std::atomic<bool> g_appBusy;
 
-// NEW: пока true — идёт первичная синхронизация.
+// Пока true — идёт первичная синхронизация.
 extern std::atomic<bool> g_initialSyncPhase;
 
-// NEW: единый этап синхронизации. Обновляется ТОЛЬКО в главном потоке.
+// Единый этап синхронизации. Обновляется ТОЛЬКО в главном потоке.
 extern std::atomic<SyncStage> g_syncStage;
 
-// NEW: текст этапа (для NotesApplying — "N/M", для Error — текст).
+// Текст этапа (для NotesApplying — "N/M", для Error — текст).
 extern std::wstring g_stageExtra;
 extern int          g_stageCurrent;
 extern int          g_stageTotal;
@@ -136,11 +135,11 @@ constexpr UINT WM_APP_SYNC_START = WM_APP + 20;
 constexpr UINT WM_APP_SYNC_DONE = WM_APP + 21;
 
 
-// NEW: запрос на синхронизацию заметок из окна заметки.
+// Запрос на синхронизацию заметок из окна заметки.
 // Отправляется из NativeNoteWindow::SAVE_NOTE_TEXT в главное окно.
 constexpr UINT WM_APP_NOTES_SYNC_AFTER_SAVE = WM_APP + 601;
 
-// NEW: результат серверной синхронизации заметок, отправляется во все окна
+// Результат серверной синхронизации заметок, отправляется во все окна
 // заметок (NativeNoteWindow), которые ждут подтверждения сохранения.
 // wParam = 1 (ok) / 0 (fail), lParam = std::pair<bool,std::wstring>*
 constexpr UINT WM_APP_NOTE_SYNCED = WM_APP + 702;
@@ -151,7 +150,7 @@ constexpr UINT_PTR kStatusTimerId = 0xA18;
 constexpr UINT     kStatusTimerMs = 1000;
 
 // Ограничение сервера Taskas на размер текста заметки (1 МиБ, UTF-8).
-// Используется для предупреждения пользователю до push (CPP-04, t34).
+// Используется для предупреждения пользователю до push.
 constexpr size_t kServerMaxNoteTextBytes = 1024u * 1024u;
 
 // Результат фоновой фазы синхронизации с сервером Taskas: приходит в
@@ -207,7 +206,7 @@ void App_SaveTasksAsync(bool autoSave);
 void App_DoManualSync();
 void App_BroadcastThemeChanged();
 
-// NEW: сменить этап (только главный поток).
+// Сменить этап (только главный поток).
 void App_SetSyncStage(SyncStage stage, const std::wstring& extra = L"",
     int cur = 0, int total = 0);
 

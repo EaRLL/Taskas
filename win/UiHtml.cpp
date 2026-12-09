@@ -266,7 +266,7 @@ bool UiHtml::Build(const Options& opt, std::string& outHtml,
     ReplaceOnce(html, "</body>", scripts + "</body>");
 
     if (html.size() > opt.maxChars) {
-        // N37: внятная диагностика — какой размер, какой лимит и что делать.
+        // Внятная диагностика — какой размер, какой лимит и что делать.
         outError = L"Собранный HTML больше допустимого размера NavigateToString: " +
             std::to_wstring(html.size()) + L" Б при лимите " +
             std::to_wstring(opt.maxChars) + L" Б. " +

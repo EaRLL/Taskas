@@ -120,15 +120,6 @@ class TaskasDatabase private constructor(context: Context) {
                 ready = true
             }
         }
-
-        /** Только для тестов/инструментальных сценариев. */
-        internal fun resetForTests() {
-            synchronized(this) {
-                instance?.close()
-                instance = null
-                ready = false
-            }
-        }
     }
 }
 

@@ -1,6 +1,6 @@
 // HttpFileName.h — имя файла из заголовков HTTP-ответа (header-only).
 //
-// Сервер Taskas (files_get.php, t15) отдаёт имя двумя способами:
+// Сервер Taskas (files_get.php) отдаёт имя двумя способами:
 //   Content-Disposition: attachment; filename="<ASCII-транслит>"; filename*=UTF-8''<pct-UTF8>
 //   X-File-Name: <percent-encoded UTF-8>   (rawurlencode: '+' — это плюс, а не пробел)
 //
@@ -15,7 +15,7 @@
 //   * НЕ превращать '+' в пробел (это не form-encoding).
 //
 // Header-only специально: парсер тестируется отдельным exe без сборки
-// всего проекта (см. release-audit/files-server.md).
+// всего проекта.
 #pragma once
 #define NOMINMAX
 #include <windows.h>

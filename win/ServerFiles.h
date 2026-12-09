@@ -4,7 +4,7 @@
 // Зачем: в режиме синхронизации «Сервер Taskas» вкладка «Обмен» должна работать
 // с файлами на своём сервере.
 //
-// Контракт сервера (taskas_server/api, t25 — короткие коды файлов):
+// Контракт сервера (taskas_server/api, короткие коды файлов):
 //   POST files_prepare.php (JSON) {sha256,size,name,mime}
 //        -> {ok,dedup:true,file_id,code} |
 //           {ok,dedup:false,upload_id,chunk_size,next_offset}
@@ -47,7 +47,7 @@ namespace ServerFiles {
     struct UploadResult {
         bool         ok = false;
         std::wstring error;
-        // 4-значный код файла на сервере (short_code, t25) — единственный
+        // 4-значный код файла на сервере (short_code) — единственный
         // пользовательский идентификатор (UI получает как opId).
         std::wstring code;
         // Внутренний file_id сервера — только для диагностики/логов, не для UI.
@@ -75,7 +75,7 @@ namespace ServerFiles {
         std::wstring savedPath;
         std::wstring originalName;
         bool         canceled = false;   // отмена диалога сохранения или скачивания
-        // H1: скачанный файл сверен с ETag сервера (sha256). false — сервер
+        // Скачанный файл сверен с ETag сервера (sha256). false — сервер
         // не прислал ETag/хeш не sha256 (сверка невозможна) либо не совпало
         // (тогда ok=false и error заполнен).
         bool         checksumVerified = false;
@@ -84,7 +84,7 @@ namespace ServerFiles {
         std::wstring checksumNote;
     };
 
-    // ---- Короткие коды файлов (t25) ----
+    // ---- Короткие коды файлов ----
     // 4 цифры ровно (0000..9999, ведущие нули значимы).
     bool IsShortCode(const std::wstring& value);
     // Нормализация пользовательского ввода: обрезает пробелы, "427" -> "0427",
@@ -99,7 +99,7 @@ namespace ServerFiles {
     bool IsConfigured();
     // Проверка готовности по снимку кредов (для фоновых потоков).
     bool IsConfigured(const taskas_server::Config& cfg);
-    // Снимок кредов из настроек. Вызывать ТОЛЬКО на главном потоке (CPP-05),
+    // Снимок кредов из настроек. Вызывать ТОЛЬКО на главном потоке,
     // затем передавать в фоновые UploadFile/DownloadById.
     taskas_server::Config ConfigFromSettings();
 
@@ -108,7 +108,7 @@ namespace ServerFiles {
     bool ComputeSha256File(const std::wstring& path, std::string& outHex,
         std::wstring& outError);
 
-    // H1 (t34): сверка SHA-256 файла с ETag сервера (sha256).
+    // Сверка SHA-256 файла с ETag сервера (sha256).
     // true — сверка выполнена и хеш совпал (outVerified = true) либо сверка
     // невозможна (ETag пуст/не sha256 — outVerified = false, файл не считаем
     // повреждённым). false — хеш НЕ совпал: файл повреждён, outError заполнен.
@@ -116,7 +116,7 @@ namespace ServerFiles {
         bool& outVerified, std::wstring& outError);
 
     // Загрузить файл на сервер Taskas через prepare -> chunk* -> commit.
-    // cfg — снимок кредов (CPP-05), фон глобалы не читает.
+    // cfg — снимок кредов, фон глобалы не читает.
     // Прогресс и отмена — через progress/cancelFlag (cancelFlag может быть
     // nullptr). При отмене: ok=false, canceled=true, error — «Загрузка
     // отменена пользователем» (UI трактует отмену нейтрально).
@@ -129,7 +129,7 @@ namespace ServerFiles {
         std::atomic<bool>* cancelFlag);
 
     // Скачать файл по 4-значному коду: поток во временный .part → сверка
-    // SHA-256 с ETag сервера (H1) → выбор пути на UI-потоке (pickPath) →
+    // SHA-256 с ETag сервера → выбор пути на UI-потоке (pickPath) →
     // переименование. Имя файла берём из Content-Disposition (filename*/
     // filename) или X-File-Name; иначе fallback — код.
     DownloadResult DownloadById(const taskas_server::Config& cfg,

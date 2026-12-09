@@ -135,7 +135,7 @@ function short_code_generate(PDO $pdo, int $userId, int $randomAttempts = 60): s
  * устройства должны узнать его через sync (без ревизии они бы его не увидели).
  * Назначается не более одного раза за жизнь файла, поэтому «лишних» ревизий нет.
  *
- * N-01: назначение атомарно — сначала блокируем счётчик ревизий пользователя
+ * Назначение атомарно — сначала блокируем счётчик ревизий пользователя
  * (`rev_lock_next`), затем перечитываем строку `FOR UPDATE` (код мог быть уже
  * назначен параллельным запросом), и только потом генерируем новый код.
  * UPDATE содержит `AND short_code IS NULL`; если он ничего не обновил —
@@ -203,7 +203,7 @@ function short_code_ensure(PDO $pdo, int $userId, string $fileId, ?string $curre
  */
 function backfill_short_codes(PDO $pdo, int $limit = 10_000, bool $dryRun = false): array
 {
-    // N-06: кандидатов считаем ТОЛЬКО среди живых строк без кода; список
+    // Кандидатов считаем ТОЛЬКО среди живых строк без кода; список
     // перечитывается под блокировкой внутри транзакции (см. ниже), поэтому
     // параллельное назначение (prepare/commit/sync) не будет перезаписано.
     $countStmt = $pdo->prepare('SELECT COUNT(*) FROM files WHERE deleted = 0 AND short_code IS NULL');
@@ -240,7 +240,7 @@ function backfill_short_codes(PDO $pdo, int $limit = 10_000, bool $dryRun = fals
                         . 'WHERE user_id = ? AND id = ? AND short_code IS NULL AND deleted = 0'
                     );
                     $upd->execute([$code, $rev, $userId, $fileId]);
-                    $count += $upd->rowCount(); // N-06: считаем фактически обновлённые строки
+                    $count += $upd->rowCount(); // Считаем фактически обновлённые строки
                 }
                 return $count;
             });
@@ -307,7 +307,7 @@ function purge_expired_files(PDO $pdo, int $days, int $limit = 500, bool $dryRun
     }
 
     // Уникальные sha256 набора: сколько строк всего и сколько из них ЖИВЫЕ.
-    // N-05: dry-run должен считать blob'ы ровно так же, как реальный GC —
+    // Dry-run должен считать blob'ы ровно так же, как реальный GC —
     // «останется ли хоть одна ЖИВАЯ ссылка», а не «останется ли хоть одна строка».
     $bySha = [];
     foreach ($rows as $row) {
@@ -372,16 +372,13 @@ function purge_expired_files(PDO $pdo, int $days, int $limit = 500, bool $dryRun
 }
 
 /**
- * Резолв файла пользователя по короткому коду или по file_id.
+ * Найти файл пользователя по 4-значному коду.
+ * $onlyLive=true исключает мягко удалённые строки.
  *
  * Возвращает строку files (как есть) или null. Всегда фильтрует по user_id,
  * поэтому чужой код неотличим от несуществующего (404).
  *
  * @return array<string,mixed>|null
- */
-/**
- * Найти файл пользователя по 4-значному коду.
- * $onlyLive=true исключает мягко удалённые строки.
  */
 function file_row_by_code(PDO $pdo, int $userId, ?string $code, bool $onlyLive): ?array
 {
@@ -690,9 +687,7 @@ function upload_cleanup_marker_path(): string
 /**
  * Уборка брошенных загрузок «раз в $intervalSeconds», без случайности.
  *
- * Раньше cleanup_stale_uploads() вызывался с вероятностью 1/100 на prepare,
- * поэтому при редких prepare уборка не наступала никогда (SRV-03). Здесь
- * достаточно дешёвая защита: stat маркера + glob по tmp.
+ * Здесь достаточно дешёвая защита: stat маркера + glob по tmp.
  */
 function cleanup_stale_uploads_throttled(int $intervalSeconds = 60, int $ttlSeconds = 86_400): void
 {
@@ -724,7 +719,7 @@ function upload_tmp_bytes(): int
 }
 
 /**
- * Не дать незавершённым загрузкам занять весь диск (SRV-03).
+ * Не дать незавершённым загрузкам занять весь диск.
  *
  * Квота пользователя считается только по строкам БД, поэтому .part до commit
  * ничем не ограничены. Здесь — общий (по всему серверу) потолок объёма tmp:
@@ -748,7 +743,7 @@ function check_upload_tmp_capacity(): void
  * Ссылкой считается только строка с deleted = 0: мягко удалённая запись —
  * это надгробие для sync, содержимое ей больше не нужно. Иначе GC никогда бы
  * не срабатывал: после мягкого удаления строка остаётся и продолжает
- * «держать» свой же sha256 (найдено живым тестом при деплое).
+ * «держать» свой же sha256.
  *
  * Плата за это: восстановить удалённый файл (deleted=0 через sync) без
  * повторной загрузки нельзя — сервер ответит конфликтом missing_blob.
@@ -767,7 +762,7 @@ function blob_is_referenced(PDO $pdo, string $sha256): bool
 /**
  * Удалить blob, если на него больше не ссылается ни одна запись files (любого пользователя).
  *
- * Безопасность при гонках (SRV-04): проверка и изъятие файла выполняются
+ * Безопасность при гонках: проверка и изъятие файла выполняются
  * в одной транзакции, причём строки с этим sha256 берутся через
  * SELECT ... FOR UPDATE — это ставит next-key/gap-блокировку на индекс
  * idx_files_sha256, поэтому параллельная вставка ссылки на тот же sha256
@@ -877,7 +872,7 @@ function gc_orphan_blobs(PDO $pdo, int $limit = 5_000): array
             continue;
         }
         // Сначала дешёвая проверка: если blob ещё используется — это не ошибка,
-        // просто пропускаем (раньше такие файлы попадали в failed и ломали код возврата).
+        // просто пропускаем.
         if (blob_is_referenced($pdo, $name)) {
             $kept++;
             continue;
@@ -894,6 +889,3 @@ function gc_orphan_blobs(PDO $pdo, int $limit = 5_000): array
 
     return ['deleted' => $deleted, 'kept' => $kept, 'failed' => $failed, 'bytes' => $bytes];
 }
-
-/** Суммарный размер файлов в каталоге (рекурсивно, без символических ссылок). */
-

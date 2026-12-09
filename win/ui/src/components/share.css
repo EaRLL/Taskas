@@ -23,21 +23,6 @@
     color: var(--taskas-text);
 }
 
-/* Нейтральная справка о том, где хранятся файлы (режим уточняется в JS). */
-.share-notice {
-    margin-bottom: 13px;
-    padding: 10px 11px;
-    border: 1px solid var(--taskas-border);
-    border-radius: var(--taskas-radius);
-    background: var(--taskas-bg);
-    color: var(--taskas-text);
-    font-size: var(--taskas-fs-base);
-    line-height: var(--taskas-lh);
-    display: flex;
-    flex-direction: column;
-    gap: 5px;
-}
-
 /* Предупреждение: обмен недоступен или требует настройки. */
 .share-warning {
     margin-bottom: 13px;
@@ -51,12 +36,6 @@
     display: flex;
     flex-direction: column;
     gap: 5px;
-}
-
-.share-label {
-    flex: 0 0 auto;
-    color: var(--taskas-text-dim);
-    font-size: var(--taskas-fs-small);
 }
 
 /* Нейтральное состояние (например, «Отменено»). */
@@ -100,20 +79,6 @@
     align-items: center;
     gap: var(--taskas-space-2);
     margin-bottom: 6px;
-}
-
-.share-path {
-    flex: 1 1 auto;
-    min-width: 0;
-    background: var(--taskas-bg);
-    border: 1px solid var(--taskas-border);
-    border-radius: var(--taskas-radius-sm);
-    padding: 6px 10px;
-    color: var(--taskas-text);
-    font-size: var(--taskas-fs-base);
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
 }
 
 /* Обычная кнопка (Btn*) */

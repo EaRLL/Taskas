@@ -23,7 +23,6 @@ object Session {
 
     private val guard = SessionGuard(LOCK_TIMEOUT_MS)
     fun unlock() = guard.unlock()
-    fun lock() = guard.lock()
     fun isUnlocked(): Boolean = guard.isUnlocked()
 
     /** Уведомление «на сегодня» нажали, пока приложение было за PIN. */

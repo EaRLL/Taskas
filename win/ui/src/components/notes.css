@@ -18,35 +18,6 @@
     flex: 0 0 auto;
 }
 
-.notes-list {
-    flex: 1 1 auto;
-    min-height: 0;
-    overflow-y: auto;
-    padding: 6px;
-    display: flex;
-    flex-direction: column;
-    gap: 5px;
-}
-
-.notes-list-empty {
-    padding: 19px;
-    text-align: center;
-    color: var(--taskas-text-dim);
-    font-size: var(--taskas-fs-base);
-    flex: 0 0 auto; /* <-- важно: не сжимается */
-}
-
-/* Баннер ошибки заметок (note_save/note_delete/note_window и список). */
-.notes-error {
-    margin: var(--taskas-space-1) 0 var(--taskas-space-2);
-    padding: 6px var(--taskas-space-2);
-    border: 1px solid var(--taskas-error);
-    border-radius: var(--taskas-radius);
-    color: var(--taskas-error);
-    font-size: var(--taskas-fs-small);
-    flex: 0 0 auto;
-}
-
 .note-item:focus-visible {
     outline: 2px solid var(--taskas-accent);
     outline-offset: 2px;
@@ -239,7 +210,7 @@
 .note-footer.error .note-status {
     color: var(--taskas-error);
 }
-/* SAFE-01 (t43): notes_local.json повреждён — окно только для чтения. */
+/* notes_local.json повреждён — окно только для чтения. */
 .note-safe-banner {
     flex: 0 0 auto;
     margin: 8px 10px 0;
@@ -258,7 +229,7 @@
     color: var(--taskas-text-dim);
 }
 
-/* SAFE-01 (t47): fallback-окно заметки, когда заметка не найдена из-за
+/* fallback-окно заметки, когда заметка не найдена из-за
    повреждённого notes_local.json. */
 .note-safe-fallback {
     height: 100vh;
@@ -281,7 +252,7 @@
     color: var(--taskas-error);
 }
 
-/* Тулбар стал fieldset'ом, чтобы read-only отключал все кнопки нативно. */
+/* Тулбар — fieldset, чтобы read-only отключал все кнопки нативно. */
 fieldset.note-md-toolbar {
     border: 0;
     border-bottom: 1px solid var(--taskas-border);
@@ -353,28 +324,6 @@ fieldset.note-md-toolbar {
     cursor: default;
 }
 
-/* Открытие заметки — настоящая кнопка на всю строку (одиночный клик,
-   Enter/Space с клавиатуры). Раньше открывалось только двойным кликом
-   по div, хотя cursor:pointer обещал одиночный. */
-.note-item-open {
-    flex: 1 1 auto;
-    min-width: 0;
-    display: flex;
-    align-items: center;
-    padding: 0;
-    border: none;
-    background: transparent;
-    color: inherit;
-    font: inherit;
-    text-align: left;
-    cursor: pointer;
-}
-
-.note-item-open:disabled {
-    cursor: default;
-    opacity: 0.6;
-}
-
 .note-item-title {
     flex: 1 1 auto;
     min-width: 0;
@@ -421,7 +370,7 @@ fieldset.note-md-toolbar {
 }
 
 /* =============================================================
-   Окно заметки — выбранный вариант 1 «Единая шапка» + редактор A
+   Окно заметки — единая шапка
    ============================================================= */
 
 .note-floating-header {
@@ -547,7 +496,7 @@ fieldset.note-md-toolbar {
     background: var(--taskas-border);
 }
 
-/* Редактор A: текст прямо на бумаге, без карточки и лишней рамки. */
+/* Редактор: текст прямо на бумаге, без карточки и лишней рамки. */
 .note-floating-window .note-body {
     padding: 0 28px 10px;
 }

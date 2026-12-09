@@ -6,7 +6,7 @@ import org.junit.Test
 import java.util.Base64
 
 /**
- * SRV-01: HTTP Basic для Taskas Server кодируется в UTF-8 (как сервер/десктоп),
+ * HTTP Basic для Taskas Server кодируется в UTF-8 (как сервер/десктоп),
  * а не в ISO-8859-1. Проверяем не-ASCII пароль.
  */
 class ServerAuthTest {

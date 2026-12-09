@@ -64,10 +64,10 @@ bool NotesStore_SaveLocalRaw(const std::vector<Note>& notes,
     const std::vector<Tombstone>& deletedFolders,
     const std::wstring& ts);
 
-// H2 (t34): false — notes_local.json существовал, но не был разобран при
+// false — notes_local.json существовал, но не был разобран при
 // миграции: перезапись заблокирована (рядом сохранена копия .bad-<дата>).
 bool NotesStore_LocalSafeToSave();
-// SAFE-01 (t40): true — данные заметок не загружены;
+// true — данные заметок не загружены;
 // outMessage — текст для пользователя, outBackupName — имя резервной копии.
 bool NotesStore_NotesLocalLoadFailed(std::wstring& outMessage,
     std::wstring& outBackupName);

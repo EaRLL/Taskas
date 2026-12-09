@@ -8,12 +8,6 @@
     flex: 0 0 auto;
 }
 
-.task-filters-chips {
-    display: flex;
-    flex-wrap: wrap;
-    gap: var(--taskas-space-1);
-}
-
 .filter-chip {
     padding: 2px 10px;
     border-radius: 12px;

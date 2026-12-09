@@ -7,7 +7,6 @@ import cafe.`as`.taskas.data.model.ServerSettings
 import cafe.`as`.taskas.data.model.Task
 import cafe.`as`.taskas.data.model.TasksFile
 import cafe.`as`.taskas.data.model.Tombstone
-import cafe.`as`.taskas.data.model.Tombstones
 import com.google.gson.Gson
 import com.google.gson.GsonBuilder
 import com.google.gson.JsonObject
@@ -329,8 +328,8 @@ object LegacyJson {
         }
 
         // Первый серверный синк (ревизия ещё не известна): один разовой полный
-        // push, как раньше делал первый синк. Это допустимо при миграции и
-        // выполняется ровно один раз (base_rev/флаг сохраняются в sync_state).
+        // push. Это допустимо при миграции и выполняется ровно один раз
+        // (base_rev/флаг сохраняются в sync_state).
         val initialFullPush = snapshot.baseRev <= 0L &&
             normalizedSettings.system.sync == SettingsCodec.SYNC_SERVER &&
             ServerSettings.isConfigured(normalizedSettings)

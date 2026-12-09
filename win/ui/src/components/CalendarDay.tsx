@@ -9,7 +9,7 @@ import './calendar.css';
 interface Props {
     date: YMD;
     onDateChange: (d: YMD) => void;
-    /** SAFE-01/sync: правка и открытие задач запрещены. */
+    /** Синхронизация: правка и открытие задач запрещены. */
     disabled?: boolean;
     /** В двухпанельном календаре мини-календарь не нужен. */
     showMiniCalendar?: boolean;

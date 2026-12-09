@@ -67,7 +67,6 @@ class MainActivity : AppCompatActivity() {
     private lateinit var llFilters: com.google.android.flexbox.FlexboxLayout
     private lateinit var adapter: TaskAdapter
     private lateinit var btnSync: ImageButton
-    private lateinit var btnRecent: TextView
     private lateinit var fabVoice: com.google.android.material.floatingactionbutton.FloatingActionButton
     private lateinit var navAssistant: TextView
 
@@ -136,8 +135,6 @@ class MainActivity : AppCompatActivity() {
     private lateinit var btnSearchIcon: ImageButton
     private lateinit var llSearchField: LinearLayout
 
-    private lateinit var tvTitle: TextView   // добавь поле
-
     /** Фильтры взаимоисключающие, как в TaskFilters.tsx: «Последние» — тоже фильтр. */
     private enum class Filter { ALL, OVERDUE, TODAY, TOMORROW, RECENT }
 
@@ -192,8 +189,6 @@ class MainActivity : AppCompatActivity() {
 
         btnSearchIcon = findViewById(R.id.btnSearchIcon)
         llSearchField = findViewById(R.id.llSearchField)
-
-        tvTitle = findViewById(R.id.tvTitle)
 
         btnSearchIcon.setOnClickListener {
             showSearchField(openKeyboard = true)

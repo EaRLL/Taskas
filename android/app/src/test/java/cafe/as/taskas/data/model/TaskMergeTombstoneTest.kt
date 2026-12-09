@@ -6,8 +6,8 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * Семантика слияния с надгробиями — порт `TaskMerge::MergeWithTombstones` /
- * `MergeNotesWithTombstones` (десктоп 4.723).
+ * Семантика слияния с надгробиями — порт `MergeWithTombstones` /
+ * `MergeNotesWithTombstones` из десктопной версии.
  *
  * Правила: побеждает самое новое событие (правка или удаление); при равном
  * времени `item` важнее надгробия, облако важнее локальной копии; пустой

@@ -11,7 +11,7 @@ constexpr UINT WM_APP_IPC = WM_APP + 200;
 constexpr UINT WM_APP_IPC_JS_REPLY = WM_APP + 201;
 
 // Сообщение в главное окно: показать диалог «Сохранить как» для скачивания
-// файла из «Обмена» (N8: диалог обязан открываться на UI-потоке).
+// файла из «Обмена» (диалог обязан открываться на UI-потоке).
 // lParam — внутренняя структура запроса (см. IpcHandlers.cpp).
 constexpr UINT WM_APP_DOWNLOAD_PICK_PATH = WM_APP + 704;
 

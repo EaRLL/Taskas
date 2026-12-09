@@ -15,7 +15,7 @@ import java.time.ZoneId
  * Локальное состояние передаётся через [LocalStatePort], outbox — через
  * [Outbox.PendingOutbox]; поэтому цикл тестируется на JVM без Android.
  *
- * H4 (гонка с UI): outbox-метки имеют поколения, а сохранение выполняется под
+ * Гонка с UI: outbox-метки имеют поколения, а сохранение выполняется под
  * локом порта ([LocalStatePort.withLocalWriteLock]) с проверкой
  * [LocalStatePort.localRevision]. Если за время сети/сборки push пользователь
  * успел сохранить правку, она вливается в результат (LWW) и не затирается;
@@ -154,7 +154,7 @@ class ServerSyncSession(
                 }
                 // Снимаем метки только когда за время сети/сохранения не было
                 // пользовательской правки. Иначе outbox-строка с новым
-                // поколением должна остаться (H4).
+                // поколением должна остаться.
                 if (!pullSave.concurrentMerged) {
                     unmarkResolved(
                         pullSave.revision,
@@ -270,7 +270,7 @@ class ServerSyncSession(
                 outbox.commit(snapshot.excluding(built.skippedKeys))
 
                 // Правка пришла после формирования snapshot: push её не отправил.
-                // Один повторный цикл — дочитываем/досылаем (H4).
+                // Один повторный цикл — дочитываем/досылаем.
                 if (pushSave.concurrentMerged && !concurrentRetryDone) {
                     concurrentRetryDone = true
                     retriedConcurrentEdit = true
@@ -316,7 +316,7 @@ class ServerSyncSession(
     /**
      * Снять outbox-метки разрешённых сервером элементов, но только если после
      * сохранения не появилось новой пользовательской правки. Проверка и
-     * снятие — под тем же локом, что и записи UI (H4).
+     * снятие — под тем же локом, что и записи UI.
      */
     private fun unmarkResolved(
         expectedRevision: Long,

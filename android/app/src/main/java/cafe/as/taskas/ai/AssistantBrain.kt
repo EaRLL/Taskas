@@ -19,21 +19,18 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
-import okhttp3.OkHttpClient
-import okhttp3.Request
 import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException
 import java.time.LocalDate
 import java.time.LocalTime
-import java.util.concurrent.TimeUnit
 
 /**
  * Фильтр задач для запросов и открытия вкладок.
  *
  * Набор намеренно закрытый: голосовой помощник умеет только «сегодня»,
- * «завтра», «просроченные» и конкретную дату — этого достаточно для v1 и это
- * ровно то, что умеет показывать UI (см. `.audit/voice-assistant-proposal.md`).
+ * «завтра», «просроченные» и конкретную дату — этого достаточно, и это ровно
+ * то, что умеет показывать UI.
  */
 enum class VoiceFilter { TODAY, TOMORROW, OVERDUE, DATE }
 
@@ -72,14 +69,14 @@ sealed interface VoiceIntent {
  * «Мозг» голосового помощника Taskas.
  *
  * Двухступенчатый разбор:
- * 1. [rules] — детерминированные правила (даты, время, важность, интенты).
- *    Работают мгновенно, офлайн и покрывают типовые формулировки; при низкой
- *    уверенности возвращают `null`, и вызывающий код идёт в LLM.
+ * 1. Детерминированные правила (`RuleIntentParser`): даты, время, важность,
+ *    интенты. Работают мгновенно, офлайн и покрывают типовые формулировки; при
+ *    низкой уверенности возвращают `null`, и вызывающий код идёт в LLM.
  * 2. [parseWithLlm] — локальная модель LiteRT-LM (по умолчанию Qwen3-0.6B),
  *    которая отвечает строго одним JSON-объектом по схеме [jsonSchema].
  *
- * Модель НЕ входит в APK: пользователь либо импортирует свой `.litertlm`
- * через SAF ([importModel]), либо скачивает фолбэк ([downloadFallbackModel]).
+ * Модель НЕ входит в APK: пользователь импортирует свой `.litertlm`
+ * через SAF ([importModel]).
  *
  * Все методы, читающие/пишущие файлы и запускающие инференс, блокирующие —
  * вызывайте их с `Dispatchers.IO` (для suspend-методов это указано в KDoc).
@@ -89,35 +86,17 @@ object AssistantBrain {
     /** Имя файла модели внутри `files/models/`. */
     const val MODEL_FILE_NAME = "assistant.litertlm"
 
-    /** Открытая (ungated) Qwen3-0.6B в формате LiteRT-LM. */
-    const val FALLBACK_MODEL_URL =
-        "https://huggingface.co/litert-community/Qwen3-0.6B/resolve/main/Qwen3-0.6B.litertlm"
-
-    /** Ожидаемый размер фолбэка: используется только для прогресса, не для проверки. */
-    const val FALLBACK_MODEL_SIZE_BYTES = 613_722_264L
-
     private const val MODELS_DIR_NAME = "models"
     private const val IMPORT_TEMP_NAME = MODEL_FILE_NAME + ".tmp"
     private const val DOWNLOAD_TEMP_NAME = MODEL_FILE_NAME + ".download.tmp"
     private const val MAX_NUM_TOKENS = 2048
     private const val COPY_BUFFER = 64 * 1024
-    private const val PROGRESS_STEP = 256 * 1024
 
     /**
      * Порог «настоящей» модели. Отсекает случайно выбранные мелкие файлы
      * (zip, обрезанную загрузку): 0.6B Qwen занимает ~585 МБ, 50 МБ — с запасом.
      */
     private const val MIN_MODEL_BYTES = 50L * 1024 * 1024
-
-    /** Один HTTP-клиент на процесс: свой пул соединений и потоки диспетчера. */
-    private val httpClient: OkHttpClient by lazy {
-        OkHttpClient.Builder()
-            .connectTimeout(30, TimeUnit.SECONDS)
-            .readTimeout(60, TimeUnit.SECONDS)
-            .writeTimeout(60, TimeUnit.SECONDS)
-            .retryOnConnectionFailure(true)
-            .build()
-    }
 
     // --- состояние движка -------------------------------------------------
 
@@ -131,31 +110,8 @@ object AssistantBrain {
     /** Инкрементируется при [releaseEngine]; защищает от установки «позднего» движка. */
     private var engineGeneration = 0
 
-    // --- чистая логика (покрыта JVM-тестами) ------------------------------
-
-    /**
-     * Быстрый детерминированный разбор. Возвращает `null`, если фраза не похожа
-     * на команду или уверенности недостаточно — тогда нужен LLM-фолбэк.
-     */
-    fun rules(text: String, today: LocalDate, now: LocalTime): VoiceIntent? =
-        RuleIntentParser.parse(text, today, now)
-
-    /**
-     * Полный текстовый промпт (системная инструкция + запрос) одной строкой.
-     *
-     * Движок использует раздельный вариант: системная инструкция идёт в
-     * `ConversationConfig.systemInstruction`, а запрос — в `sendMessage`.
-     * Метод оставлен для диагностики/логов и для моделей с одним строковым входом.
-     */
-    fun buildPrompt(text: String, today: LocalDate): String =
-        IntentJson.buildPrompt(text, today)
-
     /** JSON-схема ответа модели (валидный JSON, для `ResponseFormat.json`). */
     fun jsonSchema(): String = IntentJson.jsonSchema()
-
-    /** Разобрать сырой ответ модели; никогда не бросает, при мусоре вернёт `null`. */
-    fun parseLlmJson(raw: String, today: LocalDate): VoiceIntent? =
-        IntentJson.parseLlmJson(raw, today)
 
     // --- файлы модели -----------------------------------------------------
 
@@ -234,91 +190,7 @@ object AssistantBrain {
         File(directory, DOWNLOAD_TEMP_NAME).delete()
     }
 
-    /**
-     * Скачать фолбэк-модель Qwen3-0.6B (~613 МБ) с прогрессом.
-     *
-     * Работает на `Dispatchers.IO`; [onProgress] вызывается на IO-диспетчере,
-     * поэтому UI-обновления из него нужно пробрасывать на главный поток.
-     * Загрузка отменяема: при отмене корутины временный файл удаляется.
-     *
-     * @return готовый файл модели либо ошибку (HTTP, обрыв, размер < 50 МБ).
-     */
-    suspend fun downloadFallbackModel(
-        context: Context,
-        onProgress: (receivedBytes: Long, totalBytes: Long) -> Unit
-    ): Result<File> {
-        val directory = modelsDir(context)
-        val temp = File(directory, DOWNLOAD_TEMP_NAME)
-        val target = File(directory, MODEL_FILE_NAME)
-        return try {
-            withContext(Dispatchers.IO) {
-                if (!directory.isDirectory && !directory.mkdirs()) {
-                    throw IOException("Не удалось создать каталог моделей")
-                }
-                temp.delete()
-                val request = Request.Builder()
-                    .url(FALLBACK_MODEL_URL)
-                    .header("User-Agent", "Taskas-Android")
-                    .build()
-                httpClient.newCall(request).execute().use { response ->
-                    if (!response.isSuccessful) {
-                        throw IOException("Сервер вернул HTTP ${response.code}")
-                    }
-                    val body = response.body ?: throw IOException("Пустой ответ сервера")
-                    val contentLength = body.contentLength()
-                    val total = if (contentLength > 0L) {
-                        contentLength
-                    } else {
-                        FALLBACK_MODEL_SIZE_BYTES
-                    }
-                    var received = 0L
-                    var lastReported = 0L
-                    onProgress(0L, total)
-                    body.byteStream().use { input ->
-                        FileOutputStream(temp).use { output ->
-                            val buffer = ByteArray(COPY_BUFFER)
-                            while (true) {
-                                currentCoroutineContext().ensureActive()
-                                val read = input.read(buffer)
-                                if (read < 0) break
-                                output.write(buffer, 0, read)
-                                received += read
-                                if (received - lastReported >= PROGRESS_STEP) {
-                                    lastReported = received
-                                    onProgress(received, total)
-                                }
-                            }
-                            output.flush()
-                            output.fd.sync()
-                        }
-                    }
-                    if (contentLength > 0L && received != contentLength) {
-                        throw IOException("Загрузка неполная: $received из $contentLength байт")
-                    }
-                    if (received <= MIN_MODEL_BYTES) {
-                        throw IOException("Скачанный файл слишком мал: $received байт")
-                    }
-                    onProgress(received, total)
-                    if (!promoteTemp(temp, target)) {
-                        throw IOException("Не удалось заменить файл модели")
-                    }
-                }
-            }
-            releaseEngine()
-            Result.success(target)
-        } catch (e: CancellationException) {
-            temp.delete()
-            throw e
-        } catch (e: Exception) {
-            temp.delete()
-            Result.failure(e)
-        }
-    }
-
     // --- движок LiteRT-LM -------------------------------------------------
-
-    /** true, если движок инициализирован и готов принимать запросы. */
-    fun isEngineLoaded(): Boolean = engine?.isInitialized() == true
 
     /**
      * Загрузить модель в движок на текущем диспетчере (вызывайте на IO).

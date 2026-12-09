@@ -12,7 +12,7 @@ interface Props {
     /** Для создания из календаря: сразу выставить этот срок. */
     initialDueDate?: {year: number; month: number; day: number}|null;
     onClose: () => void;
-    /** SAFE-01: данные задач не загружены — только чтение. */
+    /** Данные задач не загружены — только чтение. */
     readOnly?: boolean;
 }
 
@@ -169,7 +169,7 @@ const AddEditTaskDialog: React.FC<Props>=({initial,initialDueDate,onClose,readOn
     };
 
     const handleSave=() => {
-        // SAFE-01: запись заблокирована, пока локальные данные не загружены.
+        // Запись заблокирована, пока локальные данные не загружены.
         if(readOnly) {
             setError('Данные задач не загружены — запись заблокирована.');
             return;

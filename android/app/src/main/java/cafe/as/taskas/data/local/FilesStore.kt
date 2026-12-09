@@ -17,13 +17,6 @@ object FilesStore {
 
     private fun db(context: Context): TaskasDatabase = TaskasDatabase.get(context)
 
-    fun load(context: Context): List<LocalFile> = try {
-        FileDao(db(context).readableDatabase).loadAll()
-    } catch (e: Exception) {
-        Log.e(TAG, "Не удалось прочитать метаданные файлов", e)
-        emptyList()
-    }
-
     /**
      * Записать метаданные загруженного/скачанного файла.
      * [LocalFile.id] — SHA-256 содержимого (стабильный ключ дедупликации).

@@ -3,7 +3,6 @@ package cafe.`as`.taskas.data.model
 import com.google.gson.JsonParser
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -14,7 +13,6 @@ import org.junit.Test
  * Проверяются две вещи:
  * 1. запись v3 содержит `version: 3` и массив `deleted`;
  * 2. round-trip сохраняет все поля, включая надгробия и `text`.
- * v1/v2 и `.md`-заметки удалены — тестов на них больше нет.
  */
 class V3JsonTest {
 
@@ -114,7 +112,7 @@ class V3JsonTest {
 
     @Test
     fun `desktop v3 tasks sample is read as is`() {
-        // Ровно то, что пишет десктоп 4.723 (GoogleSync.cpp: SerializeWithTime):
+        // Ровно то, что пишет десктоп:
         // due_* только при hasDue, modified только если непустой, deleted всегда.
         val desktop = """
             {

@@ -38,7 +38,7 @@
     border-bottom: 1px solid var(--taskas-border);
 }
 
-/* SAFE-01: read-only форма задачи — fieldset без рамок и отступов. */
+/* read-only форма задачи — fieldset без рамок и отступов. */
 .dlg-readonly {
     border: 0;
     margin: 0;

@@ -44,7 +44,7 @@
     <UseDebugLibraries>true</UseDebugLibraries>
     <PlatformToolset>v145</PlatformToolset>
     <CharacterSet>Unicode</CharacterSet>
-    <!-- Debug РЅРµ Р·Р°С‚РёСЂР°РµС‚ Release: E:\Dev\Taskas\win\Latest\debug -->
+    <!-- Debug не затирает Release: E:\Dev\Taskas\win\Latest\debug -->
     <OutDir>$(ProjectDir)Latest\debug\</OutDir>
     <IntDir>$(ProjectDir)Latest\obj\$(Configuration)\</IntDir>
   </PropertyGroup>
@@ -54,7 +54,7 @@
     <PlatformToolset>v145</PlatformToolset>
     <WholeProgramOptimization>true</WholeProgramOptimization>
     <CharacterSet>Unicode</CharacterSet>
-    <!-- Р•РґРёРЅР°СЏ РїР°РїРєР° Р°РєС‚СѓР°Р»СЊРЅРѕР№ СЃР±РѕСЂРєРё: E:\Dev\Taskas\win\Latest -->
+    <!-- Единая папка актуальной сборки: E:\Dev\Taskas\win\Latest -->
     <OutDir>$(ProjectDir)Latest\</OutDir>
     <IntDir>$(ProjectDir)Latest\obj\$(Configuration)\</IntDir>
   </PropertyGroup>
@@ -237,7 +237,6 @@
     <None Include="ui\src\lib\markdown.tsx" />
     <None Include="ui\src\main.tsx" />
     <None Include="ui\src\store\notes.ts" />
-    <None Include="ui\src\store\noteWindows.ts" />
     <None Include="ui\src\store\share.ts" />
     <None Include="ui\src\store\syncStatus.ts" />
     <None Include="ui\src\store\tasks.ts" />
@@ -255,12 +254,11 @@
     <None Include="Latest\themes\ocean.css" />
     <None Include="Latest\themes\sakura.css" />
     <None Include="Latest\themes\solarized-light.css" />
-    <None Include="Latest\themes\README.md" />
     <None Include="ui\public\Manrope.ttf" />
     <None Include="ui\public\OFL.txt" />
   </ItemGroup>
   <ItemGroup>
-    <!-- Р вЂ™РЎвЂ¦Р С•Р Т‘РЎвЂ№ Р Т‘Р В»РЎРЏ Р С‘Р Р…Р С”РЎР‚Р ВµР СР ВµР Р…РЎвЂљР В°Р В»РЎРЉР Р…Р С•Р в„– РЎРѓР В±Р С•РЎР‚Р С”Р С‘ Web-UI. -->
+    <!-- Входы для инкрементальной сборки Web-UI. -->
     <UiSrc Include="$(ProjectDir)ui\src\**\*.*" />
     <UiSrc Include="$(ProjectDir)ui\public\**\*.*" />
     <UiSrc Include="$(ProjectDir)ui\index.html" />
@@ -270,8 +268,8 @@
   <Target Name="BumpVersion" BeforeTargets="ClCompile">
     <Exec Command="cscript //nologo &quot;$(ProjectDir)bump_version.vbs&quot; &quot;$(ProjectDir)version.h&quot;" />
   </Target>
-  <!-- Р ВР Р…Р С”РЎР‚Р ВµР СР ВµР Р…РЎвЂљР В°Р В»РЎРЉР Р…Р В°РЎРЏ РЎРѓР В±Р С•РЎР‚Р С”Р В° Web-UI: Р С—Р ВµРЎР‚Р ВµРЎРѓР С•Р В±Р С‘РЎР‚Р В°Р ВµР С РЎвЂљР С•Р В»РЎРЉР С”Р С• Р ВµРЎРѓР В»Р С‘ ui/src Р Р…Р С•Р Р†Р ВµР Вµ
-       Р С–Р С•РЎвЂљР С•Р Р†Р С•Р С–Р С• index.html. Р СћРЎР‚Р ВµР В±РЎС“Р ВµРЎвЂљ РЎС“РЎРѓРЎвЂљР В°Р Р…Р С•Р Р†Р В»Р ВµР Р…Р Р…РЎвЂ№Р в„– Node.js/npm. -->
+  <!-- Инкрементальная сборка Web-UI: пересобираем только если ui/src новее
+       готового index.html. Требует установленный Node.js/npm. -->
   <Target Name="BuildUi" BeforeTargets="Link"
           Condition="'$(Configuration)'=='Release' And Exists('$(ProjectDir)ui\package.json')"
           Inputs="@(UiSrc)"
@@ -285,7 +283,7 @@
   </ImportGroup>
   <Target Name="EnsureNuGetPackageBuildImports" BeforeTargets="PrepareForBuild">
     <PropertyGroup>
-      <ErrorText>Р вЂќР В°Р Р…Р Р…РЎвЂ№Р в„– Р С—РЎР‚Р С•Р ВµР С”РЎвЂљ РЎРѓРЎРѓРЎвЂ№Р В»Р В°Р ВµРЎвЂљРЎРѓРЎРЏ Р Р…Р В° Р С—Р В°Р С”Р ВµРЎвЂљРЎвЂ№ NuGet, Р С•РЎвЂљРЎРѓРЎС“РЎвЂљРЎРѓРЎвЂљР Р†РЎС“РЎР‹РЎвЂ°Р С‘Р Вµ Р Р…Р В° РЎРЊРЎвЂљР С•Р С Р С”Р С•Р СР С—РЎРЉРЎР‹РЎвЂљР ВµРЎР‚Р Вµ. Р ВРЎРѓР С—Р С•Р В»РЎРЉР В·РЎС“Р в„–РЎвЂљР Вµ Р Р†Р С•РЎРѓРЎРѓРЎвЂљР В°Р Р…Р С•Р Р†Р В»Р ВµР Р…Р С‘Р Вµ Р С—Р В°Р С”Р ВµРЎвЂљР С•Р Р† NuGet, РЎвЂЎРЎвЂљР С•Р В±РЎвЂ№ РЎРѓР С”Р В°РЎвЂЎР В°РЎвЂљРЎРЉ Р С‘РЎвЂ¦.  Р вЂќР С•Р С—Р С•Р В»Р Р…Р С‘РЎвЂљР ВµР В»РЎРЉР Р…РЎС“РЎР‹ Р С‘Р Р…РЎвЂћР С•РЎР‚Р СР В°РЎвЂ Р С‘РЎР‹ РЎРѓР С. Р С—Р С• Р В°Р Т‘РЎР‚Р ВµРЎРѓРЎС“: http://go.microsoft.com/fwlink/?LinkID=322105. Р С›РЎвЂљРЎРѓРЎС“РЎвЂљРЎРѓРЎвЂљР Р†РЎС“Р ВµРЎвЂљ РЎРѓР В»Р ВµР Т‘РЎС“РЎР‹РЎвЂ°Р С‘Р в„– РЎвЂћР В°Р в„–Р В»: {0}.</ErrorText>
+      <ErrorText>Данный проект ссылается на пакеты NuGet, отсутствующие на этом компьютере. Используйте восстановление пакетов NuGet, чтобы скачать их.  Дополнительную информацию см. по адресу: http://go.microsoft.com/fwlink/?LinkID=322105. Отсутствует следующий файл: {0}.</ErrorText>
     </PropertyGroup>
     <Error Condition="!Exists('packages\Microsoft.Windows.ImplementationLibrary.1.0.260126.7\build\native\Microsoft.Windows.ImplementationLibrary.targets')" Text="$([System.String]::Format('$(ErrorText)', 'packages\Microsoft.Windows.ImplementationLibrary.1.0.260126.7\build\native\Microsoft.Windows.ImplementationLibrary.targets'))" />
     <Error Condition="!Exists('packages\Microsoft.Web.WebView2.1.0.4314.35\build\native\Microsoft.Web.WebView2.targets')" Text="$([System.String]::Format('$(ErrorText)', 'packages\Microsoft.Web.WebView2.1.0.4314.35\build\native\Microsoft.Web.WebView2.targets'))" />

@@ -7,7 +7,7 @@ require_once __DIR__ . '/rev.php';
 require_once __DIR__ . '/files.php';
 
 /**
- * lib/retention.php — SRV-13: компакция надгробий.
+ * lib/retention.php — компакция надгробий.
  *
  * Надгробия (`deleted = 1`) нужны, чтобы другие устройства узнали об удалении.
  * Держать их вечно незачем: если запись удалена больше TOMBSTONE_RETENTION_DAYS
@@ -218,7 +218,7 @@ function prune_tombstones(PDO $pdo, int $days, int $limit = 500, bool $dryRun = 
         }
     }
 
-    // SRV-13: водяной знак компакции — ПО КАЖДОМУ пользователю отдельно
+    // Водяной знак компакции — ПО КАЖДОМУ пользователю отдельно
     // (ревизии нумеруются в пределах пользователя). Клиент с base_rev ниже знака
     // получит reset_required и перезагрузит данные, а не воскресит удалённое.
     foreach ($revByUser as $uid => $rev) {

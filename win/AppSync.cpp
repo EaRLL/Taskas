@@ -116,7 +116,7 @@ void PruneTombstones() {
     prune(g_deletedNoteFolders);
 }
 
-// NEW: единый этап синхронизации.
+// Единый этап синхронизации.
 std::atomic<SyncStage> g_syncStage{ SyncStage::Idle };
 std::wstring g_stageExtra;
 int          g_stageCurrent = 0;
@@ -265,9 +265,9 @@ void App_SetSyncStage(SyncStage stage, const std::wstring& extra,
 // =============================================================
 // Задачи: оффлайн-режим и совместимые точки входа.
 //
-// В оффлайне отдельного «сохранения» больше не нужно: SQLite пишется при
-// каждом изменении (IpcHandlers/NativeNoteWindow). Функции оставлены как
-// тонкие обёртки, чтобы не менять вызовы в main.cpp.
+// В оффлайне отдельного «сохранения» не нужно: SQLite пишется при
+// каждом изменении (IpcHandlers/NativeNoteWindow). Точки входа — тонкие
+// обёртки над локальным слоем; вызовы в main.cpp не меняются.
 // =============================================================
 void App_SaveTasksAsync(bool autoSave) {
     if (g_syncMode == SyncMode::Server) {
@@ -373,7 +373,7 @@ namespace {
             auto it = std::find_if(g_notes.begin(), g_notes.end(),
                 [&](const Note& n) { return n.id == d.note.id; });
             if (it != g_notes.end()) {
-                // N9: у метаданных и текста на сервере РАЗНЫЕ updated_at.
+                // У метаданных и текста на сервере РАЗНЫЕ updated_at.
                 // Сравниваем их раздельно, иначе правка заголовка «прикрывала»
                 // устаревший текст и наоборот.
                 const bool metaNewer = d.note.modified >= it->modified;
@@ -395,8 +395,8 @@ namespace {
                 // Иначе локальная правка новее — останется dirty и уйдёт push'ем.
                 continue;
             }
-            // N9: дельта только по тексту (метаданных заметки локально нет) —
-            // раньше здесь создавалась «мусорная» заметка с title = id.
+            // Дельта только по тексту (метаданных заметки локально нет):
+            // заметку с title = id не создаём — это был бы мусор.
             // Ждём дельту метаданных, а текст применим вместе с ней.
             if (d.note.title.empty() && d.hasText) {
                 OutputDebugStringW((L"[AppSync] note text delta without metadata: " +
@@ -566,7 +566,7 @@ namespace {
         g_serverConflictRetry = false;
         PruneTombstones();
         App_SetSyncStage(SyncStage::Done);
-        // V-1: серверный цикл завершён — снимаем в окнах заметок статус
+        // Серверный цикл завершён — снимаем в окнах заметок статус
         // «Синхронизация ...». Если за время цикла заметку пометили заново
         // (её текст ещё не отправлен), НЕ рапортуем успех: следующий цикл
         // (ServerMaybeRunAgain) дошлёт её и уведомит окна — иначе окно
@@ -587,7 +587,7 @@ namespace {
         g_initialSyncPhase = false;
         App_SetSyncStage(SyncStage::Error,
             err.empty() ? L"Не удалось синхронизироваться с сервером Taskas" : err);
-        // V-1: сообщаем окнам заметок, что синхронизация не удалась
+        // Сообщаем окнам заметок, что синхронизация не удалась
         // (UI покажет «Сохранено локально (синхронизация не удалась)»).
         BroadcastNoteSynced(false,
             err.empty() ? L"Не удалось синхронизироваться с сервером Taskas" : err);
@@ -621,7 +621,7 @@ void App_ServerSyncAsync() {
             L"Сервер Taskas: заполните адрес, логин и пароль в настройках");
         return;
     }
-    // SAFE-01 (t40): серверный цикл тянет и задачи, и заметки. Если при
+    // Серверный цикл тянет и задачи, и заметки. Если при
     // миграции локальные данные не загрузились — синхронизацию не запускаем,
     // чтобы не врать статусом «Синхронизировано».
     {
@@ -773,7 +773,7 @@ namespace {
     }
 
     // Главный поток: обработать результат фоновой фазы серверного синка.
-    // CPP-04 (t34): человекочитаемая причина отказа сервера.
+    // Человекочитаемая причина отказа сервера.
     std::wstring ServerConflictReasonText(const std::wstring& reason) {
         if (reason == L"limit_exceeded" || reason == L"note_too_large" ||
             reason == L"text_too_large" || reason == L"too_large") {
@@ -793,7 +793,7 @@ namespace {
         return reason;
     }
 
-    // CPP-04: убрать из снимка dirty-набора id, которые сервер отклонил
+    // Убрать из снимка dirty-набора id, которые сервер отклонил
     // (они должны остаться dirty и уйти следующим циклом).
     void DropFromDirtySnapshot(ServerSync::DirtySnapshot& snap,
         const std::vector<std::wstring>& taskIds,
@@ -891,7 +891,7 @@ namespace {
             return;
         }
 
-        // CPP-04 (t34): конфликты, отличные от server_newer, — это ОТКАЗЫ
+        // Конфликты, отличные от server_newer, — это ОТКАЗЫ
         // сервера (превышен лимит текста, недопустимый id, квота и т.п.).
         // Их нельзя считать «отправленными»: иначе правка потеряется молча.
         // Оставляем такие id dirty (следующий цикл попробует снова) и

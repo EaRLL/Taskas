@@ -14,7 +14,7 @@ import java.io.InputStream
 
 /**
  * Загрузка/скачивание файлов через сервер Taskas: только 4-значный код.
- * H1: SHA-256 скачанного сверяется с ETag/`X-File-Sha256`.
+ * SHA-256 скачанного сверяется с ETag/`X-File-Sha256`.
  */
 class ServerFileTransferTest {
 

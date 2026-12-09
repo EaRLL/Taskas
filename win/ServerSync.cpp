@@ -646,7 +646,6 @@ void CollectConflicts(const std::string& body, PushOutcome& out) {
                 n.modified = ci.serverUpdatedAt;
                 if (!n.id.empty()) {
                     ci.hasNote = true;
-                    ci.noteIsText = true;
                     ci.note = n;
                     out.noteDeltas.push_back(ServerNoteDelta{ n, true,
                         ci.serverUpdatedAt });
@@ -774,16 +773,6 @@ void MarkAllDirty() {
         for (const auto& kv : folders)
             SqlStore::OutboxPut(L"folder", kv.first, kv.second, L"upsert");
     }
-}
-
-void ClearDirty() {
-    {
-        std::lock_guard<std::mutex> lk(g_mutex);
-        g_taskDirty.clear();
-        g_noteDirty.clear();
-        g_folderDirty.clear();
-    }
-    if (SqlStore::IsReady()) SqlStore::OutboxClear();
 }
 
 void UnmarkTaskDirty(const std::wstring& id) {

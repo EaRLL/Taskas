@@ -9,7 +9,7 @@ export type {TaskFilterType} from './TaskFilterChips';
 interface Props {
     activeFilter: TaskFilterType;
     onFilterChange: (filter: TaskFilterType) => void;
-    /** В новой шапке чипы живут рядом с поиском, а не над неделей. */
+    /** Чипы живут рядом с поиском, а не над неделей. */
     showChips?: boolean;
 }
 

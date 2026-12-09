@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 /**
  * POST /api/files_delete.php
- * Тело: {"code":"0427"}      (32-hex file_id больше не принимается: {"id":"…"} → 400)
+ * Тело: {"code":"0427"}      (32-hex file_id не принимается: {"id":"…"} → 400)
  * Ответ: {"ok":true}
  *
  * Мягкое удаление (deleted = 1) с новой ревизией — надгробие доедет
@@ -28,7 +28,7 @@ json_endpoint('POST', static function (): void {
     $userId = (int) $user['id'];
     $body = read_json_body(4_096);
 
-    // 32-hex file_id выведен из публичного API (решение владельца: «32hex не нужен нигде»).
+    // 32-hex file_id не поддерживается в публичном API.
     if (array_key_exists('id', $body)) {
         throw new ApiError('bad_request', 'Parameter "id" is not supported; use "code" (4 digits)');
     }
@@ -58,7 +58,7 @@ json_endpoint('POST', static function (): void {
     $fileId = (string) $row['id'];
     $sha256 = (string) $row['sha256'];
 
-    // N-10: внутри транзакции перечитываем строку FOR UPDATE и обновляем её
+    // Внутри транзакции перечитываем строку FOR UPDATE и обновляем её
     // с условием deleted = 0 — два параллельных delete не спишут две ревизии.
     db_tx(static function (PDO $pdo) use ($userId, $fileId): void {
         $sel = $pdo->prepare('SELECT deleted FROM files WHERE user_id = ? AND id = ? FOR UPDATE');
@@ -74,7 +74,7 @@ json_endpoint('POST', static function (): void {
         )->execute([utc_now(), $rev, $userId, $fileId]);
     });
 
-    // SRV-04: содержимое больше не нужно, если на этот sha256 не осталось живых
+    // Содержимое больше не нужно, если на этот sha256 не осталось живых
     // ссылок (дедупликация между пользователями учитывается внутри GC).
     // Вызывается строго после commit, вне транзакции.
     gc_blob_if_unreferenced($pdo, $sha256);

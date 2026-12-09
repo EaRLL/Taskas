@@ -4,7 +4,6 @@ import android.app.KeyguardManager
 import android.content.Intent
 import android.os.Bundle
 import android.view.View
-import android.view.WindowManager
 import android.widget.GridLayout
 import android.widget.ImageButton
 import android.widget.LinearLayout
@@ -195,7 +194,7 @@ class PinActivity : AppCompatActivity() {
 
     /**
      * @param explicit true — попытка засчитывается в счётчик блокировки и ошибка
-     *   показывается пользователю; false зарезервировано для будущих тихих проверок.
+     *   показывается пользователю.
      */
     private fun submit(explicit: Boolean) {
         if (isCreateMode) {

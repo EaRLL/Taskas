@@ -127,7 +127,7 @@ data class SyncResponse(
 // =============================================================
 
 /**
- * Лимиты сервера Taskas (см. `cloud/README.md` и `sync.php`):
+ * Лимиты сервера Taskas (см. `cloud/api/sync.php`):
  * текст задачи 256 КиБ, extra1..5 — 255 байт, заметка 1 МиБ, заголовок 255 байт.
  * Превышение не отправляем вовсе: сервер ответил бы `field_too_long`, а
  * обрезать локальные данные нельзя.
@@ -137,7 +137,6 @@ object ServerLimits {
     const val MAX_NOTE_TEXT_BYTES = 1024 * 1024
     const val MAX_EXTRA_BYTES = 255
     const val MAX_NOTE_TITLE_BYTES = 255
-    const val MAX_ID_LENGTH = 64
 }
 
 /** Чистый маппинг сущностей Taskas <-> DTO сервера Taskas. */

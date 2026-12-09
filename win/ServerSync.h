@@ -51,7 +51,6 @@ namespace ServerSync {
     void MarkFolderDirty(const std::wstring& id);
     // Пометить всё локальное (первый синк в режиме Server).
     void MarkAllDirty();
-    void ClearDirty();
     void UnmarkTaskDirty(const std::wstring& id);
     void UnmarkNoteDirty(const std::wstring& id);
     void UnmarkFolderDirty(const std::wstring& id);

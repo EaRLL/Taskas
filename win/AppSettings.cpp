@@ -131,8 +131,8 @@ namespace AppPaths {
     }
 
     std::wstring SettingsPath() {
-        // Легаси-путь прежних версий. Папку config не создаём: она больше
-        // не нужна, файл читается только если существовал до перехода на SQLite.
+        // Путь прежних версий — только для разовой миграции. Папку config
+        // не создаём: файл читается, только если существовал до перехода на SQLite.
         std::wstring p = DataDir();
         if (!p.empty() && p.back() != L'\\') p += L'\\';
         p += L"config\\settings.json";
@@ -147,7 +147,7 @@ namespace AppPaths {
 // ---- Мьютекс на запись ----
 static std::mutex g_settingsSaveMutex;
 
-// N2 (blocker): «можно ли писать настройки».
+// Можно ли писать настройки.
 // false — settings.json существовал, но при миграции не разобран: запись
 // дефолтов уничтожила бы pinHash/pinSalt/pinOn и креды сервера.
 // true — настройки прочитаны успешно ИЛИ settings.json ещё нет.
@@ -155,7 +155,7 @@ static std::atomic<bool> g_settingsSafeToSave{ false };
 
 bool AppSettings_SafeToSave() { return g_settingsSafeToSave.load(); }
 
-// Общий помощник (H2, t34): копия файла рядом с меткой времени.
+// Общий помощник: копия файла рядом с меткой времени.
 // Используется при миграции повреждённых tasks_local.json / notes_local.json
 // / settings.json.
 bool AppPaths::BackupFileWithDate(const std::wstring& path,
@@ -234,7 +234,7 @@ bool AppSettings_Load() {
         g_settingsSafeToSave = false;
         return false;
     }
-    // N2: settings.json при миграции не разобран — писать настройки нельзя.
+    // settings.json при миграции не разобран — писать настройки нельзя.
     g_settingsSafeToSave = SqlStore::SettingsWritable();
     if (!g_settingsSafeToSave) {
         OutputDebugStringW(L"[AppSettings] Load: settings.json повреждён — "
@@ -285,7 +285,7 @@ bool AppSettings_Load() {
 bool AppSettings_Save() {
     std::lock_guard<std::mutex> lk(g_settingsSaveMutex);
 
-    // N2: не затираем настройки, если settings.json при миграции не разобран.
+    // Не затираем настройки, если settings.json при миграции не разобран.
     if (!g_settingsSafeToSave.load()) {
         OutputDebugStringW(L"[AppSettings] Save: пропущено (настройки не загружены)\n");
         return false;

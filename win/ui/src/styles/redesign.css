@@ -71,10 +71,6 @@ html, body {
     overflow: visible;
 }
 
-.top-tabs-spacer {
-    display: none;
-}
-
 .top-actions {
     justify-self: end;
     display: flex;
@@ -222,11 +218,6 @@ html, body {
     gap: 10px;
     background: var(--taskas-bg);
     border: none;
-}
-
-.task-filters-chips {
-    gap: 8px;
-    padding-top: 2px;
 }
 
 .filter-chip {
@@ -953,12 +944,6 @@ select.modal-input:focus {
     padding: 0 0 4px;
 }
 
-.notes-list {
-    display: flex;
-    flex-direction: column;
-    gap: 8px;
-}
-
 .note-item {
     min-height: 54px;
     padding: 0 12px;
@@ -1099,71 +1084,6 @@ select.modal-input:focus {
     border: 1px solid var(--taskas-border);
     border-radius: var(--taskas-radius);
     background: var(--taskas-bg);
-}
-
-/* =============================================================
-   Метки/хештеги
-   ============================================================= */
-.tag-cloud {
-    padding: 20px var(--taskas-space-5);
-    display: flex;
-    flex-direction: column;
-    gap: 16px;
-    background: var(--taskas-bg);
-}
-
-.tag-cloud-section {
-    padding: 18px;
-    border: 1px solid var(--taskas-border);
-    border-radius: var(--taskas-radius-card);
-    background: var(--taskas-surface);
-}
-
-.tag-cloud-section-title {
-    font-family: var(--taskas-font-display);
-    font-size: 18px;
-    font-weight: 700;
-    color: var(--taskas-text);
-    margin-bottom: 4px;
-}
-
-.tag-cloud-section-empty {
-    color: var(--taskas-text-muted);
-    font-size: 13px;
-}
-
-.tag-cloud-list {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 8px;
-    margin-top: 12px;
-}
-
-.tag-chip {
-    padding: 4px 12px;
-    border: 1px solid var(--taskas-border);
-    border-radius: var(--taskas-radius-pill);
-    background: var(--taskas-surface-2);
-    color: var(--taskas-text-dim);
-    font-size: 12px;
-    font-weight: 600;
-    cursor: pointer;
-}
-
-.tag-chip.hashtag {
-    background: var(--taskas-hashtag-bg);
-    border-color: var(--taskas-hashtag-border);
-    color: var(--taskas-hashtag-text);
-}
-
-.tag-chip.label {
-    background: var(--taskas-label-bg);
-    border-color: var(--taskas-label-border);
-    color: var(--taskas-label-text);
-}
-
-.tag-chip:hover {
-    filter: brightness(0.97);
 }
 
 /* =============================================================
@@ -1328,7 +1248,7 @@ select.modal-input:focus {
    никакого центрирования узкой колонки. */
 
 /* =============================================================
-   Календарь v2: месяц + повестка
+   Календарь: месяц + повестка
    ============================================================= */
 .calendar-panel {
     height: 100%;
@@ -1755,7 +1675,7 @@ select.modal-input:focus {
 }
 
 /* =============================================================
-   Заметки v2: список + редактор в одном экране
+   Заметки: список + редактор в одном экране
    ============================================================= */
 .notes-panel {
     height: 100%;
@@ -1775,30 +1695,6 @@ select.modal-input:focus {
     padding: 0;
     border-bottom: none;
     background: transparent;
-}
-
-.notes-layout {
-    flex: 1 1 auto;
-    min-height: 0;
-    display: grid;
-    grid-template-columns: minmax(260px, 360px) minmax(0, 1fr);
-    gap: 14px;
-}
-
-.notes-list-pane {
-    min-height: 0;
-    overflow: auto;
-    padding-right: 2px;
-}
-
-.notes-list {
-    display: flex;
-    flex: 1 1 auto;
-    min-height: 0;
-    flex-direction: column;
-    gap: 7px;
-    overflow: auto;
-    padding-bottom: 6px;
 }
 
 .note-item {
@@ -1823,19 +1719,6 @@ select.modal-input:focus {
     box-shadow: 0 0 0 2px var(--taskas-accent-soft);
 }
 
-.note-item-open {
-    flex: 1 1 auto;
-    min-width: 0;
-    min-height: 50px;
-    padding: 0 4px;
-    border: none;
-    background: transparent;
-    color: var(--taskas-text);
-    text-align: left;
-    display: flex;
-    align-items: center;
-}
-
 .note-item-title {
     display: block;
     overflow: hidden;
@@ -1843,46 +1726,6 @@ select.modal-input:focus {
     white-space: nowrap;
     font-size: 14px;
     font-weight: 500;
-}
-
-.notes-editor-pane {
-    position: relative;
-    min-height: 0;
-    overflow: hidden;
-    border: 1px solid var(--taskas-border);
-    border-radius: var(--taskas-radius-card);
-    background: var(--taskas-surface);
-    box-shadow: var(--taskas-shadow-sm);
-}
-
-.notes-editor-pane .note-floating-window {
-    width: 100%;
-    height: 100%;
-    background: var(--taskas-surface);
-    border: none;
-    border-radius: 0;
-    box-shadow: none;
-}
-
-.notes-editor-pane .note-floating-header {
-    padding: 14px 18px;
-    background: var(--taskas-surface);
-    border-bottom: 1px solid var(--taskas-border);
-}
-
-.notes-editor-pane .note-floating-title {
-    font-family: var(--taskas-font-display);
-    font-size: 20px;
-    font-weight: 700;
-}
-
-.notes-editor-pane .note-tabs {
-    margin: 0;
-    align-self: center;
-    border: none;
-    background: var(--taskas-panel);
-    padding: 3px;
-    border-radius: var(--taskas-radius-pill);
 }
 
 .note-floating-actions {
@@ -1927,82 +1770,8 @@ select.modal-input:focus {
     color: var(--taskas-tab-active-text);
 }
 
-.notes-editor-pane .note-tab {
-    height: 30px;
-    padding: 0 16px;
-    border-radius: var(--taskas-radius-pill);
-    font-size: 12px;
-}
-
-.notes-editor-pane .note-tab.active {
-    background: var(--taskas-tab-active-bg);
-    color: var(--taskas-tab-active-text);
-}
-
-.notes-editor-pane .note-md-toolbar {
-    margin: 8px 18px 0;
-}
-
-.notes-editor-pane .note-body {
-    padding: 12px 18px;
-}
-
-.notes-editor-pane .note-editor,
-.notes-editor-pane .note-preview {
-    background: transparent;
-    font-size: 14px;
-    line-height: 1.6;
-}
-
-.notes-editor-pane .note-footer {
-    padding: 10px 18px;
-    background: var(--taskas-surface);
-    border-top: 1px solid var(--taskas-border);
-}
-
-.notes-editor-empty {
-    height: 100%;
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    justify-content: center;
-    gap: 6px;
-    padding: 24px;
-    color: var(--taskas-text-muted);
-    text-align: center;
-}
-
-.notes-editor-empty-title {
-    color: var(--taskas-text-dim);
-    font-family: var(--taskas-font-display);
-    font-size: 18px;
-    font-weight: 600;
-}
-
-.notes-editor-empty-hint {
-    font-size: 12px;
-}
-
-.notes-list-empty {
-    padding: 22px 8px;
-    color: var(--taskas-text-muted);
-    text-align: center;
-    font-size: 13px;
-}
-
-@media (max-width: 820px) {
-    .notes-layout {
-        grid-template-columns: minmax(0, 1fr);
-        grid-template-rows: minmax(180px, 260px) minmax(0, 1fr);
-    }
-
-    .notes-editor-pane {
-        min-height: 340px;
-    }
-}
-
 /* =============================================================
-   Настройки v2: вертикальные разделы
+   Настройки: вертикальные разделы
    ============================================================= */
 .modal-window.settings-modal {
     width: min(820px, calc(100vw - 40px));
@@ -2085,7 +1854,7 @@ select.modal-input:focus {
 }
 
 /* =============================================================
-   Обмен v2: две карточки, dropzone, 4 поля кода
+   Обмен: две карточки, dropzone, 4 поля кода
    ============================================================= */
 .share-panel {
     display: grid;
@@ -2239,10 +2008,6 @@ select.modal-input:focus {
     color: var(--taskas-text-muted);
     font-size: 12px;
     text-align: center;
-}
-
-.share-panel .share-label {
-    display: none;
 }
 
 @media (max-width: 820px) {

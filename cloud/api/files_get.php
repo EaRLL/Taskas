@@ -6,8 +6,8 @@ declare(strict_types=1);
  * GET /api/files_get.php?code=0427 — выдача содержимого файла.
  *
  * Единственный параметр — короткий код `code` (4 цифры, ведущие нули значимы).
- * 32-hex `id` (file_id) выведен из API: `?id=…` → `400 bad_request`
- * (решение владельца «32hex не нужен нигде»). Код уникален только внутри
+ * 32-hex `id` (file_id) не поддерживается: `?id=…` → `400 bad_request`.
+ * Код уникален только внутри
  * пользователя, поэтому чужой/несуществующий код одинаково даёт 404.
  *
  * Требует Basic-авторизацию и проверяет принадлежность файла пользователю.
@@ -32,7 +32,7 @@ if ($method !== 'GET' && $method !== 'HEAD') {
 }
 
 /**
- * Совпадает ли If-None-Match с ETag (SRV-15).
+ * Совпадает ли If-None-Match с ETag.
  *
  * RFC 7232 разрешает список значений через запятую и "*"; сравнение —
  * тег за тегом, а не подстрокой (иначе '"abc"' ложно совпал бы с '"xabc"').
@@ -140,7 +140,7 @@ try {
     $userId = (int) $user['id'];
 
     $code = $_GET['code'] ?? null;
-    // 32-hex file_id выведен из публичного API (решение владельца: «32hex не нужен нигде»).
+    // 32-hex file_id не поддерживается в публичном API.
     // Явно отклоняем, чтобы клиент не думал, что старый путь «просто сломался».
     if (array_key_exists('id', $_GET)) {
         throw new ApiError('bad_request', 'Parameter "id" is not supported; use "code" (4 digits)');
@@ -195,13 +195,11 @@ try {
     $partial = false;
     $rangeHeader = trim((string) ($_SERVER['HTTP_RANGE'] ?? ''));
     if ($rangeHeader !== '' && str_contains($rangeHeader, ',')) {
-        // SRV-15: множественные диапазоны не поддерживаются. По RFC 7233 сервер
-        // вправе проигнорировать Range и ответить 200 с полным телом
-        // (раньше отдавали 416, что формально неверно).
+        // Множественные диапазоны не поддерживаются. По RFC 7233 сервер
+        // вправе проигнорировать Range и ответить 200 с полным телом.
         $rangeHeader = '';
     }
-    // N-09: для файла размера 0 любой Range неудовлетворим (RFC 7233):
-    // раньше «bytes=-N» давало 206 с Content-Range «bytes 0--1/0».
+    // Для файла размера 0 любой Range неудовлетворим (RFC 7233).
     if ($rangeHeader !== '' && $size === 0) {
         if (!headers_sent()) {
             header('Content-Range: bytes */0');
@@ -248,7 +246,7 @@ try {
     if ($method === 'GET') {
         $handle = @fopen($blob, 'rb');
         if ($handle === false) {
-            // N-08: blob мог исчезнуть между проверкой и открытием (delete/GC).
+            // Blob мог исчезнуть между проверкой и открытием (delete/GC).
             // Контракт обещает 404 «нет содержимого», а не 500.
             error_log('[taskas] blob vanished before open: file ' . $id . ' sha=' . $sha);
             throw new ApiError('file_missing', 'File content is not available', 404);

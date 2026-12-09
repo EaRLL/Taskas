@@ -50,7 +50,7 @@ android {
 }
 
 dependencies {
-    // Все версии — из gradle/libs.versions.toml (единственный источник, B2).
+    // Все версии — из gradle/libs.versions.toml (единственный источник).
     // Локальное хранилище — обычный android.database.sqlite (SQLiteOpenHelper),
     // без Room и без шифрования. Внешнее облако не используется.
 
@@ -81,7 +81,7 @@ dependencies {
     implementation(libs.androidx.work.runtime.ktx)
     implementation(libs.androidx.swiperefreshlayout)
 
-    // ��������� LLM (Gemma/Qwen .litertlm) ��� ���������� ���������
+    // Локальная LLM (Gemma/Qwen .litertlm) для голосового помощника
     implementation(libs.litertlm.android)
 
     // UI-разметка тегов

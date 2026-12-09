@@ -347,7 +347,7 @@ class ServerClient(private val config: ServerConfig) : ServerApi {
     ): Request {
         val builder = Request.Builder().url(url)
         if (authorized) {
-            // SRV-01: Basic-креды в UTF-8 (сервер/десктоп используют UTF-8).
+            // Basic-креды в UTF-8 (сервер/десктоп используют UTF-8).
             builder.header("Authorization", ServerAuth.basic(config.login, config.password))
         }
         builder.header("Accept", "application/json")

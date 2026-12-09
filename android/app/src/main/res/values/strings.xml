@@ -12,13 +12,11 @@
     <string name="pin_attempts_left">Неверный PIN. Осталось попыток: %1$d</string>
     <string name="pin_reset_confirm_title">Сбросить PIN?</string>
     <string name="pin_reset_confirm_message">Задачи, заметки и настройки синхронизации сохранятся. Придумайте новый PIN.</string>
-    <string name="pin_reset_action">Сбросить</string>
     <string name="pin_reset_no_device_lock">Сброс невозможен: на устройстве не задан способ блокировки (PIN, графический ключ или пароль). Задайте его в настройках системы.</string>
     <string name="pin_forgot_title">Сброс PIN</string>
     <string name="pin_forgot_message">Для сброса PIN-кода потребуется очистить данные приложения. Все несохранённые изменения будут потеряны.</string>
     <string name="ok">ОК</string>
     <string name="cancel">Отмена</string>
-    <string name="save">Сохранить</string>
 
     <!-- Задачи -->
     <string name="task_delete_title">Удалить задачу?</string>
@@ -47,7 +45,6 @@
     <string name="settings_notifications_interval_6">Каждые 6 часов</string>
     <string name="settings_notifications_interval_12">Каждые 12 часов</string>
     <string name="settings_notifications_permission_denied">Разрешите уведомления для Taskas в настройках Android</string>
-    <string name="settings_notifications_saved">Уведомления обновлены</string>
     <string name="settings_auto_sync_on_start">Синхронизировать при запуске</string>
     <string name="settings_assistant_enabled">Использовать ИИ-помощник</string>
     <string name="assistant_section_title">ИИ-Помощник</string>
@@ -67,15 +64,9 @@
     <string name="assistant_templates_empty">Шаблонов пока нет</string>
 
     <!-- Заметки -->
-    <string name="notes_add">Новая заметка</string>
     <string name="notes_new_name">Название заметки</string>
-    <string name="notes_new_name_hint">Например: Список покупок</string>
-    <string name="notes_name_empty">Название не может быть пустым</string>
-    <string name="notes_no_title">Без названия</string>
-    <string name="notes_edit">Редактировать</string>
     <string name="notes_saved">Заметка сохранена</string>
     <string name="notes_save_failed">Не удалось сохранить заметку</string>
-    <string name="notes_empty">Заметок пока нет</string>
     <string name="notes_editor_hint">Текст в формате Markdown…</string>
     <string name="notes_editor_title">Заметка</string>
     <string name="notes_save">Сохранить</string>
@@ -85,28 +76,17 @@
     <string name="notes_cancel">Отмена</string>
     <string name="share_to_task_empty">Нечего добавить в задачу</string>
     <string name="share_to_task_label">Taskas: добавить задачу</string>
-    <string name="share_to_task_title">Новая задача из «Поделиться»</string>
 
     <!-- Обмен файлами -->
-    <string name="share_title">Обмен файлами</string>
-    <string name="share_send_section">Отправить файл</string>
-    <string name="share_receive_section">Скачать файл</string>
-    <string name="share_pick_file">Выбрать файл</string>
     <string name="share_no_file">Файл не выбран</string>
-    <string name="share_upload">Загрузить</string>
-    <string name="share_download">Скачать файл</string>
     <string name="share_scan_qr">Сканировать QR</string>
     <string name="share_id_hint">4-значный код</string>
-    <string name="share_uploaded">Файл загружен. Код: %1$s</string>
     <string name="share_upload_failed">Не удалось загрузить: %1$s</string>
     <string name="share_download_failed">Не удалось скачать: %1$s</string>
     <string name="share_saved">Файл сохранён</string>
     <string name="share_bad_id">Введите 4-значный код</string>
     <string name="share_code_missing">Сервер не вернул 4-значный код</string>
     <string name="share_download_verified">Скачано. SHA-256 проверен: %1$s…</string>
-    <string name="share_too_big">Файл больше %1$d МБ — такой размер не поддерживается</string>
-    <string name="share_file_missing">Файл с таким кодом не найден</string>
-    <string name="share_wait">Подождите…</string>
     <string name="share_cancel">Отмена</string>
     <string name="share_cancelling">Отмена…</string>
     <string name="share_cancelled">Операция отменена</string>
@@ -119,47 +99,12 @@
     <string name="share_dedup">Этот файл уже был на сервере — ссылка получена без повторной загрузки</string>
     <string name="share_saved_path">Файл сохранён: %1$s</string>
     <!-- Голосовой ИИ-помощник -->
-    <string name="assistant_open">Голосовой помощник</string>
-    <string name="assistant_title">ИИ-помощник</string>
-    <string name="assistant_listening">Говорите…</string>
-    <string name="assistant_thinking">Обрабатываю…</string>
-    <string name="assistant_repeat">Переделать</string>
-    <string name="assistant_add">Добавить</string>
-    <string name="assistant_show">Показать</string>
-    <string name="assistant_open_calendar">Открыть календарь</string>
-    <string name="assistant_close">Закрыть</string>
-    <string name="assistant_text_mode">Ввести текстом</string>
-    <string name="assistant_send">Отправить</string>
-    <string name="assistant_unknown">Не понял команду</string>
     <string name="assistant_mic_denied">Разрешите доступ к микрофону в настройках Android</string>
-    <string name="assistant_no_speech">Не расслышал. Попробуйте ещё раз или введите текстом.</string>
     <string name="assistant_no_recognizer">На устройстве нет распознавания речи — введите текстом.</string>
-    <string name="assistant_model_missing">Модель Gemma 3 1B не установлена — пока работают базовые команды.</string>
-    <string name="assistant_import_model">Импортировать .litertlm</string>
-    <string name="assistant_download_qwen">Скачать Qwen 0.6B (613 МБ)</string>
-    <string name="assistant_continue_no_model">Продолжить без модели</string>
     <string name="assistant_model_import_ok">Модель установлена: %1$s</string>
     <string name="assistant_model_import_failed">Не удалось установить модель: %1$s</string>
-    <string name="assistant_download_progress">Загрузка модели: %1$d%% (%2$s из %3$s)</string>
-    <string name="assistant_download_failed">Не удалось скачать модель: %1$s</string>
-    <string name="assistant_task_added">Задача добавлена</string>
-    <string name="assistant_hint">Например: «Напомни завтра в 15:30 сходить на почту, это важно»</string>
-    <string name="assistant_import_hint">Gemma 3 1B (~600 МБ): скачайте на Hugging Face (litert-community/Gemma3-1B-IT, файл .litertlm, требуется принятие лицензии Gemma), затем импортируйте здесь. Для быстрой проверки можно скачать Qwen3 0.6B.</string>
-    <string name="assistant_downloading">Загрузка…</string>
-    <string name="assistant_retry">Повторить</string>
-    <string name="assistant_answer_empty">Задач не найдено.</string>
-    <string name="assistant_model_button">Модель</string>
-    <string name="assistant_model_none">Модель не установлена</string>
-    <string name="assistant_model_delete">Удалить модель</string>
-    <string name="assistant_model_deleted">Модель удалена</string>
-    <string name="assistant_model_size">Модель: %1$s</string>
-    <string name="assistant_model_load_failed">Не удалось загрузить модель: %1$s</string>
-    <string name="assistant_back">Назад</string>
     <string name="assistant_cancel">Отмена</string>
     <string name="assistant_confirm">Подтвердить</string>
-    <string name="assistant_choose_file">Выбор файла</string>
-    <string name="assistant_model_not_installed">Модель не установлена</string>
-    <string name="assistant_model_import_prompt">Импортируйте файл .litertlm</string>
     <string name="assistant_search_confirm">Выполнить поиск?</string>
     <string name="assistant_add_task">Добавить задачу</string>
     <string name="assistant_add_important_task">Добавить важную задачу</string>

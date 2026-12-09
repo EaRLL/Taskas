@@ -20,8 +20,7 @@ import java.util.Calendar
  * Календарь Taskas.
  *
  * Текущая версия показывает компактную карточку трёх недель и повестку
- * выбранного дня. Полноценные режимы DAY/MONTH/YEAR и pager-адаптеры были
- * недостижимы (render() всегда вызывал simple-версию), поэтому удалены.
+ * выбранного дня.
  */
 class CalendarActivity : AppCompatActivity() {
 

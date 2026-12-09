@@ -32,12 +32,6 @@ object NoteFoldersStore {
         emptyList()
     }
 
-    fun saveWithDeleted(
-        context: Context,
-        folders: List<NoteFolder>,
-        deleted: List<Tombstone>
-    ): Boolean = write(context, folders, deleted, enqueue = true)
-
     internal fun saveFromSync(
         context: Context,
         folders: List<NoteFolder>,

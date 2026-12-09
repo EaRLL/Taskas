@@ -39,8 +39,8 @@ newBuild = oldBuild + 1
 re.Pattern = "(APP_VERSION_BUILD\s+)\d+"
 content = re.Replace(content, "$1" & newBuild)
 
-' --- 2b. Синхронизируем строку для VERSIONINFO в version_res.h ---
-' rc.exe не умеет склеивать L"4" L"." L"694", поэтому в version.h
+' --- 2b. Синхронизируем строку для VERSIONINFO в .rc ---
+' rc.exe не умеет склеивать соседние литералы, поэтому в version.h
 ' держим обычный литерал APP_VERSION_STRING_RAW "4.NNN".
 Dim reMajor, mMajor, major
 Set reMajor = New RegExp

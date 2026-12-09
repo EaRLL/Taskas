@@ -14,6 +14,7 @@ Latest/debug/
 Latest/ui/
 Latest/WebView2/
 Latest/data/
+Latest/WebView2Loader.dll
 Latest/*.exe
 Latest/*.pdb
 Latest/*.ilk
@@ -25,10 +26,6 @@ Latest/*.res
 Latest/*.lastbuildstate
 Latest/*.cache
 Latest/*.json
-
-# Старые каталоги сборки (на случай остатков)
-x64/
-Taskas/
 
 # ── NuGet ────────────────────────────────────────────────────
 packages/
@@ -50,6 +47,4 @@ cmark-*.zip
 *.bak
 Thumbs.db
 desktop.ini
-*.bak-before-e2e-cleanup
-*.bak-final
 

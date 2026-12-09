@@ -289,7 +289,7 @@ std::wstring ServerJsonError(const json& j) {
 // errorBody — тело HTTP-ответа: из него берём error.code, чтобы отличить
 // «файл не найден» (404 + file_not_found) от «нет файлового эндпоинта»
 // (404 без JSON, т.е. старая версия taskas_server).
-// t34 (CPP-03): единый маппинг серверных кодов — квоту не путаем с «слишком
+// Единый маппинг серверных кодов — квоту не путаем с «слишком
 // большим файлом», codes_exhausted — «все коды заняты».
 std::wstring FileErrorText(const taskas_server::HttpResult& hr,
     const wchar_t* operation, const std::string& errorBody)
@@ -389,7 +389,7 @@ std::wstring MakeTempPartPath() {
 }
 
 // =============================================================
-// Разбор ответа сервера: код файла (t25)
+// Разбор ответа сервера: код файла
 // =============================================================
 // `code` может прийти строкой ("0427") или числом (427) — нормализуем к
 // 4 символам с ведущими нулями. Пусто — сервер старый/поля нет/мусор.
@@ -419,7 +419,7 @@ std::wstring ReadCodeFromResponse(const json& resp) {
 // Публичный API
 // =============================================================
 
-// ---- Короткие коды файлов (t25) ----
+// ---- Короткие коды файлов ----
 bool IsShortCode(const std::wstring& value) {
     if (value.size() != 4) return false;
     for (wchar_t c : value) {
@@ -449,7 +449,7 @@ std::wstring NormalizeFileCode(const std::wstring& raw) {
 }
 
 std::wstring FilesGetPath(const std::wstring& code) {
-    // Решение владельца (t34): файл адресуется ТОЛЬКО 4-значным кодом.
+    // Решение владельца: файл адресуется ТОЛЬКО 4-значным кодом.
     if (!IsShortCode(code)) return L"";
     return L"/api/files_get.php?code=" + UrlEncodeComponent(code);
 }
@@ -459,7 +459,7 @@ bool IsConfigured(const taskas_server::Config& cfg) {
 }
 
 taskas_server::Config ConfigFromSettings() {
-    // CPP-05: вызывать только на главном потоке; фон получает снимок.
+    // Вызывать только на главном потоке; фон получает снимок.
     taskas_server::Config cfg;
     cfg.baseUrl = g_serverUrl;
     cfg.login = g_serverLogin;
@@ -580,7 +580,7 @@ UploadResult UploadFile(const taskas_server::Config& cfg,
     if (JsonBool(prepareResp, "dedup")) {
         const std::wstring fileId = JsonString(prepareResp, "file_id");
         r.fileId = fileId;
-        // t25/t34: у существующего файла код уже назначен — забираем его.
+        // У существующего файла код уже назначен — забираем его.
         // Без кода работать нельзя (решение владельца: 32-hex ID не нужен).
         r.code = ReadCodeFromResponse(prepareResp);
         if (r.code.empty()) {
@@ -713,7 +713,7 @@ UploadResult UploadFile(const taskas_server::Config& cfg,
     }
     r.fileId = JsonString(commitResp, "file_id");
     r.dedup = JsonBool(commitResp, "dedup");
-    // t25/t34: сервер назначает 4-значный код при commit. Без кода работать
+    // Сервер назначает 4-значный код при commit. Без кода работать
     // нельзя (32-hex ID не используется) — просим обновить taskas_server.
     r.code = ReadCodeFromResponse(commitResp);
     if (r.code.empty()) {
@@ -731,7 +731,7 @@ DownloadResult DownloadById(const taskas_server::Config& cfg,
     std::atomic<bool>* cancelFlag)
 {
     DownloadResult r;
-    // t34: файл адресуется ТОЛЬКО 4-значным кодом (32-hex ID убран).
+    // Файл адресуется ТОЛЬКО 4-значным кодом (32-hex ID убран).
     const std::wstring key = NormalizeFileCode(code);
     if (key.empty()) {
         r.error = L"Укажите 4-значный код файла (например, 0427)";
@@ -846,7 +846,7 @@ DownloadResult DownloadById(const taskas_server::Config& cfg,
         return r;
     }
 
-    // H1: сверка контрольной суммы скачанного файла с ETag сервера.
+    // Сверка контрольной суммы скачанного файла с ETag сервера.
     // Сервер Taskas отдаёт в ETag sha256 файла. Проверяем ДО выбора пути, чтобы
     // пользователь не сохранял повреждённый файл; при несовпадении .part
     // удаляется и предлагается повторить загрузку.

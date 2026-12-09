@@ -9,7 +9,6 @@ build/
 .externalNativeBuild
 .cxx
 local.properties
-.audit/
 *.log
 backups/
 *.apk

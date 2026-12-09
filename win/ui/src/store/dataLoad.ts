@@ -1,4 +1,4 @@
-// dataLoad.ts — состояние SAFE-01 (t40): локальные JSON повреждены.
+// dataLoad.ts — состояние: локальные JSON повреждены.
 //
 // C++ присылает:
 //   * DATA_LOAD_ERROR {tasks?:{failed,message,backupPath}, notes?:{...}}

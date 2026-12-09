@@ -42,7 +42,6 @@ namespace SqlStore {
     void Shutdown();
 
     bool IsReady();
-    std::wstring DbPath();
     std::wstring LastError();
 
     // true — в этом запуске выполнялась миграция JSON→SQLite.
@@ -91,11 +90,8 @@ namespace SqlStore {
     // Простое key/value: settings и sync_state
     // =============================================================
     bool SettingsGet(const std::wstring& key, std::wstring& outValue);
-    bool SettingsSet(const std::wstring& key, const std::wstring& value);
     bool SettingsSetMany(
         const std::vector<std::pair<std::wstring, std::wstring>>& kv);
-    bool SettingsLoadAll(
-        std::vector<std::pair<std::wstring, std::wstring>>& out);
 
     bool SyncStateGet(const std::wstring& key, std::wstring& outValue);
     bool SyncStateSet(const std::wstring& key, const std::wstring& value);
@@ -110,15 +106,14 @@ namespace SqlStore {
     // сущность могли изменить заново).
     bool OutboxDeleteIfGeneration(const std::wstring& entity,
         const std::wstring& id, unsigned long long generation);
-    bool OutboxClear();
     bool OutboxLoad(std::vector<SqlOutboxRow>& out);
 
     // =============================================================
-    // SAFE-01: повреждённый JSON при миграции
+    // Повреждённый JSON при миграции
     // =============================================================
     // true — соответствующий JSON существовал, но не был разобран: файл НЕ
     // удалён (рядом сохранена копия .bad-<дата>), запись/синхронизация
-    // блокируются до устранения причины (как в прежней версии).
+    // блокируются до устранения причины.
     bool TasksLoadFailed(std::wstring& outMessage, std::wstring& outBackupName);
     bool NotesLoadFailed(std::wstring& outMessage, std::wstring& outBackupName);
     bool TasksWritable();

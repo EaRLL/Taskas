@@ -6,7 +6,6 @@ declare(strict_types=1);
  * POST /api/files_commit.php
  * Тело: {"upload_id":"..."}
  * Ответ: {"ok":true,"code":"0427","rev":N,"dedup":bool}
- * (32-hex file_id в ответе больше нет — решение владельца «32hex не нужен нигде»)
  *
  * Проверяет размер и SHA-256, переносит содержимое в files/<sha256>,
  * вставляет/обновляет запись в files (новая ревизия) и выдаёт 4-значный
@@ -53,7 +52,7 @@ json_endpoint('POST', static function (): void {
     }
 
     $result = db_tx(static function (PDO $pdo) use ($userId, $meta, $part, $actualSha): array {
-        // N-04: сначала блокируем счётчик ревизий БЕЗ инкремента — это
+        // Сначала блокируем счётчик ревизий БЕЗ инкремента — это
         // сериализует пользователя (включая выдачу кодов), но ревизия не
         // «сгорает», если дальше окажется дедупликация.
         rev_lock_next($pdo, $userId);
@@ -67,7 +66,7 @@ json_endpoint('POST', static function (): void {
         if ($existing !== false) {
             $existingId = (string) $existing['id'];
 
-            // N-07: если blob успел исчезнуть (гонка с GC после удаления
+            // Если blob успел исчезнуть (гонка с GC после удаления
             // последней живой ссылки), восстанавливаем его из нашего .part.
             if (!is_file(file_blob_path($actualSha)) && is_file($part)) {
                 install_blob($part, $actualSha);
@@ -87,7 +86,7 @@ json_endpoint('POST', static function (): void {
             $pdo->prepare('UPDATE files SET updated_at = ? WHERE user_id = ? AND id = ?')
                 ->execute([utc_now(), $userId, $existingId]);
 
-            // N-04: в ответе — фактическая ревизия строки, а не «выделенная» зря.
+            // В ответе — фактическая ревизия строки, а не «выделенная» зря.
             $revStmt = $pdo->prepare('SELECT rev FROM files WHERE user_id = ? AND id = ?');
             $revStmt->execute([$userId, $existingId]);
             $actualRev = (int) $revStmt->fetchColumn();
@@ -101,7 +100,7 @@ json_endpoint('POST', static function (): void {
         $fileId = new_file_id($pdo, $userId);
         $code = short_code_generate($pdo, $userId);
         $now = utc_now();
-        // N-07: строка вставляется ДО install_blob(). Если параллельный GC
+        // Строка вставляется ДО install_blob(). Если параллельный GC
         // изымает blob, он ждёт на gap-блокировке idx_files_sha256; после нашего
         // commit GC увидит живую ссылку и blob не тронет, а install_blob()
         // к тому моменту уже переименует .part (или восстановит файл).

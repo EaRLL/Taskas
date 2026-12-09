@@ -9,13 +9,13 @@ void NativeNoteWindow_Register(HINSTANCE hInst);
 void NativeNoteWindow_SetHostWindow(HWND hWnd);
 void NativeNoteWindow_Open(HWND parent, const std::wstring& noteId, const std::wstring& noteTitle);
 
-// N1: обработка отложенного освобождения контроллера WebView2 закрытого
+// Обработка отложенного освобождения контроллера WebView2 закрытого
 // окна заметки. Вызывается из MainWndProc по WM_APP_NOTE_RELEASE (lParam —
 // std::shared_ptr<NoteState>*); без этого сообщение уходило в DefWindowProc,
 // shared_ptr утекал, а controller->Close() не вызывался никогда.
 void NativeNoteWindow_HandleRelease(LPARAM lParam);
 
-// N7: закрыть все окна заметок, дав им сохранить текст (WM_CLOSE → флаш).
+// Закрыть все окна заметок, дав им сохранить текст (WM_CLOSE → флаш).
 // force=true — повторный проход для «зависших» окон (закрыть немедленно).
 // Возвращает число окон, которым отправлено сообщение о закрытии.
 int NativeNoteWindow_CloseAll(bool force);

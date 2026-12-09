@@ -60,7 +60,7 @@ json_endpoint('POST', static function (): void {
         return sync_run($pdo, $userId, $baseRev, $push);
     });
 
-    // SRV-04: содержимое файлов, помеченных deleted через sync, освобождаем
+    // Содержимое файлов, помеченных deleted через sync, освобождаем
     // ПОСЛЕ commit и вне транзакции (GC берёт свои блокировки и изымает blob
     // через карантин). Список — служебный, в ответ клиенту не попадает.
     if (!empty($response['_gc_sha256']) && is_array($response['_gc_sha256'])) {
@@ -153,7 +153,7 @@ function sync_run(PDO $pdo, int $userId, int $baseRev, array $push): array
     // Блокируем счётчик ревизий: все записи пользователя сериализуются.
     $next = rev_lock_next($pdo, $userId);
     $headBefore = $next - 1;
-    // SRV-13: водяной знак компакции надгробий. Клиент, отставший ниже него,
+    // Водяной знак компакции надгробий. Клиент, отставший ниже него,
     // был офлайн дольше срока хранения надгробий — его локальное состояние может
     // содержать записи, которые сервер уже удалил физически. Такому клиенту
     // сообщаем reset_required, чтобы он перезагрузил данные, а не «воскресил» их.
@@ -186,7 +186,7 @@ function sync_run(PDO $pdo, int $userId, int $baseRev, array $push): array
 
     // 1. Проверка push-элементов и разрешение конфликтов (без записи).
     $conflicts = [];
-    $issuedCodes = []; // N-02: коды, выданные в этом запросе (ещё не видны в БД)
+    $issuedCodes = []; // Коды, выданные в этом запросе (ещё не видны в БД)
     $toApply = [
         'tasks' => sync_check_tasks($pdo, $userId, $push['tasks'], $conflicts),
         'note_folders' => sync_check_note_folders($pdo, $userId, $push['note_folders'], $conflicts),
@@ -383,7 +383,7 @@ function sync_add_conflict(array &$conflicts, string $entity, string $id, string
 }
 
 /**
- * Совпадает ли присланный элемент с уже сохранённой строкой (SRV-07).
+ * Совпадает ли присланный элемент с уже сохранённой строкой.
  *
  * Если клиент повторяет push с тем же updated_at и тем же содержимым, писать
  * нечего: строка не перезаписывается и ревизия не тратится. Иначе каждый
@@ -478,7 +478,7 @@ function sync_check_tasks(PDO $pdo, int $userId, array $items, array &$conflicts
                 'text', 'state', 'was_red', 'has_due', 'due_date', 'priority',
                 'extra1', 'extra2', 'extra3', 'extra4', 'extra5', 'updated_at', 'deleted',
             ])) {
-                continue; // состояние не изменилось — не пишем и не тратим ревизию (SRV-07)
+                continue; // состояние не изменилось — не пишем и не тратим ревизию
             }
             $result[] = ['existing' => $server !== false, 'data' => $data];
         } catch (SyncItemInvalid $e) {
@@ -670,7 +670,7 @@ function sync_check_notes(PDO $pdo, int $userId, array $items, array &$conflicts
             if ($server !== false && sync_row_unchanged($data, sync_row_canonical($server, (string) $serverAt), [
                 'title', 'folder_id', 'updated_at', 'deleted',
             ])) {
-                continue; // состояние не изменилось — не пишем и не тратим ревизию (SRV-07)
+                continue; // состояние не изменилось — не пишем и не тратим ревизию
             }
             $result[] = ['existing' => $server !== false, 'data' => $data];
         } catch (SyncItemInvalid $e) {
@@ -725,7 +725,7 @@ function sync_check_note_texts(PDO $pdo, int $userId, array $items, array &$conf
             if ($server !== false && sync_row_unchanged($data, sync_row_canonical($server, (string) $serverAt), [
                 'content', 'updated_at',
             ])) {
-                continue; // состояние не изменилось — не пишем и не тратим ревизию (SRV-07)
+                continue; // состояние не изменилось — не пишем и не тратим ревизию
             }
             $result[] = ['existing' => $server !== false, 'data' => $data];
         } catch (SyncItemInvalid $e) {
@@ -815,7 +815,7 @@ function sync_check_files(PDO $pdo, int $userId, array $items, array &$conflicts
                 ? (string) $server['short_code']
                 : null;
             if (is_valid_short_code($existingCode)) {
-                // N-03: при восстановлении надгробия (deleted 1 → 0) код мог быть
+                // При восстановлении надгробия (deleted 1 → 0) код мог быть
                 // выдан другому живому файлу — тогда выдаём новый.
                 $restoring = $server !== false && (int) $server['deleted'] === 1 && $deleted === 0;
                 if ($restoring) {
@@ -829,7 +829,7 @@ function sync_check_files(PDO $pdo, int $userId, array $items, array &$conflicts
                 }
             }
             $code = is_valid_short_code($existingCode) ? $existingCode : short_code_generate($pdo, $userId);
-            // N-02: коды, уже выданные в ЭТОМ запросе, ещё не видны в БД —
+            // Коды, уже выданные в ЭТОМ запросе, ещё не видны в БД —
             // исключаем повторы вручную (проверка занятости смотрит только таблицу).
             $guard = 0;
             while (isset($issuedCodes[$code]) && $guard++ < 100) {
@@ -851,7 +851,7 @@ function sync_check_files(PDO $pdo, int $userId, array $items, array &$conflicts
             if ($server !== false && sync_row_unchanged($data, sync_row_canonical($server, (string) $serverAt), [
                 'name', 'mime', 'size', 'sha256', 'code', 'updated_at', 'deleted',
             ])) {
-                continue; // состояние не изменилось — не пишем и не тратим ревизию (SRV-07)
+                continue; // состояние не изменилось — не пишем и не тратим ревизию
             }
             $result[] = ['existing' => $server !== false, 'data' => $data];
         } catch (SyncItemInvalid $e) {
@@ -1119,7 +1119,7 @@ function sync_pull_files(PDO $pdo, int $userId, int $fromRev, int $toRev): array
 
     $result = [];
     foreach ($stmt as $row) {
-        // 32-hex file_id в дельты НЕ отдаём (решение владельца): единственный
+        // 32-hex file_id в дельты НЕ отдаём: единственный
         // публичный идентификатор файла — 4-значный `code`. Внутренний PK
         // (user_id, id) остаётся только на сервере; push по-прежнему принимает
         // `id` для совместимости с существующими БД-строками.

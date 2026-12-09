@@ -1,6 +1,5 @@
 // Theme.cpp — единый файл темы: таблица полей + определения глобальных
-// переменных. Ранее было три файла (ThemeFields.cpp, ThemeGlobals.cpp и
-// ThemeFields.h) — они всегда менялись вместе, поэтому объединены.
+// переменных.
 #define NOMINMAX
 #include <windows.h>
 #include "Theme.h"
@@ -223,7 +222,7 @@ const ThemeField kThemeFields[] = {
     { L"ScrollThumb",         &Theme::ScrollThumb,         L"--taskas-scroll-thumb" },
     { L"ScrollThumbHover",    &Theme::ScrollThumbHover,    L"--taskas-scroll-thumb-hover" },
 
-    // ---- Прочее (не в CSS, но нужно для legacy/окон) ----
+    // ---- Прочее (не в CSS, но нужно для нативных окон) ----
     { L"TabInactiveText",     &Theme::TabInactiveText,     nullptr },
     { L"DarkModeBg",          &Theme::DarkModeBg,          nullptr },
     { L"CnfButtonBg",         &Theme::CnfButtonBg,         nullptr },

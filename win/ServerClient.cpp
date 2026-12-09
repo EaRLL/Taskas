@@ -575,7 +575,7 @@ bool ReadResponseBody(HINTERNET request, std::string& outBody,
 {
     outBody.clear();
     outWinHttpError = 0;
-    // N12: ограничение размера ответа. Битый/огромный ответ (HTML от прокси,
+    // Ограничение размера ответа. Битый/огромный ответ (HTML от прокси,
     // ошибочно отданный файл) иначе уходит в std::string + nlohmann::json,
     // который ест в 5-10 раз больше памяти (риск OOM). Лимит с запасом
     // относительно post_max_size=40M на сервере.
@@ -887,14 +887,6 @@ bool Request(const Config& cfg, const std::wstring& method,
         QueryHeaderString(request.get(), L"Content-Disposition", disposition);
         QueryHeaderString(request.get(), L"X-File-Name", xFileName);
         out.fileName = FileNameFromHeaders(disposition, xFileName);
-        QueryHeaderString(request.get(), L"ETag", out.etag);
-        DWORD length = 0;
-        DWORD lengthSize = (DWORD)sizeof(length);
-        out.hasContentLength = WinHttpQueryHeaders(request.get(),
-            WINHTTP_QUERY_CONTENT_LENGTH | WINHTTP_QUERY_FLAG_NUMBER,
-            WINHTTP_HEADER_NAME_BY_INDEX, &length, &lengthSize,
-            WINHTTP_NO_HEADER_INDEX) != FALSE;
-        if (out.hasContentLength) out.contentLength = (uint64_t)length;
     }
 
     // 6. Тело ответа.

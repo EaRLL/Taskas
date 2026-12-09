@@ -1,5 +1,4 @@
 // main.cpp — точка входа и главное окно.
-// Этап 10: legacy UI удалён, остаётся React (WebView2) + Win32-окно.
 #define NOMINMAX
 #include <windows.h>
 #include <windowsx.h>
@@ -43,15 +42,15 @@ HWND g_hMainWnd = nullptr;
 
 static bool g_pendingExit = false;
 
-// Таймеры выхода из приложения.
-// 0xC10 — «дождались синка, закрываемся»; 0xC11 — «даём окнам заметок
-// сохранить текст, затем закрываемся» (N7).
+// Таймеры выхода из приложения:
+// 0xC10 — «дождались синка, закрываемся»;
+// 0xC11 — «даём окнам заметок сохранить текст, затем закрываемся».
 static const UINT_PTR kExitSyncTimerId = 0xC10;
 static const UINT_PTR kExitNotesTimerId = 0xC11;
 static int g_exitSyncTimerTicks = 0;
 static int g_exitNotesTimerTicks = 0;
 
-// ---- Центрирование окна на мониторе (было в ClControls.cpp) ----
+// ---- Центрирование окна на мониторе ----
 static RECT GetMonitorWorkAreaFromCursor() {
     POINT pt;
     if (!GetCursorPos(&pt)) { pt.x = 0; pt.y = 0; }
@@ -95,7 +94,7 @@ void App_BroadcastThemeChanged() {
 
 static void TryFinishInitialSync(HWND hwnd) {
     if (g_syncRunning.load()) return;
-    // N6: не завершаем выход, пока идут загрузки файлов/прочие операции
+    // Не завершаем выход, пока идут загрузки файлов/прочие операции
     // (SyncCountGuard): иначе рабочие потоки останутся при разрушении
     // статических объектов процесса.
     if (App_ActiveSyncCount() > 0) return;
@@ -111,7 +110,7 @@ static void TryFinishInitialSync(HWND hwnd) {
     }
 
     if (g_pendingExit) {
-        // N7: не выходим, пока открыты окна заметок — они ещё сохраняют
+        // Не выходим, пока открыты окна заметок — они ещё сохраняют
         // черновики. Принудительно закрываем их и проверяем ещё раз.
         if (NativeNoteWindow_OpenCount() > 0) {
             NativeNoteWindow_CloseAll(true);
@@ -167,7 +166,7 @@ LRESULT CALLBACK MainWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) 
     }
 
     case WM_APP_DOWNLOAD_PICK_PATH:
-        // N8: диалог «Сохранить как» из «Обмена» показываем на UI-потоке
+        // Диалог «Сохранить как» из «Обмена» показываем на UI-потоке
         // (поток скачивания ждёт результат на событии).
         Ipc::HandleDownloadPickPath(lParam);
         return 0;
@@ -275,8 +274,7 @@ LRESULT CALLBACK MainWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) 
     }
 
     case WM_SIZE: {
-        // Кастомной 34-пиксельной полосы заголовка больше нет: кнопки окна
-        // живут в WebView-шапке. Оставляем тонкую рамку для ресайза.
+        // Кнопки окна живут в WebView-шапке; для ресайза оставляем тонкую рамку.
         const int RESIZE_BORDER = 6;
         RECT rc; GetClientRect(hwnd, &rc);
         int w = rc.right - RESIZE_BORDER * 2;
@@ -325,7 +323,7 @@ LRESULT CALLBACK MainWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) 
         return 1;
     }
     case WM_CLOSE: {
-        // N7: сначала закрываем окна заметок — каждое сохранит черновик
+        // Сначала закрываем окна заметок — каждое сохранит черновик
         // (см. NativeNoteWindow WM_CLOSE → флаш). Без этого при выходе
         // терялся набранный, но ещё не сохранённый текст.
         if (NativeNoteWindow_CloseAll(false) > 0) {
@@ -354,7 +352,7 @@ LRESULT CALLBACK MainWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) 
             return 0;
         }
         if (wParam == kExitSyncTimerId) {
-            // N6: не убиваем процесс, пока в рабочих потоках идут запросы —
+            // Не убиваем процесс, пока в рабочих потоках идут запросы —
             // ждём (но не дольше ~3 дополнительных периодов), иначе рискуем
             // упасть при разрушении статических объектов под живыми потоками.
             if (App_ActiveSyncCount() > 0 && g_exitSyncTimerTicks < 3) {
@@ -373,9 +371,8 @@ LRESULT CALLBACK MainWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) 
         break;
 
     case WM_APP_NOTE_RELEASE:
-        // N1: освобождение WebView2-контроллера закрытого окна заметки
-        // (раньше сообщение не обрабатывалось: shared_ptr и контроллер
-        // утекали на каждое закрытие окна).
+        // Освобождение WebView2-контроллера закрытого окна заметки: иначе
+        // shared_ptr и контроллер утекали бы на каждое закрытие окна.
         NativeNoteWindow_HandleRelease(lParam);
         return 0;
 
@@ -387,7 +384,7 @@ LRESULT CALLBACK MainWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) 
 
         UiHost::Destroy();
 
-        // N2: сохраняем только если настройки были прочитаны (иначе запись
+        // Сохраняем только если настройки были прочитаны (иначе запись
         // дефолтов уничтожила бы pinHash и креды сервера).
         if (AppSettings_SafeToSave()) AppSettings_Save();
         else OutputDebugStringW(L"[Main] Настройки не сохранены: файл не был прочитан\n");
@@ -403,7 +400,7 @@ LRESULT CALLBACK MainWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) 
         try { taskas_server::Shutdown(); }
         catch (...) {}
 
-        // N1: дренаж отложенных освобождений WebView2-контроллеров окон
+        // Дренаж отложенных освобождений WebView2-контроллеров окон
         // заметок — иначе shared_ptr/контроллер, уже стоящие в очереди,
         // утекут при выходе.
         {
@@ -459,7 +456,7 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, PWSTR, int nCmdShow) {    CoInit
         ICC_TAB_CLASSES | ICC_DATE_CLASSES | ICC_STANDARD_CLASSES };
     InitCommonControlsEx(&icc);
 
-    // N26: ThemeStore грузится один раз — после AppSettings_Load, иначе
+    // ThemeStore грузится один раз — после AppSettings_Load, иначе
     // первый вызов читает тему по дефолту и зря сканирует папку тем.
     // SQLite инициализируется ДО настроек: они тоже хранятся в БД.
     if (!SqlStore::Init()) {
@@ -509,7 +506,7 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, PWSTR, int nCmdShow) {    CoInit
             return 0;
         }
         if (createMode) {
-            // N2: пустой pinHash мог получиться не из-за «нового владельца»,
+            // Пустой pinHash мог получиться не из-за «нового владельца»,
             // а из-за сбоя чтения настроек. В этом случае локальные данные
             // НЕ стираем: сначала нужно восстановить настройки.
             if (!AppSettings_SafeToSave()) {

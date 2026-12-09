@@ -12,7 +12,7 @@ import React,{
 import {sendMessage,onMessage} from '../ipc';
 import {Note,NoteFolder,isNOTES,isNOTES_UPDATED,isERROR} from '../ipc/types';
 
-// SAFE-01 (t46): причина блокировки локального хранилища заметок.
+// Причина блокировки локального хранилища заметок.
 export interface NotesLoadError {
     message: string;
     backupPath?: string;
@@ -107,7 +107,7 @@ interface NotesContextValue {
     folders: NoteFolder[];
     loading: boolean;
     error: string|null;
-    /** SAFE-01: локальные данные заметок не загружены. */
+    /** Локальные данные заметок не загружены. */
     loadError: NotesLoadError|null;
     createNote: (title: string,folderId?: string) => void;
     saveNoteText: (id: string,title: string,text: string) => void;

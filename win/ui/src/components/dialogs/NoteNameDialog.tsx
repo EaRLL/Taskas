@@ -1,5 +1,4 @@
 // NoteNameDialog.tsx — диалог «Новая заметка» (порт NoteNameDlg из NotesPanel.cpp).
-// На Этапе 7 только компонент; подключается на Этапе 8 (Заметки).
 import React,{useState} from 'react';
 import Modal from './Modal';
 

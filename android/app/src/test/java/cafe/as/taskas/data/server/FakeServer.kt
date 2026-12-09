@@ -47,10 +47,10 @@ class FakeServer(
     /** Вызывается перед применением push (для теста «сервер успел обновиться»). */
     var beforePush: (() -> Unit)? = null
 
-    /** Для H1-теста: подменить ETag (неверная контрольная сумма). */
+    /** Для теста проверки контрольной суммы: подменить ETag. */
     var etagOverride: String? = null
 
-    /** Для H1-теста: не отдавать ETag вообще. */
+    /** Для теста проверки контрольной суммы: не отдавать ETag вообще. */
     var suppressEtag: Boolean = false
 
     /** Все тела sync-запросов (для проверки, что ушло на сервер). */
@@ -115,11 +115,6 @@ class FakeServer(
 
     @Synchronized
     fun storedFileCount(): Int = files.values.count { !it.deleted }
-
-    @Synchronized
-    fun storedFile(id: String): StoredFile? = files[id]?.let {
-        StoredFile(it.id, it.name, it.mime, it.bytes, it.sha256, it.code, it.deleted, it.rev)
-    }
 
     @Synchronized
     fun storedFileByCode(code: String): StoredFile? =

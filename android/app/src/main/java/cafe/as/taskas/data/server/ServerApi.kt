@@ -7,9 +7,7 @@ data class ServerConfig(
     val baseUrl: String,
     val login: String,
     val password: String
-) {
-    fun isValid(): Boolean = baseUrl.isNotBlank() && login.isNotBlank() && password.isNotEmpty()
-}
+)
 
 data class ServerPingInfo(
     val version: String = "",

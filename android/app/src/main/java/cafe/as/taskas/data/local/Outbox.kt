@@ -41,17 +41,9 @@ object Outbox {
         fun ids(entity: String): Set<String> =
             entries.asSequence().filter { it.entity == entity }.mapTo(LinkedHashSet()) { it.id }
 
-        fun generations(entity: String): Map<String, Long> =
-            entries.asSequence().filter { it.entity == entity }
-                .associateTo(LinkedHashMap()) { it.id to it.generation }
-
         val taskIds: Set<String> get() = ids(ENTITY_TASKS)
         val noteIds: Set<String> get() = ids(ENTITY_NOTES)
         val folderIds: Set<String> get() = ids(ENTITY_NOTE_FOLDERS)
-
-        val taskGens: Map<String, Long> get() = generations(ENTITY_TASKS)
-        val noteGens: Map<String, Long> get() = generations(ENTITY_NOTES)
-        val folderGens: Map<String, Long> get() = generations(ENTITY_NOTE_FOLDERS)
 
         fun isEmpty(): Boolean = entries.isEmpty()
 
@@ -59,10 +51,6 @@ object Outbox {
         fun excluding(keys: Set<Pair<String, String>>): Snapshot {
             if (keys.isEmpty()) return this
             return Snapshot(entries.filterNot { (it.entity to it.id) in keys })
-        }
-
-        companion object {
-            val EMPTY = Snapshot(emptyList())
         }
     }
 

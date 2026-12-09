@@ -2,7 +2,7 @@
 //
 // Тема — это CSS-файл. Цвета читаются из переменных --taskas-* и
 // используются как native-цветами (COLORREF), так и WebView (CSS-текст
-// вставляется в HTML). Только Light и Dark.
+// вставляется в HTML).
 #pragma once
 #define NOMINMAX
 #include <windows.h>

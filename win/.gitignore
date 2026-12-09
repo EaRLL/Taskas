@@ -11,11 +11,8 @@
 # ── Артефакты MSBuild в Latest/ ───────────────────────────────
 Latest/obj/
 Latest/debug/
-Latest/ui/
 Latest/WebView2/
 Latest/data/
-Latest/WebView2Loader.dll
-Latest/*.exe
 Latest/*.pdb
 Latest/*.ilk
 Latest/*.exp

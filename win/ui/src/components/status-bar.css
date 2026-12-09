@@ -1,0 +1,19 @@
+.status-bar {
+    flex: 0 0 auto;
+    height: var(--taskas-statusbar-h);
+    padding: 0 10px;
+    background: var(--taskas-bg);
+    color: var(--taskas-text-dim);
+    font-size: var(--taskas-fs-xs);
+    line-height: var(--taskas-statusbar-h);
+    text-align: right;
+    border-top: 1px solid var(--taskas-border);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    font-variant-numeric: tabular-nums;
+}
+
+    .status-bar.error {
+        color: var(--taskas-error);
+    }

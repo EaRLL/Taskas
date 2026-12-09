@@ -1,0 +1,168 @@
+/* @name: Solarized Light */
+/* Taskas theme — Solarized Light. Единственный источник цветов/токенов для WebView и native. */
+:root {
+    color-scheme: light;
+
+    /* ---- Типографика ---- */
+    --taskas-font-ui: "Manrope", "Segoe UI Variable Text", "Segoe UI", system-ui, -apple-system, sans-serif;
+    --taskas-font-display: "Manrope", "Segoe UI Variable Display", "Segoe UI Semibold", "Segoe UI", system-ui, sans-serif;
+    --taskas-fs-base: 14px;
+    --taskas-fs-small: 12px;
+    --taskas-fs-xs: 11px;
+    --taskas-fs-title: 18px;
+    --taskas-fs-section: 13px;
+    --taskas-lh: 1.45;
+
+    /* ---- Сетка / форма ---- */
+    --taskas-space-1: 4px;
+    --taskas-space-2: 8px;
+    --taskas-space-3: 12px;
+    --taskas-space-4: 16px;
+    --taskas-space-5: 24px;
+    --taskas-radius-sm: 8px;
+    --taskas-radius: 12px;
+    --taskas-radius-card: 16px;
+    --taskas-radius-modal: 20px;
+    --taskas-radius-pill: 999px;
+    --taskas-tab-h: 38px;
+    --taskas-control-h: 38px;
+    --taskas-toolbar-h: 48px;
+    --taskas-row-pad-y: 14px;
+    --taskas-statusbar-h: 30px;
+    --taskas-shadow-sm: 0 1px 2px rgba(43, 42, 39, 0.06);
+    --taskas-shadow-md: 0 8px 24px rgba(43, 42, 39, 0.10);
+    --taskas-shadow-lg: 0 24px 64px rgba(43, 42, 39, 0.18);
+
+    /* ---- База ---- */
+    --taskas-bg: #FDF6E3;
+    --taskas-panel: #EEE8D5;
+    --taskas-surface: #FFFBF0;
+    --taskas-surface-2: #F4ECD8;
+    --taskas-border: #D9CDB0;
+    --taskas-border-strong: #C4B58F;
+    --taskas-text: #586E75;
+    --taskas-text-dim: #657B83;
+    --taskas-text-muted: #93A1A1;
+    --taskas-accent: #268BD2;
+    --taskas-accent-hover: #1F74B0;
+    --taskas-accent-soft: #DCEBF4;
+    --taskas-on-accent: #FFFFFF;
+    --taskas-error: #DC322F;
+    --taskas-danger-soft: #F7DDD9;
+    --taskas-danger-text: #B52B28;
+    --taskas-success: #859900;
+    --taskas-warning: #B58900;
+    --taskas-info: #2AA198;
+
+    /* ---- Строки задач ---- */
+    --taskas-row-normal: #FFFBF0;
+    --taskas-row-hover: #F4ECD8;
+    --taskas-row-red: #F7DDD9;
+    --taskas-row-red-hover: #F7DDD9;
+    --taskas-row-done: #EEE8D5;
+    --taskas-text-done: #93A1A1;
+    --taskas-text-hover: #586E75;
+    --taskas-text-done-hover: #657B83;
+
+    /* ---- Чекбоксы / сроки / важность ---- */
+    --taskas-check-bg: #FFFBF0;
+    --taskas-check-border: #C4B58F;
+    --taskas-due-red: #B52B28;
+    --taskas-due-red-hover: #DC322F;
+    --taskas-important-text: #B52B28;
+    --taskas-important-text-hover: #DC322F;
+    --taskas-important-text-done: #93A1A1;
+
+    /* ---- Поля ввода ---- */
+    --taskas-edit-bg: #FFFBF0;
+    --taskas-edit-text: #586E75;
+    --taskas-edit-caret: #586E75;
+    --taskas-selected: #268BD2;
+
+    /* ---- Обычные кнопки ---- */
+    --taskas-btn-normal-bg: #FFFBF0;
+    --taskas-btn-normal-border: #D9CDB0;
+    --taskas-btn-normal-text: #586E75;
+    --taskas-btn-hover-bg: #F4ECD8;
+    --taskas-btn-hover-border: #C4B58F;
+    --taskas-btn-hover-text: #586E75;
+    --taskas-btn-pressed-bg: #F4ECD8;
+    --taskas-btn-pressed-border: #C4B58F;
+    --taskas-btn-disabled-bg: #EEE8D5;
+    --taskas-btn-disabled-border: #D9CDB0;
+    --taskas-btn-disabled-text: #93A1A1;
+
+    /* ---- Акцентные кнопки ---- */
+    --taskas-accent-normal-bg: #268BD2;
+    --taskas-accent-normal-border: #268BD2;
+    --taskas-accent-normal-text: #FFFFFF;
+    --taskas-accent-hover-bg: #1F74B0;
+    --taskas-accent-hover-border: #1F74B0;
+    --taskas-accent-hover-text: #FFFFFF;
+    --taskas-accent-pressed-bg: #1F74B0;
+    --taskas-accent-pressed-border: #1F74B0;
+
+    /* ---- Приоритеты ---- */
+    --taskas-priority-info: #2AA198;
+    --taskas-priority-urgent: #DC322F;
+    --taskas-priority-high: #DC322F;
+    --taskas-priority-medium: #B58900;
+    --taskas-priority-low: #859900;
+    --taskas-priority-mark: #FFFFFF;
+    --taskas-priority-btn-bg: #F4ECD8;
+    --taskas-priority-btn-bg-hover: #D9CDB0;
+    --taskas-priority-none-mark: #FFFFFF;
+
+    /* ---- TitleBar / native ---- */
+    --taskas-titlebar-bg: #FDF6E3;
+    --taskas-titlebar-text: #586E75;
+    --taskas-titlebar-icon-bg: #FDF6E3;
+    --taskas-titlebar-btn-hover: #F4ECD8;
+    --taskas-titlebar-btn-pressed: #D9CDB0;
+    --taskas-titlebar-close-hover: #DC322F;
+    --taskas-titlebar-close-pressed: #DC322F;
+    --taskas-titlebar-btn-glyph: #586E75;
+    --taskas-titlebar-close-glyph: #FFFFFF;
+    --taskas-overlay: rgba(43, 42, 39, 0.42);
+
+    /* ---- Прогресс / ID / QR ---- */
+    --taskas-progress-bg: #F4ECD8;
+    --taskas-progress-track: #FDF6E3;
+    --taskas-progress-fill: #268BD2;
+    --taskas-progress-fill-error: #DC322F;
+    --taskas-idfield-bg: #FFFBF0;
+    --taskas-idfield-border: #D9CDB0;
+    --taskas-idfield-text: #586E75;
+    --taskas-qr-bg: #FFFFFF;
+    --taskas-qr-fg: #1B1E23;
+
+    /* ---- Хештеги / метки ---- */
+    --taskas-hashtag-bg: #DCEBF4;
+    --taskas-hashtag-bg-hover: #CBE2F0;
+    --taskas-hashtag-border: #268BD2;
+    --taskas-hashtag-text: #268BD2;
+    --taskas-label-bg: #F3E3C3;
+    --taskas-label-bg-hover: #EAD4AA;
+    --taskas-label-border: #C9A15F;
+    --taskas-label-text: #8A6416;
+
+    /* ---- Скроллбар ---- */
+    --taskas-scroll-track: #EEE8D5;
+    --taskas-scroll-thumb: #C4B58F;
+    --taskas-scroll-thumb-hover: #93A1A1;
+
+    /* ---- Новые токены каркаса ---- */
+    --taskas-card-bg: #FFFBF0;
+    --taskas-card-border: #D9CDB0;
+    --taskas-card-hover: #F4ECD8;
+    --taskas-tab-active-bg: #DCEBF4;
+    --taskas-tab-active-text: #268BD2;
+    --taskas-filter-active-bg: #DCEBF4;
+    --taskas-filter-active-text: #268BD2;
+    --taskas-week-selected-bg: #268BD2;
+    --taskas-week-selected-text: #FFFFFF;
+    --taskas-due-bg: #EEE8D5;
+    --taskas-due-text: #93A1A1;
+    --taskas-overdue-bg: #F7DDD9;
+    --taskas-overdue-text: #B52B28;
+}

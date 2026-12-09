@@ -1,0 +1,93 @@
+<?php
+
+declare(strict_types=1);
+
+require_once __DIR__ . '/db.php';
+
+/**
+ * lib/rev.php — счётчик ревизий пользователя.
+ *
+ * Ревизии монотонны и уникальны в пределах пользователя (глобально для всех
+ * сущностей). Любое изменение обязано получить новую ревизию через next_rev()
+ * или allocate_revs() внутри транзакции: строка user_rev блокируется
+ * (SELECT ... FOR UPDATE), поэтому записи одного пользователя сериализуются.
+ */
+
+/**
+ * Заблокировать счётчик и вернуть следующую ревизию (без увеличения).
+ * Вызывать только внутри транзакции.
+ */
+function rev_lock_next(PDO $pdo, int $userId): int
+{
+    if (!$pdo->inTransaction()) {
+        throw new LogicException('rev_lock_next() must be called inside a transaction');
+    }
+
+    $stmt = $pdo->prepare('SELECT next_rev FROM user_rev WHERE user_id = ? FOR UPDATE');
+    $stmt->execute([$userId]);
+    $value = $stmt->fetchColumn();
+
+    if ($value === false) {
+        // Строку создаём только если пользователь есть (FK не даст создать зря).
+        $pdo->prepare('INSERT INTO user_rev (user_id, next_rev) VALUES (?, 1)')->execute([$userId]);
+        return 1;
+    }
+    return (int) $value;
+}
+
+/**
+ * Выдать одну новую ревизию (транзакционно).
+ */
+function next_rev(PDO $pdo, int $userId): int
+{
+    return allocate_revs($pdo, $userId, 1);
+}
+
+/**
+ * Выдать $count последовательных ревизий одним заходом (транзакционно).
+ * Возвращает первую из них.
+ */
+function allocate_revs(PDO $pdo, int $userId, int $count): int
+{
+    if ($count < 1) {
+        throw new InvalidArgumentException('count must be >= 1');
+    }
+
+    $start = rev_lock_next($pdo, $userId);
+    $pdo->prepare('UPDATE user_rev SET next_rev = ? WHERE user_id = ?')
+        ->execute([$start + $count, $userId]);
+    return $start;
+}
+
+/** Создать счётчик ревизий для нового пользователя (в транзакции). */
+function create_user_rev(PDO $pdo, int $userId): void
+{
+    $pdo->prepare('INSERT INTO user_rev (user_id, next_rev) VALUES (?, 1)')
+        ->execute([$userId]);
+}
+
+/**
+ * Водяной знак компакции надгробий (SRV-13).
+ *
+ * Когда сервер физически удаляет старые надгробия (tasks/notes/files с deleted=1),
+ * клиент, который был офлайн дольше срока ретеншена, о них уже не узнает и мог бы
+ * «воскресить» удалённые записи повторным push. Поэтому перед удалением сервер
+ * запоминает максимальную ревизию удалённых надгробий: клиент с base_rev ниже
+ * этого знака получает reset_required=true и делает полную перезагрузку данных.
+ *
+ * 0 — компакция ещё не выполнялась (обычное состояние).
+ */
+function rev_prune_before(PDO $pdo, int $userId): int
+{
+    $stmt = $pdo->prepare('SELECT prune_before FROM user_rev WHERE user_id = ? LIMIT 1');
+    $stmt->execute([$userId]);
+    $value = $stmt->fetchColumn();
+    return $value === false ? 0 : (int) $value;
+}
+
+/** Поднять водяной знак компакции до $rev (никогда не уменьшается). */
+function rev_set_prune_before(PDO $pdo, int $userId, int $rev): void
+{
+    $pdo->prepare('UPDATE user_rev SET prune_before = GREATEST(prune_before, ?) WHERE user_id = ?')
+        ->execute([$rev, $userId]);
+}

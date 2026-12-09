@@ -1,0 +1,76 @@
+.task-search {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 3px 10px;
+    background: var(--taskas-panel);
+    border-bottom: 1px solid var(--taskas-border);
+}
+
+.task-search-input {
+    flex: 1 1 auto;
+    height: var(--taskas-control-h);
+    padding: 0 10px;
+    background: var(--taskas-row-normal);
+    border: 1px solid var(--taskas-border);
+    border-radius: var(--taskas-radius-sm);
+    color: var(--taskas-text);
+    font-family: var(--taskas-font-ui);
+    font-size: var(--taskas-fs-base);
+    outline: none;
+    transition: border-color 0.12s ease, background-color 0.12s ease;
+}
+
+    .task-search-input:focus {
+        border-color: var(--taskas-accent);
+        background: var(--taskas-bg);
+    }
+
+.task-search-clear {
+    width: var(--taskas-control-h);
+    height: var(--taskas-control-h);
+    border: 1px solid var(--taskas-border);
+    background: var(--taskas-row-normal);
+    color: var(--taskas-text);
+    border-radius: var(--taskas-radius-sm);
+    cursor: pointer;
+    font-size: 16px;
+    line-height: 1;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    transition: all 0.12s ease;
+}
+
+    .task-search-clear:hover {
+        background: var(--taskas-error);
+        border-color: var(--taskas-error);
+        color: var(--taskas-btn-hover-text, #ffffff);
+    }
+
+/* Акцентная кнопка (Accent*) */
+.task-search-add {
+    height: var(--taskas-control-h);
+    padding: 0 var(--taskas-space-3);
+    border: 1px solid var(--taskas-accent-normal-border);
+    background: var(--taskas-accent-normal-bg);
+    color: var(--taskas-accent-normal-text);
+    border-radius: var(--taskas-radius-sm);
+    font-family: var(--taskas-font-ui);
+    font-size: var(--taskas-fs-base);
+    cursor: pointer;
+    font-weight: 500;
+    transition: all 0.12s ease;
+}
+
+    .task-search-add:hover {
+        background: var(--taskas-accent-hover-bg);
+        border-color: var(--taskas-accent-hover-border);
+        color: var(--taskas-accent-hover-text);
+    }
+
+    .task-search-add:active {
+        background: var(--taskas-accent-pressed-bg);
+        border-color: var(--taskas-accent-pressed-border);
+        color: var(--taskas-accent-normal-text);
+    }

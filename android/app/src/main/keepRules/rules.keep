@@ -1,0 +1,86 @@
+# R8 rules проекта Taskas.
+# AGP автоматически подхватывает все файлы из src/main/keepRules при сборке
+# с minify. Файл app/proguard-rules.pro НЕ существует и не подключается.
+#
+# ПРИМЕЧАНИЕ: на данный момент isMinifyEnabled = false (см. app/build.gradle.kts).
+# Правила ниже подготовлены заранее, чтобы включение минификации не сломало
+# Gson-сериализацию моделей (тихая потеря данных задач/заметок).
+#
+# Чек-лист ПЕРЕД включением isMinifyEnabled = true (release):
+#   1. Собрать release-APK, установить на реальное устройство.
+#   2. Добавить задачу -> редактировать -> удалить -> перезапустить приложение
+#      (проверить сохранение и загрузку JSON без потерь полей).
+#   3. Создать заметку с Markdown (таблицы/чекбоксы/сноски) -> открыть просмотр
+#      (рендеринг flexmark + WebView должен работать).
+#   4. Проверить режим синхронизации с собственным сервером Taskas
+#      (логин/sync/файлы).
+#   5. Проверить PIN-вход (PBKDF2) и разблокировку биометрией.
+#   6. Прогнать чек-лист заново после любых изменений full-mode R8
+#      (Gson работает через рефлексию — поведение R8 может отличаться).
+
+# --- Gson: модели данных (data.model.**) ---
+# Gson сериализует/десериализует TasksFile/Task/Note/NotesFile/Tombstone/
+# AppSettings через рефлексию: нужны сами классы и все поля.
+-keep class cafe.as.taskas.data.model.** { *; }
+
+# Gson создаёт экземпляры через Unsafe/no-args конструктор и читает
+# поля напрямую — на всякий случай сохраняем конструкторы по умолчанию.
+-keepclassmembers class cafe.as.taskas.data.model.** {
+    <init>();
+}
+
+# --- Gson: DTO протокола server714 (data.server.**) ---
+# SyncRequest/SyncResponse/SyncChanges/ServerTaskChange/ServerNoteChange/
+# ServerNoteTextChange/ServerFileChange/ServerConflict сериализуются
+# через ServerGson (@SerializedName-поля).
+-keep class cafe.as.taskas.data.server.ServerTaskChange { *; }
+-keep class cafe.as.taskas.data.server.ServerNoteChange { *; }
+-keep class cafe.as.taskas.data.server.ServerNoteTextChange { *; }
+-keep class cafe.as.taskas.data.server.ServerFileChange { *; }
+-keep class cafe.as.taskas.data.server.SyncChanges { *; }
+-keep class cafe.as.taskas.data.server.SyncRequest { *; }
+-keep class cafe.as.taskas.data.server.ServerConflict { *; }
+-keep class cafe.as.taskas.data.server.SyncResponse { *; }
+
+-keepclassmembers class cafe.as.taskas.data.server.ServerTaskChange {
+    <init>();
+}
+-keepclassmembers class cafe.as.taskas.data.server.ServerNoteChange {
+    <init>();
+}
+-keepclassmembers class cafe.as.taskas.data.server.ServerNoteTextChange {
+    <init>();
+}
+-keepclassmembers class cafe.as.taskas.data.server.ServerFileChange {
+    <init>();
+}
+-keepclassmembers class cafe.as.taskas.data.server.SyncChanges {
+    <init>();
+}
+-keepclassmembers class cafe.as.taskas.data.server.SyncRequest {
+    <init>();
+}
+-keepclassmembers class cafe.as.taskas.data.server.ServerConflict {
+    <init>();
+}
+-keepclassmembers class cafe.as.taskas.data.server.SyncResponse {
+    <init>();
+}
+
+# --- Общие адаптеры Gson (регистрируются рефлексивно по типу) ---
+-keep class cafe.as.taskas.data.model.GsonProvider { *; }
+-keep class cafe.as.taskas.data.model.TaskStateAdapter { *; }
+-keep class cafe.as.taskas.data.model.TaskPriorityAdapter { *; }
+-keep class cafe.as.taskas.data.server.ServerGson { *; }
+
+# --- Enum'ы со значением `value`, восстанавливаемые из JSON-числа ---
+-keepclassmembers enum cafe.as.taskas.data.model.TaskState {
+    <fields>;
+}
+-keepclassmembers enum cafe.as.taskas.data.model.TaskPriority {
+    <fields>;
+}
+
+# --- Kotlin: аннотации для корректной работы рефлексии Gson ---
+-keepattributes *Annotation*
+-keepattributes Signature

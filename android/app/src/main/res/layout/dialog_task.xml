@@ -1,0 +1,201 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:orientation="vertical"
+    android:background="@color/panel_main">
+
+    <!-- Заголовок (фиксирован сверху) -->
+    <TextView
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:text="Новая задача"
+        android:textColor="@color/text_primary"
+        android:textSize="20sp"
+        android:textStyle="bold"
+        android:padding="16dp"/>
+
+    <!-- Прокручиваемое содержимое -->
+    <androidx.core.widget.NestedScrollView
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_weight="1"
+        android:fillViewport="true">
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical"
+            android:paddingHorizontal="16dp">
+
+            <!-- Текст задачи -->
+            <EditText
+                android:id="@+id/etText"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:minHeight="100dp"
+                android:gravity="top|start"
+                android:hint="Текст задачи..."
+                android:textColor="@color/text_primary"
+                android:textColorHint="@color/text_secondary"
+                android:background="@drawable/bg_input_field"
+                android:inputType="textMultiLine|textCapSentences"
+                android:padding="12dp"/>
+
+            <!-- Популярные хештеги -->
+            <TextView
+                android:id="@+id/tvPopularHashLabel"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="Популярные хештеги:"
+                android:textColor="@color/text_secondary"
+                android:textSize="12sp"
+                android:layout_marginTop="12dp"
+                android:visibility="gone"/>
+
+            <com.google.android.flexbox.FlexboxLayout
+                android:id="@+id/flexPopularHashtags"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                app:flexWrap="wrap"
+                android:layout_marginTop="4dp"/>
+
+            <!-- Приоритет -->
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="Приоритет:"
+                android:textColor="@color/text_primary"
+                android:layout_marginTop="16dp"/>
+
+            <HorizontalScrollView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:scrollbars="none"
+                android:layout_marginTop="8dp">
+
+                <LinearLayout
+                    android:id="@+id/llPriority"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:orientation="horizontal"/>
+            </HorizontalScrollView>
+
+            <!-- Важно -->
+            <CheckBox
+                android:id="@+id/cbImportant"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="Важно"
+                android:textColor="@color/text_primary"
+                android:layout_marginTop="12dp"
+                android:buttonTint="@color/accent"/>
+
+            <!-- Срок -->
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="horizontal"
+                android:gravity="center_vertical"
+                android:layout_marginTop="8dp">
+
+                <CheckBox
+                    android:id="@+id/cbHasDue"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="Указать срок"
+                    android:textColor="@color/text_primary"
+                    android:buttonTint="@color/accent"/>
+
+                <TextView
+                    android:id="@+id/tvPickDate"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="16dp"
+                    android:text="Выбрать дату"
+                    android:textColor="@color/accent"
+                    android:padding="8dp"
+                    android:background="?attr/selectableItemBackground"/>
+            </LinearLayout>
+
+            <TextView
+                android:id="@+id/tvSelectedDate"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:textColor="@color/text_secondary"
+                android:textSize="14sp"
+                android:layout_marginStart="48dp"
+                android:visibility="gone"/>
+
+            <!-- Метки -->
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="Метки (через пробел):"
+                android:textColor="@color/text_primary"
+                android:layout_marginTop="16dp"/>
+
+            <EditText
+                android:id="@+id/etLabels"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:hint="Например: APP КПП"
+                android:textColor="@color/text_primary"
+                android:textColorHint="@color/text_secondary"
+                android:background="@drawable/bg_input_field"
+                android:inputType="text"
+                android:padding="12dp"
+                android:layout_marginTop="8dp"/>
+
+            <!-- Популярные метки -->
+            <TextView
+                android:id="@+id/tvPopularLabelLabel"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="Популярные метки:"
+                android:textColor="@color/text_secondary"
+                android:textSize="12sp"
+                android:layout_marginTop="12dp"
+                android:visibility="gone"/>
+
+            <com.google.android.flexbox.FlexboxLayout
+                android:id="@+id/flexPopularLabels"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                app:flexWrap="wrap"
+                android:layout_marginTop="4dp"/>
+
+            <!-- Отступ для того, чтобы контент не лип к кнопкам -->
+            <View
+                android:layout_width="match_parent"
+                android:layout_height="16dp"/>
+        </LinearLayout>
+    </androidx.core.widget.NestedScrollView>
+
+    <!-- Кнопки (фиксированы снизу) -->
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="horizontal"
+        android:gravity="end"
+        android:padding="16dp"
+        android:background="@color/panel_main">
+
+        <Button
+            android:id="@+id/btnCancel"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="Отмена"
+            android:textColor="@color/text_secondary"
+            style="@style/Widget.MaterialComponents.Button.TextButton"/>
+
+        <Button
+            android:id="@+id/btnAdd"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="Добавить"
+            android:textColor="@color/accent"
+            style="@style/Widget.MaterialComponents.Button.TextButton"/>
+    </LinearLayout>
+</LinearLayout>

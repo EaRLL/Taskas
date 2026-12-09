@@ -1,0 +1,224 @@
+package cafe.`as`.taskas.data.local
+
+import android.content.ContentValues
+import android.database.sqlite.SQLiteDatabase
+import cafe.`as`.taskas.data.model.Note
+import cafe.`as`.taskas.data.model.NotesFile
+import cafe.`as`.taskas.data.model.Tombstone
+import cafe.`as`.taskas.util.DateUtils
+
+/**
+ * SQL-доступ к `notes` (метаданные + надгробия) и `note_texts` (Markdown).
+ *
+ * Текст — отдельная таблица, как на сервере Taskas; `Note` объединяет обе
+ * строки для существующего Android-UI. `folder_id` сохраняется, даже если
+ * UI пока не показывает папки.
+ */
+internal class NoteDao(private val db: SQLiteDatabase) {
+
+    private data class NoteRow(
+        val id: String,
+        val title: String,
+        val folderId: String,
+        val updatedAt: String,
+        val deleted: Int,
+        val rev: Long
+    ) {
+        fun toNote(text: String): Note = Note(
+            id = id,
+            title = title,
+            modified = updatedAt,
+            text = text,
+            folderId = folderId,
+            rev = rev
+        )
+    }
+
+    private data class TextRow(val content: String, val updatedAt: String, val rev: Long)
+
+    fun loadSnapshot(): NotesFile {
+        val rows = loadRows()
+        val texts = loadTexts()
+        return NotesFile(
+            version = NotesFile.CURRENT_VERSION,
+            lastModified = rows.maxOfOrNull { it.updatedAt } ?: "",
+            notes = rows.filter { it.deleted == 0 }.map { row ->
+                row.toNote(texts[row.id]?.content ?: "")
+            },
+            deleted = rows.filter { it.deleted != 0 }
+                .map { Tombstone(id = it.id, modified = it.updatedAt) }
+        )
+    }
+
+    fun loadNotes(): List<Note> {
+        val texts = loadTexts()
+        return loadRows().filter { it.deleted == 0 }.map { it.toNote(texts[it.id]?.content ?: "") }
+    }
+
+    fun loadTombstones(): List<Tombstone> = loadRows().filter { it.deleted != 0 }
+        .map { Tombstone(id = it.id, modified = it.updatedAt) }
+
+    fun readText(id: String): String {
+        db.rawQuery("SELECT content FROM note_texts WHERE note_id = ?", arrayOf(id)).use { c ->
+            return if (c.moveToFirst()) c.getString(0) ?: "" else ""
+        }
+    }
+
+    /**
+     * Полная синхронизация таблиц снимком. Вызывающий держит транзакцию.
+     * [enqueue] = false для сохранения результата синка (не локальная правка).
+     */
+    fun save(
+        notes: List<Note>,
+        tombstones: List<Tombstone>,
+        lastModified: String,
+        enqueue: Boolean
+    ): Boolean {
+        val current = loadRows().associateBy { it.id }
+        val texts = loadTexts()
+        val aliveIds = HashSet<String>(notes.size)
+        val tombIds = HashSet<String>(tombstones.size)
+
+        for (note in notes) {
+            if (note.id.isBlank()) continue
+            aliveIds += note.id
+            val row = current[note.id]
+            val text = texts[note.id]
+            val unchanged = row != null && row.deleted == 0 &&
+                row.toNote(text?.content ?: "") == note &&
+                text?.updatedAt == note.modified
+            if (unchanged) continue
+            writeNote(row, note)
+            writeText(note)
+            if (enqueue) OutboxSql.enqueue(db, Outbox.ENTITY_NOTES, note.id, Outbox.OP_UPSERT)
+        }
+
+        for (tomb in tombstones) {
+            if (tomb.id.isBlank()) continue
+            tombIds += tomb.id
+            val row = current[tomb.id]
+            if (row != null && row.deleted != 0 && row.updatedAt == tomb.modified) continue
+            writeTombstone(row, tomb)
+            db.delete("note_texts", "note_id = ?", arrayOf(tomb.id))
+            if (enqueue) OutboxSql.enqueue(db, Outbox.ENTITY_NOTES, tomb.id, Outbox.OP_DELETE)
+        }
+
+        for ((id, row) in current) {
+            if (id in aliveIds || id in tombIds) continue
+            if (row.deleted != 0) {
+                db.delete("notes", "id = ?", arrayOf(id))
+                db.delete("note_texts", "note_id = ?", arrayOf(id))
+            } else {
+                writeTombstone(row, Tombstone(id, DateUtils.nowModified()))
+                db.delete("note_texts", "note_id = ?", arrayOf(id))
+                if (enqueue) OutboxSql.enqueue(db, Outbox.ENTITY_NOTES, id, Outbox.OP_DELETE)
+            }
+        }
+
+        // Осиротевшие тексты (например, после ручного восстановления строк) не нужны.
+        db.execSQL(
+            "DELETE FROM note_texts WHERE note_id NOT IN (SELECT id FROM notes WHERE deleted = 0)"
+        )
+        return true
+    }
+
+    /** Проверить, что живая заметка с таким id существует. */
+    fun existsAlive(id: String): Boolean =
+        db.rawQuery("SELECT 1 FROM notes WHERE id = ? AND deleted = 0", arrayOf(id)).use {
+            it.moveToFirst()
+        }
+
+    /** Точечный upsert заметки: метаданные + текст + outbox в одной транзакции. */
+    fun upsert(note: Note, enqueue: Boolean) {
+        writeNote(null, note)
+        writeText(note)
+        if (enqueue) OutboxSql.enqueue(db, Outbox.ENTITY_NOTES, note.id, Outbox.OP_UPSERT)
+    }
+
+    /** Точечное удаление заметки (надгробие + удаление текста + outbox). */
+    fun markDeleted(id: String, whenTs: String, enqueue: Boolean): Boolean {
+        val row = loadRows().firstOrNull { it.id == id } ?: return false
+        writeTombstone(row, Tombstone(id, whenTs))
+        db.delete("note_texts", "note_id = ?", arrayOf(id))
+        if (enqueue) OutboxSql.enqueue(db, Outbox.ENTITY_NOTES, id, Outbox.OP_DELETE)
+        return true
+    }
+
+    // ------------------------------------------------------------------
+    // Запись
+    // ------------------------------------------------------------------
+
+    private fun writeNote(row: NoteRow?, note: Note) {
+        val values = ContentValues().apply {
+            put("id", note.id)
+            put("title", note.title)
+            put("folder_id", note.folderId)
+            put("updated_at", note.modified)
+            put("deleted", 0)
+            put("rev", note.rev)
+        }
+        upsert(db, "notes", "id", note.id, values)
+    }
+
+    private fun writeText(note: Note) {
+        val values = ContentValues().apply {
+            put("note_id", note.id)
+            put("content", note.text)
+            put("updated_at", note.modified)
+            put("rev", note.rev)
+        }
+        upsert(db, "note_texts", "note_id", note.id, values)
+    }
+
+    private fun writeTombstone(row: NoteRow?, tomb: Tombstone) {
+        val values = ContentValues().apply {
+            put("id", tomb.id)
+            put("title", "")
+            put("folder_id", "")
+            put("updated_at", tomb.modified)
+            put("deleted", 1)
+            put("rev", row?.rev ?: 0L)
+        }
+        upsert(db, "notes", "id", tomb.id, values)
+    }
+
+    // ------------------------------------------------------------------
+    // Чтение
+    // ------------------------------------------------------------------
+
+    private fun loadRows(): List<NoteRow> {
+        val rows = ArrayList<NoteRow>()
+        db.rawQuery(
+            "SELECT id, title, folder_id, updated_at, deleted, rev FROM notes ORDER BY rowid ASC",
+            null
+        ).use { cursor ->
+            while (cursor.moveToNext()) {
+                rows += NoteRow(
+                    id = cursor.getString(0),
+                    title = cursor.getString(1) ?: "",
+                    folderId = cursor.getString(2) ?: "",
+                    updatedAt = cursor.getString(3) ?: "",
+                    deleted = cursor.getInt(4),
+                    rev = cursor.getLong(5)
+                )
+            }
+        }
+        return rows
+    }
+
+    private fun loadTexts(): Map<String, TextRow> {
+        val texts = HashMap<String, TextRow>()
+        db.rawQuery(
+            "SELECT note_id, content, updated_at, rev FROM note_texts", null
+        ).use { cursor ->
+            while (cursor.moveToNext()) {
+                texts[cursor.getString(0)] = TextRow(
+                    content = cursor.getString(1) ?: "",
+                    updatedAt = cursor.getString(2) ?: "",
+                    rev = cursor.getLong(3)
+                )
+            }
+        }
+        return texts
+    }
+}

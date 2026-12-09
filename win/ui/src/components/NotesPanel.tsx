@@ -1,0 +1,985 @@
+import React,{
+    useCallback,
+    useEffect,
+    useMemo,
+    useRef,
+    useState,
+} from 'react';
+import {useNotes} from '../store/notes';
+import {Note,NoteFolder} from '../ipc/types';
+import {sendMessage} from '../ipc';
+import NoteNameDialog from './dialogs/NoteNameDialog';
+import Modal from './dialogs/Modal';
+import './notes.css';
+import './notes-folders.css';
+
+interface Props {
+    disabled?: boolean;
+}
+
+type FolderView='all'|'unfiled'|string;
+type FolderEditorState={
+    mode: 'create';
+    parentId: string;
+}|{
+    mode: 'edit';
+    folder: NoteFolder;
+};
+
+const CONFIRM_TIMEOUT_MS=5000;
+const SIDEBAR_KEY='taskas.notes.sidebarWidth';
+const MIN_SIDEBAR=220;
+const MIN_CONTENT=480;
+const SPLITTER=10;
+
+const FOLDER_COLORS=[
+    '#2B2A27','#5A5750','#8C877D','#B3A898','#D6CCBC',
+    '#2F6A54','#4F8C75','#6E9C8F','#A8C3B5','#DCEBE3',
+    '#8E3F28','#B85C3F','#C96A4B','#E2A45E','#F4D9B8',
+    '#3D5A7A','#5B7FA6','#7E9CC4','#8E86B8','#C9C3E0',
+    '#A94F6B','#D08A6A','#B58A5E','#6E9C8E','#C9C0B2',
+];
+
+function plural(n: number,one: string,few: string,many: string): string {
+    const n10=n%10;
+    const n100=n%100;
+    if(n10===1&&n100!==11) return one;
+    if(n10>=2&&n10<=4&&(n100<12||n100>14)) return few;
+    return many;
+}
+function notesCount(n: number): string {
+    return `${n} ${plural(n,'заметка','заметки','заметок')}`;
+}
+function foldersCount(n: number): string {
+    return `${n} ${plural(n,'папка','папки','папок')}`;
+}
+function countSummary(notes: number,folders: number): string {
+    const parts: string[]=[];
+    if(notes>0) parts.push(notesCount(notes));
+    if(folders>0) parts.push(foldersCount(folders));
+    return parts.length>0? parts.join(' и '):'Пусто';
+}
+function maxSidebarWidth(): number {
+    const split=Math.max(0,window.innerWidth-48);
+    return Math.max(MIN_SIDEBAR,split-SPLITTER-MIN_CONTENT);
+}
+function clampSidebarWidth(w: number): number {
+    return Math.min(Math.max(w,MIN_SIDEBAR),maxSidebarWidth());
+}
+function readSidebarWidth(): number {
+    try {
+        const raw=localStorage.getItem(SIDEBAR_KEY);
+        if(raw) {
+            const n=Number(raw);
+            if(Number.isFinite(n)) return clampSidebarWidth(n);
+        }
+    } catch { /* localStorage may be disabled */ }
+    return 280;
+}
+function normalizeHexColor(raw: string): string {
+    let c=(raw||'').replace(/^#/,'').toUpperCase();
+    if(!/^[0-9A-F]{6}$/.test(c)) c='4F8C75';
+    return c;
+}
+
+interface FolderCounts {
+    notes: number;
+    folders: number;
+}
+
+const FolderIcon: React.FC<{color: string;className?: string}>=({color,className})=>(
+    <svg className={className??'tree-folder-svg'} style={{color}} viewBox="0 0 24 24"
+        fill="none" stroke="currentColor" strokeWidth="1.7"
+        strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+        <path d="M3.5 7.5a2 2 0 0 1 2-2h4l2 2h7a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2v-10z" />
+    </svg>
+);
+const LayersIcon: React.FC<{color: string}> = ({color}) => (
+    <svg className="tree-folder-svg" style={{color}} viewBox="0 0 24 24"
+        fill="none" stroke="currentColor" strokeWidth="1.7"
+        strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+        <path d="m12 3 9 5-9 5-9-5 9-5z" />
+        <path d="m3 12 9 5 9-5" />
+        <path d="m3 16 9 5 9-5" />
+    </svg>
+);
+const Chevron: React.FC<{open: boolean}> = ({open}) => (
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"
+        strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+        <path d={open? 'm6 9 6 6 6-6':'m9 6 6 6-6 6'} />
+    </svg>
+);
+const PlusIcon: React.FC=() => (
+    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+        strokeWidth="2" strokeLinecap="round" aria-hidden="true">
+        <path d="M12 5v14M5 12h14" />
+    </svg>
+);
+
+function buildFolderCounts(folders: NoteFolder[],notes: Note[]): Map<string,FolderCounts> {
+    const byId=new Map(folders.map((f)=>[f.id,f]));
+    const directNotes=new Map<string,number>();
+    for(const n of notes) {
+        directNotes.set(n.folderId,(directNotes.get(n.folderId)??0)+1);
+    }
+    const children=new Map<string,NoteFolder[]>();
+    for(const f of folders) {
+        const parent=byId.has(f.parentId)? f.parentId:'';
+        const list=children.get(parent)??[];
+        list.push(f);
+        children.set(parent,list);
+    }
+    const result=new Map<string,FolderCounts>();
+    const visiting=new Set<string>();
+    const walk=(f: NoteFolder): FolderCounts => {
+        if(result.has(f.id)) return result.get(f.id)!;
+        if(visiting.has(f.id)) return {notes: 0,folders: 0};
+        visiting.add(f.id);
+        let notesCnt=directNotes.get(f.id)??0;
+        let foldersCnt=0;
+        for(const child of children.get(f.id)??[]) {
+            const c=walk(child);
+            notesCnt+=c.notes;
+            foldersCnt+=c.folders+1;
+        }
+        visiting.delete(f.id);
+        const value={notes: notesCnt,folders: foldersCnt};
+        result.set(f.id,value);
+        return value;
+    };
+    for(const f of folders) walk(f);
+    return result;
+}
+
+function buildFolderPath(byId: Map<string,NoteFolder>,folderId: string): NoteFolder[] {
+    const path: NoteFolder[]=[];
+    const seen=new Set<string>();
+    let cur=folderId;
+    while(cur&&byId.has(cur)&&!seen.has(cur)) {
+        seen.add(cur);
+        const f=byId.get(cur)!;
+        path.push(f);
+        cur=f.parentId;
+    }
+    return path.reverse();
+}
+
+const FolderEditor: React.FC<{
+    mode: 'create'|'edit';
+    folder?: NoteFolder;
+    parentLabel: string;
+    onSubmit: (name: string,color: string)=>void;
+    onClose: ()=>void;
+}>=({mode,folder,parentLabel,onSubmit,onClose}) => {
+    const [name,setName]=useState(folder?.name??'');
+    const [color,setColor]=useState(normalizeHexColor(folder?.color??'4F8C75'));
+    const [error,setError]=useState<string|null>(null);
+    const inputRef=useRef<HTMLInputElement|null>(null);
+
+    useEffect(() => {
+        inputRef.current?.focus();
+        inputRef.current?.select();
+    },[]);
+
+    const handleSubmit=() => {
+        const t=name.trim();
+        if(!t) {
+            setError('Название папки не может быть пустым.');
+            return;
+        }
+        if(t.length>64) {
+            setError('Название слишком длинное (максимум 64 символа).');
+            return;
+        }
+        onSubmit(t,normalizeHexColor(color));
+        onClose();
+    };
+
+    return (
+        <div className="folder-editor-layer" onMouseDown={onClose}>
+            <div className="folder-popover" onMouseDown={(e) => e.stopPropagation()}>
+                <div className="folder-popover-title">
+                    {mode==='create'? 'Новая папка':'Папка'}
+                </div>
+                <div className="folder-popover-sub">{parentLabel}</div>
+                <label className="folder-form-label" htmlFor="taskas-folder-name">Название</label>
+                <input
+                    id="taskas-folder-name"
+                    ref={inputRef}
+                    className="folder-name-input"
+                    value={name}
+                    maxLength={64}
+                    autoComplete="off"
+                    onChange={(e) => {setName(e.target.value); setError(null);}}
+                    onKeyDown={(e) => {if(e.key==='Enter') handleSubmit();}}
+                />
+                {error&&<div className="folder-form-error" role="alert">{error}</div>}
+                <label className="folder-form-label">Цвет</label>
+                <div className="swatch-grid" role="group" aria-label="Цвет папки">
+                    {FOLDER_COLORS.map((c) => {
+                        const value=c.slice(1).toUpperCase();
+                        return (
+                            <button
+                                key={c}
+                                type="button"
+                                className={`swatch${color===value? ' selected':''}`}
+                                style={{background:c}}
+                                title={value}
+                                aria-label={`Цвет ${value}`}
+                                onClick={() => setColor(value)}
+                            />
+                        );
+                    })}
+                </div>
+                <div className="folder-popover-actions">
+                    <button className="modal-btn" onClick={onClose}>Отмена</button>
+                    <button className="modal-btn primary" onClick={handleSubmit}>
+                        {mode==='create'? 'Создать':'Сохранить'}
+                    </button>
+                </div>
+            </div>
+        </div>
+    );
+};
+
+const NotesPanel: React.FC<Props>=({disabled}) => {
+    const {
+        notes,folders,loading,error,loadError,
+        createNote,deleteNote,moveNote,
+        createFolder,renameFolder,moveFolder,deleteFolder,
+    }=useNotes();
+
+    const [view,setView]=useState<FolderView>('all');
+    const [collapsed,setCollapsed]=useState<Set<string>>(() => new Set());
+    const [searchQuery,setSearchQuery]=useState('');
+    const [showAdd,setShowAdd]=useState(false);
+    const [confirmId,setConfirmId]=useState<string|null>(null);
+    const [actionError,setActionError]=useState<string|null>(null);
+    const [sidebarWidth,setSidebarWidth]=useState<number>(readSidebarWidth);
+    const [editor,setEditor]=useState<FolderEditorState|null>(null);
+    const [deleteTarget,setDeleteTarget]=useState<NoteFolder|null>(null);
+    const [folderMenuId,setFolderMenuId]=useState<string|null>(null);
+    const [dropTarget,setDropTarget]=useState<string|null>(null);
+    const confirmTimerRef=useRef<number|null>(null);
+    const pendingCreateRef=useRef<{name: string;parentId: string}|null>(null);
+    const splitterDragRef=useRef<{startX: number;startWidth: number}|null>(null);
+
+    const locked=!!disabled||!!loadError;
+
+    const byId=useMemo(() => new Map(folders.map((f) => [f.id,f])),[folders]);
+    const childrenByParent=useMemo(() => {
+        const map=new Map<string,NoteFolder[]>();
+        for(const f of folders) {
+            const parent=byId.has(f.parentId)? f.parentId:'';
+            const list=map.get(parent)??[];
+            list.push(f);
+            map.set(parent,list);
+        }
+        return map;
+    },[folders,byId]);
+    const counts=useMemo(() => buildFolderCounts(folders,notes),[folders,notes]);
+    const totalNotes=notes.length;
+    const unfiledNotes=useMemo(() => notes.filter((n) => !n.folderId),[notes]);
+    const currentFolder=view!=='all'&&view!=='unfiled'? byId.get(view)??null:null;
+    const currentCounts=currentFolder
+        ? counts.get(currentFolder.id)??{notes:0,folders:0}
+        : view==='all'
+            ? {notes: totalNotes,folders: folders.length}
+            : {notes: unfiledNotes.length,folders: 0};
+    const directNotes=useMemo(() => {
+        let list: Note[];
+        if(view==='all') list=notes;
+        else if(view==='unfiled') list=unfiledNotes;
+        else list=notes.filter((n) => n.folderId===view);
+        const q=searchQuery.trim().toLowerCase();
+        if(q) list=list.filter((n) => n.title.toLowerCase().includes(q));
+        return list;
+    },[notes,unfiledNotes,view,searchQuery]);
+    const directNotesAll=useMemo(() => {
+        if(view==='all') return notes;
+        if(view==='unfiled') return unfiledNotes;
+        return notes.filter((n) => n.folderId===view);
+    },[notes,unfiledNotes,view]);
+    const subfolders=useMemo(() => {
+        if(!currentFolder||searchQuery.trim()) return [];
+        return childrenByParent.get(currentFolder.id)??[];
+    },[currentFolder,childrenByParent,searchQuery]);
+    const path=useMemo(() => {
+        if(currentFolder) return buildFolderPath(byId,currentFolder.id);
+        return [];
+    },[byId,currentFolder]);
+    const menuFolder=folderMenuId? byId.get(folderMenuId)??null:null;
+
+    // Если выбранную папку удалили (в т.ч. с другого устройства) — на «Все».
+    useEffect(() => {
+        if(view!=='all'&&view!=='unfiled'&&!byId.has(view)) setView('all');
+    },[view,byId]);
+
+    // Только что созданную папку выбираем, когда C++ пришлёт её id.
+    useEffect(() => {
+        const pending=pendingCreateRef.current;
+        if(!pending) return;
+        const found=folders.find((f) => f.name===pending.name&&f.parentId===pending.parentId);
+        if(found) {
+            pendingCreateRef.current=null;
+            setView(found.id);
+            setCollapsed((prev) => {
+                const next=new Set(prev);
+                let cur=found.parentId;
+                const seen=new Set<string>();
+                let changed=false;
+                while(cur&&byId.has(cur)&&!seen.has(cur)) {
+                    seen.add(cur);
+                    if(next.delete(cur)) changed=true;
+                    cur=byId.get(cur)?.parentId??'';
+                }
+                return changed? next:prev;
+            });
+        }
+    },[folders,byId]);
+
+    useEffect(() => {
+        const onResize=() => setSidebarWidth((w) => clampSidebarWidth(w));
+        window.addEventListener('resize',onResize);
+        return () => window.removeEventListener('resize',onResize);
+    },[]);
+
+    useEffect(() => {
+        try { localStorage.setItem(SIDEBAR_KEY,String(sidebarWidth)); } catch { /* ignore */ }
+    },[sidebarWidth]);
+
+    useEffect(() => {
+        if(!folderMenuId) return;
+        const onDown=(e: MouseEvent) => {
+            const t=e.target as HTMLElement|null;
+            if(t&&(t.closest('.folder-menu')||t.closest('.folder-menu-trigger'))) return;
+            setFolderMenuId(null);
+        };
+        document.addEventListener('mousedown',onDown,true);
+        return () => document.removeEventListener('mousedown',onDown,true);
+    },[folderMenuId]);
+
+    const clearConfirmTimer=useCallback(() => {
+        if(confirmTimerRef.current!==null) {
+            window.clearTimeout(confirmTimerRef.current);
+            confirmTimerRef.current=null;
+        }
+    },[]);
+
+    useEffect(() => clearConfirmTimer,[]);
+    useEffect(() => {
+        if(locked) {
+            clearConfirmTimer();
+            setConfirmId(null);
+        }
+    },[locked]);
+
+    const armConfirm=(id: string) => {
+        clearConfirmTimer();
+        setConfirmId(id);
+        confirmTimerRef.current=window.setTimeout(() => {
+            confirmTimerRef.current=null;
+            setConfirmId(null);
+        },CONFIRM_TIMEOUT_MS);
+    };
+
+    const selectFolder=(id: string) => {
+        setView(id);
+        setFolderMenuId(null);
+        // Раскрываем всех предков, чтобы строка была видна.
+        const ancestors: string[]=[];
+        let cur=byId.get(id)?.parentId??'';
+        const seen=new Set<string>();
+        while(cur&&byId.has(cur)&&!seen.has(cur)) {
+            seen.add(cur);
+            ancestors.push(cur);
+            cur=byId.get(cur)?.parentId??'';
+        }
+        if(ancestors.length) {
+            setCollapsed((prev) => {
+                let changed=false;
+                const next=new Set(prev);
+                for(const a of ancestors) {
+                    if(next.delete(a)) changed=true;
+                }
+                return changed? next:prev;
+            });
+        }
+    };
+
+    const toggleFolder=(id: string) => {
+        setCollapsed((prev) => {
+            const next=new Set(prev);
+            if(next.has(id)) next.delete(id);
+            else next.add(id);
+            return next;
+        });
+    };
+
+    const openCreateFolder=(parentId: string) => {
+        setActionError(null);
+        setEditor({mode: 'create',parentId});
+    };
+    const openEditFolder=(folder: NoteFolder) => {
+        setActionError(null);
+        setEditor({mode: 'edit',folder});
+    };
+
+    const pendingCreateNoteFolderRef=useRef<string>('');
+    const handleSelect=() => {
+        if(locked) return;
+        pendingCreateNoteFolderRef.current=currentFolder? currentFolder.id:'';
+        setShowAdd(true);
+    };
+
+    const handleOpen=(n: Note) => {
+        if(locked) return;
+        sendMessage('OPEN_NOTE_WINDOW',{id: n.id,title: n.title});
+    };
+
+    const handleDeleteNote=(n: Note) => {
+        if(locked) return;
+        if(confirmId===n.id) {
+            clearConfirmTimer();
+            setConfirmId(null);
+            deleteNote(n.id);
+        }
+        else armConfirm(n.id);
+    };
+
+    const folderHasChildren=(id: string) => (childrenByParent.get(id)??[]).length>0;
+
+    const isFolderDescendant=(ancestorId: string,nodeId: string): boolean => {
+        let cur=nodeId;
+        const seen=new Set<string>();
+        while(cur&&byId.has(cur)&&!seen.has(cur)) {
+            seen.add(cur);
+            if(cur===ancestorId) return true;
+            cur=byId.get(cur)?.parentId??'';
+        }
+        return false;
+    };
+    const handleDropOnFolder=(targetId: string,e: React.DragEvent) => {
+        e.preventDefault();
+        e.stopPropagation();
+        setDropTarget(null);
+        if(locked) return;
+        const noteId=e.dataTransfer.getData('application/x-taskas-note');
+        const draggedFolderId=e.dataTransfer.getData('application/x-taskas-folder');
+        if(noteId) {
+            moveNote(noteId,targetId);
+            return;
+        }
+        if(draggedFolderId) {
+            if(draggedFolderId===targetId||isFolderDescendant(draggedFolderId,targetId)) {
+                setActionError('Нельзя вложить папку в саму себя.');
+                return;
+            }
+            moveFolder(draggedFolderId,targetId);
+        }
+    };
+    const dragOver=(key: string,e: React.DragEvent) => {
+        e.preventDefault();
+        e.stopPropagation();
+        if(!locked) setDropTarget(key);
+    };
+    const dragLeave=(key: string) => {
+        if(dropTarget===key) setDropTarget(null);
+    };
+    const startDragNote=(e: React.DragEvent,n: Note) => {
+        if(locked) {e.preventDefault(); return;}
+        e.dataTransfer.setData('application/x-taskas-note',n.id);
+        e.dataTransfer.effectAllowed='move';
+    };
+    const startDragFolder=(e: React.DragEvent,f: NoteFolder) => {
+        if(locked) {e.preventDefault(); return;}
+        e.dataTransfer.setData('application/x-taskas-folder',f.id);
+        e.dataTransfer.effectAllowed='move';
+    };
+
+    const handleSplitterDown=(e: React.PointerEvent) => {
+        if(e.button!==0) return;
+        e.preventDefault();
+        splitterDragRef.current={startX: e.clientX,startWidth: sidebarWidth};
+        const onMove=(ev: PointerEvent) => {
+            const d=splitterDragRef.current;
+            if(!d) return;
+            setSidebarWidth(clampSidebarWidth(d.startWidth+ev.clientX-d.startX));
+        };
+        const onUp=() => {
+            splitterDragRef.current=null;
+            document.removeEventListener('pointermove',onMove);
+            document.removeEventListener('pointerup',onUp);
+            document.body.style.cursor='';
+            document.body.style.userSelect='';
+        };
+        document.body.style.cursor='col-resize';
+        document.body.style.userSelect='none';
+        document.addEventListener('pointermove',onMove);
+        document.addEventListener('pointerup',onUp);
+    };
+    const handleSplitterKey=(e: React.KeyboardEvent) => {
+        if(e.key==='ArrowLeft'||e.key==='ArrowRight') {
+            e.preventDefault();
+            setSidebarWidth((w) => clampSidebarWidth(w+(e.key==='ArrowLeft'? -16:16)));
+        }
+    };
+
+    const editorParentLabel=editor?.mode==='create'
+        ? (editor.parentId&&byId.get(editor.parentId)
+            ? `В папке «${byId.get(editor.parentId)!.name}»`
+            : 'В корне')
+        : (editor?.folder? `«${editor.folder.name}»` : '');
+
+    const directTargetNotes=deleteTarget
+        ? notes.filter((n) => n.folderId===deleteTarget.id)
+        : [];
+
+    const folderMenu=(f: NoteFolder) => (
+        <div className="folder-menu" role="menu">
+            <button role="menuitem" onClick={() => {setFolderMenuId(null); openCreateFolder(f.id);}}>
+                Новая подпапка
+            </button>
+            <button role="menuitem" onClick={() => {setFolderMenuId(null); openEditFolder(f);}}>
+                Переименовать / цвет
+            </button>
+            <button role="menuitem" className="danger" onClick={() => {
+                setFolderMenuId(null);
+                setDeleteTarget(f);
+            }}>
+                Удалить папку
+            </button>
+        </div>
+    );
+
+    const renderTreeFolder=(f: NoteFolder,level: number): React.ReactNode => {
+        const children=childrenByParent.get(f.id)??[];
+        const isOpen=!collapsed.has(f.id);
+        const cnt=counts.get(f.id)??{notes:0,folders:0};
+        return (
+            <React.Fragment key={f.id}>
+                <div
+                    className={`notes-tree-row${view===f.id? ' active':''}${dropTarget===f.id? ' drop-target':''}`}
+                    style={{paddingLeft: 10+level*14}}
+                    role="treeitem"
+                    aria-selected={view===f.id}
+                    aria-expanded={children.length? isOpen:undefined}
+                    draggable={!locked}
+                    onDragStart={(e) => startDragFolder(e,f)}
+                    onDragOver={(e) => dragOver(f.id,e)}
+                    onDragLeave={() => dragLeave(f.id)}
+                    onDrop={(e) => handleDropOnFolder(f.id,e)}
+                    onClick={() => selectFolder(f.id)}
+                    title={countSummary(cnt.notes,cnt.folders)}
+                >
+                    {children.length>0? (
+                        <button
+                            type="button"
+                            className="tree-chevron-btn"
+                            onClick={(e) => {e.stopPropagation(); toggleFolder(f.id);}}
+                            aria-label={isOpen? 'Свернуть папку':'Развернуть папку'}
+                        >
+                            <Chevron open={isOpen} />
+                        </button>
+                    ):<span className="tree-spacer" />}
+                    <FolderIcon color={f.color} />
+                    <span className="tree-name">{f.name}</span>
+                    <span className="tree-count">{cnt.notes}</span>
+                    <button
+                        type="button"
+                        className="tree-more-btn folder-menu-trigger"
+                        onClick={(e) => {
+                            e.stopPropagation();
+                            selectFolder(f.id);
+                            setFolderMenuId(f.id);
+                        }}
+                        aria-label={`Действия с папкой ${f.name}`}
+                        title="Действия с папкой"
+                    >⋯</button>
+                </div>
+                {children.length>0&&isOpen&&children.map((ch) => renderTreeFolder(ch,level+1))}
+            </React.Fragment>
+        );
+    };
+
+    const rootFolders=childrenByParent.get('')??[];
+
+    return (
+        <div className="notes-panel">
+            <div className="notes-toolbar">
+                <button
+                    className="task-search-add"
+                    onClick={handleSelect}
+                    disabled={locked}
+                    title="Создать заметку"
+                >
+                    + Заметка
+                </button>
+                <input
+                    className="task-search-input"
+                    type="search"
+                    placeholder="Поиск по названию заметки ..."
+                    aria-label="Поиск заметок по названию"
+                    autoComplete="off"
+                    value={searchQuery}
+                    onChange={(e) => setSearchQuery(e.target.value)}
+                    style={{flex: 1}}
+                />
+            </div>
+
+            {(error||actionError||loadError)&&(
+                <div className="notes-error-banner" role="alert">
+                    {loadError?.message??actionError??error}
+                </div>
+            )}
+
+            <div
+                className="notes-split"
+                style={{gridTemplateColumns: `${sidebarWidth}px ${SPLITTER}px minmax(0,1fr)`}}
+            >
+                <aside className="notes-sidebar">
+                    <div className="notes-sidebar-title">Папки</div>
+                    <div className="notes-tree-scroll" role="tree" aria-label="Папки заметок">
+                        <div
+                            className={`notes-tree-row root${view==='all'? ' active':''}`}
+                            role="treeitem"
+                            aria-selected={view==='all'}
+                            onClick={() => {setView('all'); setFolderMenuId(null);}}
+                        >
+                            <span className="tree-spacer" />
+                            <LayersIcon color="var(--taskas-text-muted)" />
+                            <span className="tree-name">Все заметки</span>
+                            <span className="tree-count">{totalNotes}</span>
+                        </div>
+                        <div className="notes-tree-sep" />
+                        {rootFolders.map((f) => renderTreeFolder(f,0))}
+                        <div className="notes-tree-sep" />
+                        <div
+                            className={`notes-tree-row${view==='unfiled'? ' active':''}${dropTarget==='__unfiled__'? ' drop-target':''}`}
+                            role="treeitem"
+                            aria-selected={view==='unfiled'}
+                            onDragOver={(e) => dragOver('__unfiled__',e)}
+                            onDragLeave={() => dragLeave('__unfiled__')}
+                            onDrop={(e) => handleDropOnFolder('',e)}
+                            onClick={() => {setView('unfiled'); setFolderMenuId(null);}}
+                        >
+                            <span className="tree-spacer" />
+                            <FolderIcon color="var(--taskas-text-muted)" />
+                            <span className="tree-name">Без папки</span>
+                            <span className="tree-count">{unfiledNotes.length}</span>
+                        </div>
+                    </div>
+                    <button
+                        type="button"
+                        className="notes-new-folder"
+                        disabled={locked}
+                        onClick={() => openCreateFolder(currentFolder? currentFolder.id:'')}
+                    >
+                        <PlusIcon />
+                        Новая папка
+                    </button>
+                </aside>
+
+                <div
+                    className="notes-splitter"
+                    role="separator"
+                    aria-orientation="vertical"
+                    aria-valuemin={MIN_SIDEBAR}
+                    aria-valuemax={maxSidebarWidth()}
+                    aria-valuenow={Math.round(sidebarWidth)}
+                    tabIndex={0}
+                    onPointerDown={handleSplitterDown}
+                    onKeyDown={handleSplitterKey}
+                    title="Перетащите, чтобы изменить ширину"
+                >
+                    <span className="notes-splitter-grip"><i /><i /><i /></span>
+                </div>
+
+                <div className="notes-content">
+                    <div className="folder-head">
+                        <div className="breadcrumbs">
+                            {currentFolder? (
+                                <>
+                                    <button
+                                        className="breadcrumb-link"
+                                        onClick={() => {setView('all'); setFolderMenuId(null);}}
+                                    >Все заметки</button>
+                                    {path.map((f,idx) => (
+                                        <React.Fragment key={f.id}>
+                                            <span className="breadcrumb-sep">/</span>
+                                            {idx===path.length-1? (
+                                                <span className="breadcrumb-current">{f.name}</span>
+                                            ):(
+                                                <button
+                                                    className="breadcrumb-link"
+                                                    onClick={() => selectFolder(f.id)}
+                                                >{f.name}</button>
+                                            )}
+                                        </React.Fragment>
+                                    ))}
+                                </>
+                            ):(
+                                <span className="breadcrumb-current">
+                                    {view==='unfiled'? 'Без папки':'Все заметки'}
+                                </span>
+                            )}
+                        </div>
+                        <div className="folder-title-row">
+                            {currentFolder
+                                ? <FolderIcon color={currentFolder.color} className="folder-title-icon" />
+                                : view==='unfiled'
+                                    ? <FolderIcon color="var(--taskas-text-muted)" className="folder-title-icon" />
+                                    : <LayersIcon color="var(--taskas-text-muted)" />}
+                            <span className="folder-title">
+                                {currentFolder? currentFolder.name:(view==='unfiled'? 'Без папки':'Все заметки')}
+                            </span>
+                            <span className="folder-title-count">
+                                {notesCount(currentCounts.notes)}
+                                {currentCounts.folders>0&&<> · {foldersCount(currentCounts.folders)}</>}
+                            </span>
+                            {currentFolder&&(
+                                <div className="folder-title-actions">
+                                    <button
+                                        type="button"
+                                        className="folder-action folder-menu-trigger"
+                                        onClick={() => setFolderMenuId((id) => id===currentFolder.id? null:currentFolder.id)}
+                                        title="Действия с папкой"
+                                        aria-label="Действия с папкой"
+                                    >⋯</button>
+                                </div>
+                            )}
+                        </div>
+                        {menuFolder&&menuFolder.id===currentFolder?.id&&folderMenu(menuFolder)}
+                    </div>
+
+                    {currentFolder&&subfolders.length>0&&(
+                        <>
+                            <div className="section-label">Подпапки</div>
+                            <div className="subfolder-cards">
+                                {subfolders.map((f) => {
+                                    const c=counts.get(f.id)??{notes:0,folders:0};
+                                    return (
+                                        <div
+                                            key={f.id}
+                                            className={`subfolder-card${dropTarget===f.id? ' drop-target':''}`}
+                                            role="button"
+                                            tabIndex={0}
+                                            draggable={!locked}
+                                            onDragStart={(e) => startDragFolder(e,f)}
+                                            onDragOver={(e) => dragOver(f.id,e)}
+                                            onDragLeave={() => dragLeave(f.id)}
+                                            onDrop={(e) => handleDropOnFolder(f.id,e)}
+                                            onClick={() => selectFolder(f.id)}
+                                            onKeyDown={(e) => {if(e.key==='Enter'||e.key===' ') {e.preventDefault(); selectFolder(f.id);}}}
+                                        >
+                                            <span className="subfolder-icon"><FolderIcon color={f.color} /></span>
+                                            <span className="subfolder-text">
+                                                <span className="subfolder-name">{f.name}</span>
+                                                <span className="subfolder-sub">{countSummary(c.notes,c.folders)}</span>
+                                            </span>
+                                            <svg className="subfolder-chevron" viewBox="0 0 24 24" fill="none"
+                                                stroke="currentColor" strokeWidth="2" strokeLinecap="round"
+                                                strokeLinejoin="round" aria-hidden="true">
+                                                <path d="m9 6 6 6-6 6" />
+                                            </svg>
+                                        </div>
+                                    );
+                                })}
+                                <button
+                                    type="button"
+                                    className="subfolder-add"
+                                    disabled={locked}
+                                    onClick={() => openCreateFolder(currentFolder.id)}
+                                >
+                                    <PlusIcon />
+                                    Подпапка
+                                </button>
+                            </div>
+                        </>
+                    )}
+
+                    {currentFolder&&subfolders.length===0&&!searchQuery.trim()&&(
+                        <>
+                            <div className="section-label">Подпапки</div>
+                            <div className="subfolder-cards">
+                                <button
+                                    type="button"
+                                    className="subfolder-add"
+                                    disabled={locked}
+                                    onClick={() => openCreateFolder(currentFolder.id)}
+                                >
+                                    <PlusIcon />
+                                    Подпапка
+                                </button>
+                            </div>
+                        </>
+                    )}
+
+                    <div className="section-label">
+                        Заметки
+                        <span className="count">{directNotes.length}</span>
+                    </div>
+
+                    {loading? (
+                        <div className="notes-loading">Загрузка...</div>
+                    ):directNotes.length===0? (
+                        <div className="notes-content-empty">
+                            {searchQuery.trim()
+                                ? 'Ничего не найдено'
+                                : directNotesAll.length===0&&(currentFolder? subfolders.length===0:true)
+                                    ? 'Заметок пока нет'
+                                    : 'Прямых заметок нет'}
+                        </div>
+                    ):(
+                        <div className="notes-note-list">
+                            {directNotes.map((n) => {
+                                const folder=n.folderId? byId.get(n.folderId):undefined;
+                                return (
+                                    <div
+                                        key={n.id}
+                                        className="note-item"
+                                        draggable={!locked}
+                                        onDragStart={(e) => startDragNote(e,n)}
+                                        onDoubleClick={() => handleOpen(n)}
+                                    >
+                                        <span className="note-item-title">{n.title}</span>
+                                        {view==='all'&&folder&&(
+                                            <span className="note-folder-tag">
+                                                <span className="folder-tag-dot" style={{background:folder.color}} />
+                                                {folder.name}
+                                            </span>
+                                        )}
+                                        <button
+                                            type="button"
+                                            className={`note-item-del${confirmId===n.id? ' confirm':''}`}
+                                            title={locked
+                                                ? 'Удаление недоступно во время синхронизации'
+                                                : (confirmId===n.id? 'Нажмите ещё раз, чтобы удалить':'Удалить заметку')}
+                                            aria-label={confirmId===n.id? 'Подтвердить удаление заметки':'Удалить заметку'}
+                                            disabled={locked}
+                                            onClick={(e) => {e.stopPropagation(); handleDeleteNote(n);}}
+                                            onDoubleClick={(e) => e.stopPropagation()}
+                                        >{confirmId===n.id? 'Точно?':'×'}</button>
+                                    </div>
+                                );
+                            })}
+                        </div>
+                    )}
+                </div>
+            </div>
+
+            {editor&&(
+                <FolderEditor
+                    mode={editor.mode}
+                    folder={editor.mode==='edit'? editor.folder:undefined}
+                    parentLabel={editorParentLabel}
+                    onSubmit={(name,color) => {
+                        if(editor.mode==='create') {
+                            pendingCreateRef.current={name,parentId:editor.parentId};
+                            createFolder(name,color,editor.parentId);
+                        }
+                        else {
+                            renameFolder(editor.folder.id,name,color);
+                        }
+                    }}
+                    onClose={() => setEditor(null)}
+                />
+            )}
+
+            {deleteTarget&&(
+                <Modal
+                    title={folderHasChildren(deleteTarget.id)
+                        ? `Нельзя удалить папку «${deleteTarget.name}»`
+                        : `Удалить папку «${deleteTarget.name}»?`}
+                    onClose={() => setDeleteTarget(null)}
+                    footer={folderHasChildren(deleteTarget.id)? (
+                        <button className="modal-btn primary" onClick={() => setDeleteTarget(null)}>
+                            Понятно
+                        </button>
+                    ):directTargetNotes.length>0? (
+                        <>
+                            <button
+                                className="modal-btn danger"
+                                onClick={() => {
+                                    const id=deleteTarget.id;
+                                    setDeleteTarget(null);
+                                    if(view===id) setView('all');
+                                    deleteFolder(id,'delete_notes');
+                                }}
+                            >
+                                Удалить вложенные заметки
+                            </button>
+                            <button
+                                className="modal-btn primary"
+                                onClick={() => {
+                                    const id=deleteTarget.id;
+                                    setDeleteTarget(null);
+                                    if(view===id) setView('all');
+                                    deleteFolder(id,'move_up');
+                                }}
+                            >
+                                Перенести на уровень выше
+                            </button>
+                        </>
+                    ):(
+                        <>
+                            <button className="modal-btn" onClick={() => setDeleteTarget(null)}>Отмена</button>
+                            <button
+                                className="modal-btn danger"
+                                onClick={() => {
+                                    const id=deleteTarget.id;
+                                    setDeleteTarget(null);
+                                    if(view===id) setView('all');
+                                    deleteFolder(id,'delete_notes');
+                                }}
+                            >
+                                Удалить папку
+                            </button>
+                        </>
+                    )}
+                >
+                    {folderHasChildren(deleteTarget.id)? (
+                        <>
+                            <div className="folder-warning">
+                                В папке есть вложенные подпапки. Перед продолжением
+                                их необходимо освободить.
+                            </div>
+                            <div className="folder-warning-sub">
+                                Сначала удалите или перенесите вложенные папки,
+                                затем вернитесь к удалению «{deleteTarget.name}».
+                            </div>
+                        </>
+                    ):(
+                        <>
+                            <div className="folder-dialog-text">
+                                {directTargetNotes.length>0
+                                    ? `В папке ${notesCount(directTargetNotes.length)}, вложенных папок нет. Выберите, что сделать с заметками перед удалением.`
+                                    : 'В папке нет заметок и вложенных папок.'}
+                            </div>
+                            {directTargetNotes.length>0&&(
+                                <div className="folder-dialog-note">
+                                    При переносе на уровень выше заметки перейдут
+                                    {deleteTarget.parentId&&byId.get(deleteTarget.parentId)
+                                        ? ` в «${byId.get(deleteTarget.parentId)!.name}».`
+                                        : ' в «Без папки».'}
+                                </div>
+                            )}
+                        </>
+                    )}
+                </Modal>
+            )}
+
+            {showAdd&&(
+                <NoteNameDialog
+                    onClose={() => setShowAdd(false)}
+                    onConfirm={(name) => {
+                        if(locked) return;
+                        createNote(name,pendingCreateNoteFolderRef.current);
+                    }}
+                />
+            )}
+        </div>
+    );
+};
+
+export default NotesPanel;

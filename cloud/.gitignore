@@ -1,0 +1,14 @@
+# Секреты: только локально/на сервере
+/config.php
+
+# Пользовательские файлы (blob'ы и незавершённые загрузки)
+/files/*
+!/files/.gitkeep
+!/files/tmp/
+/files/tmp/*
+!/files/tmp/.gitkeep
+
+# Локальные артефакты
+*.log
+.DS_Store
+Thumbs.db

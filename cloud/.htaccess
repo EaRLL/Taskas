@@ -1,0 +1,67 @@
+# .htaccess — защита для Apache 2.4 (на nginx аналогичные правила — в README.md).
+# Настройки действуют, только если сервер — Apache с разрешённым .htaccess.
+
+Options -Indexes
+DirectoryIndex index.php
+
+# --- Запрет прямого доступа к конфигу, схеме и прочим служебным файлам ---
+<IfModule mod_authz_core.c>
+    <FilesMatch "^(config\.php|config\.example\.php|schema\.sql|README\.md|.*\.sql|.*\.part|.*\.log)$">
+        Require all denied
+    </FilesMatch>
+    # SRV-02: служебные/отладочные файлы (…_tmp.php, debug*.php, phpinfo*.php и т.п.)
+    <FilesMatch ".*_(tmp|temp|debug|test|info|health|status|bench)\.php$">
+        Require all denied
+    </FilesMatch>
+    <FilesMatch "^(debug|phpinfo|test|info|health|status|bench)[A-Za-z0-9_.\-]*\.php$">
+        Require all denied
+    </FilesMatch>
+</IfModule>
+
+# Каталоги lib/, files/ и tools/ целиком закрыты снаружи (mod_alias, работает и на старых 2.4).
+# Правила рассчитаны на развёртывание в корне домена; в подкаталоге — поправьте пути.
+RedirectMatch 403 ^/(lib|files)/
+# tools/ — CLI-утилиты обслуживания (cron), из веба недоступны.
+RedirectMatch 403 ^/tools/
+
+<IfModule !mod_authz_core.c>
+    <FilesMatch "^(config\.php|config\.example\.php|schema\.sql|README\.md|.*\.sql|.*\.part|.*\.log)$">
+        Order allow,deny
+        Deny from all
+    </FilesMatch>
+    <FilesMatch ".*_(tmp|temp|debug|test|info|health|status|bench)\.php$">
+        Order allow,deny
+        Deny from all
+    </FilesMatch>
+    <FilesMatch "^(debug|phpinfo|test|info|health|status|bench)[A-Za-z0-9_.\-]*\.php$">
+        Order allow,deny
+        Deny from all
+    </FilesMatch>
+</IfModule>
+
+# --- Передача Authorization: Basic в PHP (часть серверов режет заголовок) ---
+<IfModule mod_setenvif.c>
+    SetEnvIf Authorization "(.*)" HTTP_AUTHORIZATION=$1
+</IfModule>
+<IfModule mod_rewrite.c>
+    RewriteEngine On
+    RewriteCond %{HTTP:Authorization} .
+    RewriteRule .* - [E=HTTP_AUTHORIZATION:%{HTTP:Authorization}]
+</IfModule>
+
+# Apache 2.4.13+: иногда нужен явный CGIPassAuth, раскомментируйте при ошибках 401
+# (на старых Apache директива неизвестна и вызовет 500).
+# CGIPassAuth On
+
+# --- Не отдавать ошибки PHP наружу ---
+<IfModule mod_php.c>
+    php_flag display_errors off
+    php_flag log_errors on
+</IfModule>
+
+# --- SRV-10: базовые защитные заголовки (на проде это делает nginx) ---
+<IfModule mod_headers.c>
+    Header always set X-Content-Type-Options "nosniff"
+    Header always set X-Frame-Options "DENY"
+    Header always set Referrer-Policy "same-origin"
+</IfModule>

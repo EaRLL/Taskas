@@ -1,0 +1,317 @@
+.task-row {
+    position: relative;
+    display: flex;
+    align-items: flex-start;
+    gap: 10px;
+    padding: 6px 11px;
+    margin-bottom: 5px;
+    border-radius: var(--taskas-radius);
+    background: var(--taskas-row-normal);
+    color: var(--taskas-text);
+    font-size: var(--taskas-fs-base);
+    line-height: var(--taskas-lh);
+    cursor: default;
+    user-select: none;
+    transition: background-color 0.15s ease, filter 0.15s ease;
+    box-sizing: border-box;
+    overflow: hidden;
+    /* Длинный список (тысячи задач) рендерится без виртуализации:
+       пропускаем отрисовку строк вне экрана. */
+    content-visibility: auto;
+    contain-intrinsic-size: auto 36px;
+}
+
+    /* Перебиваем жесткие цвета, применяем мягкий фильтр */
+    .task-row:hover,
+    .task-row.red:hover,
+    .task-row.done:hover {
+        background-color: var(--taskas-row-hover) !important;
+        filter: brightness(1.05); /* Дополнительный мягкий эффект */
+    }
+
+    .task-row.done {
+        background: var(--taskas-row-done);
+        color: var(--taskas-text-done);
+    }
+
+    .task-row.red {
+        background: var(--taskas-row-red);
+    }
+
+        /* Для красных строк ховер должен быть темно-красным (сгенерированным программно) */
+        /* Но так как у нас RowHover теперь вычисляется от RowNormal, 
+   а для красных он не подходит, давайте для красных зададим свой мягкий ховер */
+        .task-row.red:hover {
+            background-color: var(--taskas-row-red) !important;
+            filter: brightness(1.15); /* Красный будет чуть ярче, но не станет серым */
+        }
+
+.task-left {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    flex: 0 0 auto;
+    margin-top: 1px;
+}
+
+.task-checkbox {
+    width: 20px;
+    height: 20px;
+    border: 2px solid var(--taskas-text-dim);
+    border-radius: 50%; /* Круглый чекбокс, как в Android */
+    background: transparent;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    color: var(--taskas-accent-normal-text, #fff);
+    transition: border-color 0.12s ease, background-color 0.12s ease;
+}
+
+.task-row.done .task-checkbox {
+    border-color: var(--taskas-accent);
+    background: var(--taskas-accent);
+}
+
+.task-row.red:not(.done) .task-checkbox {
+    border-color: var(--taskas-error);
+}
+
+.task-checkbox:hover {
+    border-color: var(--taskas-accent);
+}
+
+.task-priority-wrap {
+    width: 22px;
+    height: 22px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+}
+
+.task-priority-icon {
+    font-weight: 800;
+    font-size: 16px;
+    line-height: 1;
+    letter-spacing: -1px;
+}
+
+.task-priority-dot {
+    width: 14px;
+    height: 14px;
+    border-radius: 50%;
+}
+
+.task-content {
+    flex: 1 1 auto;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    padding-right: 88px; /* Отступ под плашку срока */
+}
+
+.task-text {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    min-width: 0;
+    word-break: break-word;
+    overflow-wrap: anywhere;
+}
+
+.task-line {
+    display: flex;
+    align-items: flex-start;
+    gap: 8px;
+    min-width: 0;
+}
+
+.task-line-text {
+    min-width: 0;
+    white-space: pre-wrap;
+    word-break: break-word;
+    overflow-wrap: anywhere;
+}
+
+.task-inline-checkbox {
+    flex: 0 0 auto;
+    width: 16px;
+    height: 16px;
+    margin-top: 1px;
+    border: 2px solid var(--taskas-text-dim);
+    border-radius: 4px;
+    background: transparent;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    color: var(--taskas-accent-normal-text, #fff);
+    transition: all 0.12s ease;
+}
+
+    .task-inline-checkbox:hover {
+        border-color: var(--taskas-accent);
+    }
+
+    .task-inline-checkbox.checked {
+        border-color: var(--taskas-accent);
+        background: var(--taskas-accent);
+    }
+
+.hashtag {
+    color: var(--taskas-accent);
+    cursor: pointer;
+    font-weight: 500;
+    transition: color 0.15s ease;
+}
+
+    .hashtag:hover {
+        text-decoration: underline;
+        color: var(--taskas-hashtag-border, #4db8ff);
+    }
+
+.task-labels {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+}
+
+.label {
+    background: transparent;
+    border: 1px solid transparent;
+    border-radius: 10px;
+    padding: 0 7px;
+    font-size: var(--taskas-fs-xs);
+    line-height: 1.4;
+    cursor: pointer;
+    transition: all 0.15s ease;
+}
+
+/* Плашка срока с вырезанным уголком */
+.task-due {
+    position: absolute;
+    top: 0;
+    right: 0;
+    padding: 4px 10px;
+    background: rgba(0, 0, 0, 0.25);
+    color: var(--taskas-text-dim);
+    font-size: var(--taskas-fs-xs);
+    white-space: nowrap;
+    border-bottom-left-radius: var(--taskas-radius);
+    pointer-events: none;
+}
+
+    /* Просрочено/Сегодня/Завтра: светлый текст на плашке цвета темы.
+       Берём цвет темы как ФОН (--taskas-due-red), текст — из темы
+       (--taskas-btn-hover-text: в тёмных темах белый, в Ember тёмно-коричневый).
+       Фон на 15% прозрачнее, чтобы плашка не выглядела «пожарной». */
+    .task-due.red {
+        color: var(--taskas-btn-hover-text, #ffffff);
+        background: color-mix(in srgb, var(--taskas-due-red, #e03030) 85%, transparent);
+        font-weight: 600;
+    }
+
+.task-row.done .task-due {
+    color: var(--taskas-text-done);
+}
+
+
+.task-line-text {
+    /* Текст задачи можно выделять и копировать (user-select:none у body
+       раньше это запрещал — «Копировать» из меню не работало). */
+    user-select: text;
+    -webkit-user-select: text;
+}
+
+.task-hidden-row {
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    padding: 10px;
+    margin-bottom: 5px;
+    border-radius: var(--taskas-radius);
+    background: var(--taskas-row-done);
+    color: var(--taskas-text-dim);
+    font-size: var(--taskas-fs-base);
+    cursor: pointer;
+    user-select: none;
+    transition: filter 0.12s ease;
+}
+
+    .task-hidden-row:hover {
+        filter: brightness(1.12);
+    }
+
+
+.task-list {
+    height: 100%;
+    overflow-y: auto;
+    padding: 8px;
+    box-sizing: border-box;
+    background: var(--taskas-panel);
+}
+
+.task-list-inner {
+    display: flex;
+    flex-direction: column;
+    /*gap: 6px;*/
+    padding-bottom: 8px;
+}
+
+.task-list-loading,
+.task-list-error {
+    padding: 13px;
+    text-align: center;
+    color: var(--taskas-text-dim);
+    font-size: var(--taskas-fs-base);
+}
+
+.task-list-error {
+    color: var(--taskas-error);
+}
+
+/* Кнопка «Повторить» рядом с ошибкой загрузки/сохранения списка. */
+.task-list-retry {
+    margin-left: 8px;
+    padding: 2px 10px;
+    border: 1px solid var(--taskas-border);
+    border-radius: var(--taskas-radius-sm);
+    background: var(--taskas-row-normal);
+    color: var(--taskas-text);
+    font-family: var(--taskas-font-ui);
+    font-size: var(--taskas-fs-small);
+    cursor: pointer;
+}
+
+    .task-list-retry:hover {
+        background: var(--taskas-row-hover);
+    }
+
+.task-hidden-row {
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    padding: 10px;
+    margin-top: 5px;
+    border: none;
+    border-radius: var(--taskas-radius);
+    background: var(--taskas-row-done);
+    color: var(--taskas-text-dim);
+    font-family: var(--taskas-font-ui);
+    font-size: var(--taskas-fs-base);
+    width: 100%;
+    cursor: pointer;
+    user-select: none;
+    transition: filter 0.12s ease;
+    flex: 0 0 auto;
+}
+
+    .task-hidden-row:hover {
+        filter: brightness(1.12);
+    }
+
+.task-row.disabled {
+    pointer-events: none;
+    opacity: 0.6;
+}

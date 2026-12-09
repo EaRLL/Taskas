@@ -1,0 +1,2419 @@
+/* redesign.css — новый визуальный слой Taskas («Тихий фокус»).
+ *
+ * Это структурный/компонентный CSS. Цвета и базовые токены берутся из
+ * themes/light.css или dark.css (CSS-темы, вставляются после бандла).
+ * Здесь НЕТ цветовых литералов — только var(--taskas-*).
+ */
+
+/* =============================================================
+   Каркас
+   ============================================================= */
+html, body {
+    background: var(--taskas-bg);
+    color: var(--taskas-text);
+    font-family: var(--taskas-font-ui);
+    font-size: var(--taskas-fs-base);
+    line-height: var(--taskas-lh);
+}
+
+.app.app-full {
+    background: var(--taskas-bg);
+}
+
+/* ---- Верхняя шапка: логотип, центральные табы, действия ---- */
+.app-header {
+    display: grid;
+    grid-template-columns: 1fr auto 1fr;
+    align-items: center;
+    gap: 16px;
+    height: 72px;
+    padding: 0 var(--taskas-space-5);
+    background: var(--taskas-bg);
+    border-bottom: 1px solid var(--taskas-border);
+    flex: 0 0 auto;
+    min-width: 0;
+}
+
+.top-brand {
+    justify-self: start;
+    display: flex;
+    align-items: center;
+    gap: 9px;
+    min-width: 0;
+    color: var(--taskas-text);
+    user-select: none;
+}
+
+.top-brand-icon {
+    flex: 0 0 auto;
+    color: var(--taskas-text);
+}
+
+.top-brand-name {
+    color: var(--taskas-text);
+    font-family: var(--taskas-font-display);
+    font-size: 26px;
+    font-weight: 700;
+    line-height: 1;
+    letter-spacing: -0.025em;
+}
+
+.top-tabs {
+    justify-self: center;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 3px;
+    height: auto;
+    padding: 0;
+    background: transparent;
+    border: none;
+    overflow: visible;
+}
+
+.top-tabs-spacer {
+    display: none;
+}
+
+.top-actions {
+    justify-self: end;
+    display: flex;
+    align-items: center;
+    gap: 2px;
+}
+
+.top-tab-settings {
+    margin-left: 0;
+}
+
+.top-tab {
+    height: 38px;
+    padding: 0 16px;
+    border: 1px solid transparent;
+    border-radius: var(--taskas-radius-pill);
+    background: transparent;
+    color: var(--taskas-text-dim);
+    font-size: 14px;
+    font-weight: 600;
+    letter-spacing: 0.005em;
+    transition: background-color 0.16s ease, color 0.16s ease;
+}
+
+.top-tab:hover {
+    background: var(--taskas-surface-2);
+    color: var(--taskas-text);
+    border-color: transparent;
+}
+
+.top-tab.active {
+    background: var(--taskas-tab-active-bg);
+    color: var(--taskas-tab-active-text);
+    border-color: transparent;
+    box-shadow: none;
+}
+
+.top-tab.active:hover {
+    background: var(--taskas-tab-active-bg);
+    color: var(--taskas-tab-active-text);
+}
+
+.top-tab-settings {
+    width: 38px;
+    height: 38px;
+    padding: 0;
+    margin-left: 6px;
+    border: none;
+    border-radius: var(--taskas-radius-pill);
+    background: transparent;
+    color: var(--taskas-text-dim);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+}
+
+.top-tab-settings:hover {
+    background: var(--taskas-surface-2);
+    color: var(--taskas-text);
+    border-color: transparent;
+}
+
+/* ---- Контент ---- */
+.tab-content,
+.tab-content-body {
+    background: var(--taskas-bg);
+}
+
+.tab-content-body {
+    overflow: hidden;
+}
+
+/* =============================================================
+   Тулбар и фильтры
+   ============================================================= */
+.task-search {
+    padding: 18px var(--taskas-space-5) 8px;
+    gap: 10px;
+    background: var(--taskas-bg);
+    border: none;
+}
+
+.task-search-add {
+    height: 40px;
+    padding: 0 18px;
+    border: 1px solid var(--taskas-accent-normal-border);
+    border-radius: var(--taskas-radius);
+    background: var(--taskas-accent-normal-bg);
+    color: var(--taskas-accent-normal-text);
+    font-size: 14px;
+    font-weight: 600;
+    transition: background-color 0.16s ease, transform 0.16s ease;
+}
+
+.task-search-add:hover {
+    background: var(--taskas-accent-hover-bg);
+    border-color: var(--taskas-accent-hover-border);
+    color: var(--taskas-accent-hover-text);
+}
+
+.task-search-add:active {
+    background: var(--taskas-accent-pressed-bg);
+    transform: translateY(1px);
+}
+
+.task-search-input {
+    height: 40px;
+    padding: 0 14px;
+    border: 1px solid var(--taskas-border);
+    border-radius: var(--taskas-radius);
+    background: var(--taskas-surface);
+    color: var(--taskas-text);
+    font-size: 14px;
+    outline: none;
+    transition: border-color 0.16s ease, box-shadow 0.16s ease;
+}
+
+.task-search-input::placeholder {
+    color: var(--taskas-text-muted);
+}
+
+.task-search-input:focus {
+    border-color: var(--taskas-accent);
+    background: var(--taskas-surface);
+    box-shadow: 0 0 0 3px var(--taskas-accent-soft);
+}
+
+.task-search-clear {
+    width: 40px;
+    height: 40px;
+    border: 1px solid var(--taskas-border);
+    border-radius: var(--taskas-radius);
+    background: var(--taskas-surface);
+    color: var(--taskas-text-dim);
+}
+
+.task-search-clear:hover {
+    background: var(--taskas-danger-soft);
+    border-color: var(--taskas-danger-soft);
+    color: var(--taskas-danger-text);
+}
+
+.task-filters-container {
+    padding: 0 var(--taskas-space-5) 12px;
+    gap: 10px;
+    background: var(--taskas-bg);
+    border: none;
+}
+
+.task-filters-chips {
+    gap: 8px;
+    padding-top: 2px;
+}
+
+.filter-chip {
+    height: 32px;
+    padding: 0 14px;
+    border: 1px solid transparent;
+    border-radius: var(--taskas-radius-pill);
+    background: var(--taskas-surface);
+    color: var(--taskas-text-dim);
+    font-size: 12px;
+    font-weight: 600;
+    line-height: 30px;
+    transition: background-color 0.16s ease, color 0.16s ease;
+}
+
+.filter-chip:hover {
+    background: var(--taskas-surface-2);
+    color: var(--taskas-text);
+}
+
+.filter-chip.active {
+    background: var(--taskas-filter-active-bg);
+    border-color: transparent;
+    color: var(--taskas-filter-active-text);
+}
+
+/* ---- Неделя ---- */
+.calendar-wrap {
+    max-width: 760px;
+    gap: 12px;
+}
+
+.calendar-body {
+    max-height: 92px;
+}
+
+.calendar-week-header {
+    margin-bottom: 4px;
+    color: var(--taskas-text-muted);
+    font-size: 10px;
+    font-weight: 700;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+}
+
+.calendar-week-row {
+    gap: 4px;
+}
+
+.calendar-day-cell {
+    height: 44px;
+    border-radius: var(--taskas-radius-pill);
+    color: var(--taskas-text);
+    font-weight: 600;
+    transition: background-color 0.16s ease, color 0.16s ease;
+}
+
+.calendar-day-cell:hover {
+    background: var(--taskas-surface-2);
+}
+
+.calendar-day-cell.today {
+    background: var(--taskas-week-selected-bg);
+    color: var(--taskas-week-selected-text);
+    font-weight: 700;
+}
+
+.calendar-toggle {
+    width: 40px;
+    height: 40px;
+    margin-top: 20px;
+    border: 1px solid var(--taskas-border);
+    border-radius: var(--taskas-radius);
+    background: var(--taskas-surface);
+    color: var(--taskas-text-dim);
+}
+
+.calendar-toggle:hover {
+    background: var(--taskas-surface-2);
+    color: var(--taskas-text);
+}
+
+.calendar-toggle.expanded {
+    background: var(--taskas-accent-soft);
+    border-color: var(--taskas-accent-soft);
+    color: var(--taskas-tab-active-text);
+}
+
+/* =============================================================
+   Список задач
+   ============================================================= */
+.task-list {
+    padding: 0 var(--taskas-space-5) var(--taskas-space-5);
+    background: var(--taskas-bg);
+}
+
+.task-list-inner {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    padding-bottom: 8px;
+}
+
+.task-row {
+    position: relative;
+    display: flex;
+    align-items: center;
+    flex: 0 0 auto;
+    gap: 12px;
+    margin: 0;
+    padding: 14px 16px;
+    border: 1px solid var(--taskas-card-border);
+    border-radius: var(--taskas-radius-card);
+    background: var(--taskas-card-bg);
+    color: var(--taskas-text);
+    overflow: hidden;
+    transition: border-color 0.16s ease, box-shadow 0.16s ease, background-color 0.16s ease;
+    contain-intrinsic-size: auto 96px;
+}
+
+.task-row:hover,
+.task-row.done:hover {
+    background: var(--taskas-card-hover) !important;
+    border-color: var(--taskas-border-strong);
+    box-shadow: var(--taskas-shadow-sm);
+    filter: none;
+}
+
+/* Просроченные/важные задачи снова заметны: мягкая красная подложка,
+   а не только полоска слева. */
+.task-row.red {
+    background: var(--taskas-row-red);
+    border-color: var(--taskas-danger-soft);
+}
+
+.task-row.red:hover {
+    background: var(--taskas-row-red-hover) !important;
+    border-color: var(--taskas-danger-soft);
+    box-shadow: var(--taskas-shadow-sm);
+    filter: none;
+}
+
+.task-row.done {
+    background: var(--taskas-row-done);
+    color: var(--taskas-text-done);
+}
+
+.task-row.disabled {
+    opacity: 0.6;
+}
+
+/* Цветной рейл приоритета слева */
+.task-row::before {
+    content: '';
+    position: absolute;
+    left: 0;
+    top: 14px;
+    bottom: 14px;
+    width: 3px;
+    border-radius: 0 3px 3px 0;
+    background: transparent;
+}
+
+.task-row.priority-0::before { background: var(--taskas-priority-info); }
+.task-row.priority-1::before { background: var(--taskas-priority-urgent); }
+.task-row.priority-2::before { background: var(--taskas-priority-high); }
+.task-row.priority-3::before { background: var(--taskas-priority-medium); }
+.task-row.priority-4::before { background: var(--taskas-priority-low); }
+
+.task-left {
+    gap: 12px;
+    margin-top: 0;
+    align-self: center;
+}
+
+.task-checkbox {
+    width: 22px;
+    height: 22px;
+    border: 1.5px solid var(--taskas-check-border);
+    border-radius: 50%;
+    background: var(--taskas-check-bg);
+    color: var(--taskas-on-accent);
+    transition: border-color 0.16s ease, background-color 0.16s ease;
+}
+
+.task-checkbox:hover {
+    border-color: var(--taskas-accent);
+}
+
+.task-row.done .task-checkbox {
+    border-color: var(--taskas-accent);
+    background: var(--taskas-accent);
+    color: var(--taskas-on-accent);
+}
+
+.task-row.red:not(.done) .task-checkbox {
+    border-color: var(--taskas-check-border);
+}
+
+.task-priority-wrap {
+    width: 24px;
+    height: 24px;
+}
+
+.task-priority-icon {
+    width: 24px;
+    height: 24px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    border-radius: var(--taskas-radius-pill);
+    background: var(--taskas-danger-soft);
+    color: var(--taskas-priority-urgent) !important;
+    font-size: 13px;
+    font-weight: 800;
+    letter-spacing: -1px;
+}
+
+.task-row.priority-0 .task-priority-icon {
+    background: var(--taskas-surface-2);
+    color: var(--taskas-priority-info) !important;
+}
+
+.task-priority-dot {
+    width: 10px;
+    height: 10px;
+    border-radius: 50%;
+}
+
+.task-content {
+    gap: 7px;
+    padding-right: 0;
+    min-width: 0;
+    align-self: center;
+}
+
+.task-text {
+    gap: 3px;
+}
+
+.task-line {
+    gap: 8px;
+}
+
+.task-line-text {
+    color: var(--taskas-text);
+    font-size: 14px;
+    font-weight: 500;
+    line-height: 1.45;
+}
+
+.task-row.done .task-line-text {
+    color: var(--taskas-text-done);
+}
+
+.hashtag {
+    color: var(--taskas-hashtag-text);
+    background: var(--taskas-hashtag-bg);
+    border-radius: 6px;
+    padding: 0 4px;
+    font-weight: 600;
+    text-decoration: none;
+}
+
+.hashtag:hover {
+    color: var(--taskas-hashtag-text);
+    background: var(--taskas-hashtag-bg-hover);
+    text-decoration: none;
+}
+
+.task-inline-checkbox {
+    width: 18px;
+    height: 18px;
+    margin-top: 0;
+    border: 1.5px solid var(--taskas-check-border);
+    border-radius: 6px;
+    background: var(--taskas-check-bg);
+    color: var(--taskas-on-accent);
+}
+
+.task-inline-checkbox:hover {
+    border-color: var(--taskas-accent);
+}
+
+.task-inline-checkbox.checked {
+    border-color: var(--taskas-accent);
+    background: var(--taskas-accent);
+    color: var(--taskas-on-accent);
+}
+
+/* @метки — отдельной строкой под текстом/чек-листом */
+.task-labels {
+    gap: 6px;
+    margin-top: 1px;
+}
+
+.task-labels .label {
+    padding: 2px 9px;
+    border: 1px solid var(--taskas-label-border);
+    border-radius: var(--taskas-radius-pill);
+    background: var(--taskas-label-bg);
+    color: var(--taskas-label-text);
+    font-size: 11px;
+    font-weight: 600;
+    line-height: 1.35;
+}
+
+.task-labels .label:hover {
+    background: var(--taskas-label-bg-hover);
+    color: var(--taskas-label-text);
+}
+
+/* Срок — обычный правый блок: текст задачи переносится ДО него и не
+   уходит под плашку. */
+.task-due {
+    position: static;
+    top: auto;
+    right: auto;
+    flex: 0 0 auto;
+    align-self: flex-start;
+    margin-left: auto;
+    padding: 4px 10px;
+    border-radius: var(--taskas-radius-pill);
+    background: var(--taskas-due-bg);
+    color: var(--taskas-due-text);
+    font-size: 11px;
+    font-weight: 600;
+    line-height: 1.4;
+    white-space: nowrap;
+    pointer-events: none;
+}
+
+.task-due.red {
+    background: var(--taskas-overdue-bg);
+    color: var(--taskas-overdue-text);
+}
+
+.task-row.done .task-due {
+    background: var(--taskas-surface-2);
+    color: var(--taskas-text-muted);
+}
+
+/* Скрытые выполненные */
+.task-hidden-row {
+    margin-top: 10px;
+    padding: 10px;
+    border: 1px dashed var(--taskas-border);
+    border-radius: var(--taskas-radius);
+    background: transparent;
+    color: var(--taskas-text-dim);
+    font-size: 12px;
+    font-weight: 600;
+}
+
+.task-hidden-row:hover {
+    background: var(--taskas-surface);
+    filter: none;
+}
+
+/* Загрузка/ошибка/пустое состояние */
+.task-list-loading {
+    padding: 32px;
+    color: var(--taskas-text-muted);
+    font-size: 13px;
+    text-align: center;
+}
+
+.task-list-error {
+    padding: 16px;
+    border: 1px solid var(--taskas-danger-soft);
+    border-radius: var(--taskas-radius-card);
+    background: var(--taskas-danger-soft);
+    color: var(--taskas-danger-text);
+    text-align: left;
+}
+
+.task-list-retry {
+    margin-left: 8px;
+    padding: 4px 10px;
+    border: 1px solid var(--taskas-danger-text);
+    border-radius: var(--taskas-radius-sm);
+    background: transparent;
+    color: var(--taskas-danger-text);
+    cursor: pointer;
+}
+
+/* Фокус */
+:focus-visible {
+    outline: 2px solid var(--taskas-accent);
+    outline-offset: 2px;
+}
+
+/* Уважение к reduced-motion */
+@media (prefers-reduced-motion: reduce) {
+    * {
+        transition-duration: 0.001ms !important;
+        animation-duration: 0.001ms !important;
+    }
+}
+
+/* =============================================================
+   Статус-бар
+   ============================================================= */
+.status-bar {
+    height: 30px;
+    padding: 0 var(--taskas-space-5);
+    background: var(--taskas-bg);
+    border-top: 1px solid var(--taskas-border);
+    color: var(--taskas-text-muted);
+    font-size: 11px;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+}
+
+.status-bar.error {
+    color: var(--taskas-danger-text);
+}
+
+/* =============================================================
+   Модалки / диалоги
+   ============================================================= */
+.modal-overlay {
+    background: var(--taskas-overlay);
+    backdrop-filter: blur(6px);
+}
+
+.modal-window {
+    background: var(--taskas-surface);
+    border: 1px solid var(--taskas-border);
+    border-radius: var(--taskas-radius-modal);
+    box-shadow: var(--taskas-shadow-lg);
+    color: var(--taskas-text);
+}
+
+.modal-header {
+    font-family: var(--taskas-font-display);
+    font-size: 20px;
+    font-weight: 700;
+    color: var(--taskas-text);
+}
+
+.modal-label {
+    color: var(--taskas-text-dim);
+    font-size: 12px;
+    font-weight: 600;
+}
+
+.modal-input,
+.modal-textarea,
+select.modal-input {
+    height: 40px;
+    padding: 0 12px;
+    border: 1px solid var(--taskas-border);
+    border-radius: var(--taskas-radius);
+    background: var(--taskas-edit-bg);
+    color: var(--taskas-edit-text);
+    font-family: var(--taskas-font-ui);
+    font-size: 14px;
+    outline: none;
+}
+
+.modal-textarea {
+    height: auto;
+    min-height: 120px;
+    padding: 10px 12px;
+    line-height: 1.5;
+    resize: vertical;
+}
+
+.modal-input:focus,
+.modal-textarea:focus,
+select.modal-input:focus {
+    border-color: var(--taskas-accent);
+    box-shadow: 0 0 0 3px var(--taskas-accent-soft);
+}
+
+.modal-checkbox {
+    color: var(--taskas-text);
+    font-size: 14px;
+}
+
+.modal-checkbox input[type="checkbox"] {
+    accent-color: var(--taskas-accent);
+}
+
+.modal-btn {
+    height: 38px;
+    padding: 0 16px;
+    border: 1px solid var(--taskas-btn-normal-border);
+    border-radius: var(--taskas-radius);
+    background: var(--taskas-btn-normal-bg);
+    color: var(--taskas-btn-normal-text);
+    font-family: var(--taskas-font-ui);
+    font-size: 14px;
+    font-weight: 600;
+    cursor: pointer;
+    transition: background-color 0.16s ease, color 0.16s ease;
+}
+
+.modal-btn:hover {
+    background: var(--taskas-btn-hover-bg);
+    border-color: var(--taskas-btn-hover-border);
+    color: var(--taskas-btn-hover-text);
+}
+
+.modal-btn.primary {
+    background: var(--taskas-accent-normal-bg);
+    border-color: var(--taskas-accent-normal-border);
+    color: var(--taskas-accent-normal-text);
+}
+
+.modal-btn.primary:hover {
+    background: var(--taskas-accent-hover-bg);
+    border-color: var(--taskas-accent-hover-border);
+    color: var(--taskas-accent-hover-text);
+}
+
+.modal-btn.danger {
+    background: var(--taskas-danger-soft);
+    border-color: var(--taskas-danger-soft);
+    color: var(--taskas-danger-text);
+}
+
+.dlg-tabs {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    padding: 4px;
+    border: 1px solid var(--taskas-border);
+    border-radius: var(--taskas-radius-pill);
+    background: var(--taskas-bg);
+}
+
+.dlg-tab {
+    height: 32px;
+    padding: 0 14px;
+    border: none;
+    border-radius: var(--taskas-radius-pill);
+    background: transparent;
+    color: var(--taskas-text-dim);
+    font-family: var(--taskas-font-ui);
+    font-size: 13px;
+    font-weight: 600;
+    cursor: pointer;
+}
+
+.dlg-tab:hover {
+    color: var(--taskas-text);
+    background: var(--taskas-surface-2);
+}
+
+.dlg-tab.active {
+    background: var(--taskas-tab-active-bg);
+    color: var(--taskas-tab-active-text);
+}
+
+.dlg-priority-row {
+    display: flex;
+    gap: 8px;
+}
+
+.dlg-priority-btn {
+    width: 36px;
+    height: 36px;
+    border: 1px solid var(--taskas-border);
+    border-radius: var(--taskas-radius-pill);
+    background: var(--taskas-surface);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+}
+
+.dlg-priority-btn.active {
+    border-color: var(--taskas-accent);
+    background: var(--taskas-accent-soft);
+}
+
+.dlg-tag-chip {
+    padding: 3px 10px;
+    border: 1px solid var(--taskas-border);
+    border-radius: var(--taskas-radius-pill);
+    background: var(--taskas-surface-2);
+    color: var(--taskas-text-dim);
+    font-size: 12px;
+    cursor: pointer;
+}
+
+/* =============================================================
+   Календарь
+   ============================================================= */
+.calendar-panel {
+    padding: 20px var(--taskas-space-5);
+    background: var(--taskas-bg);
+    gap: 16px;
+}
+
+.calendar-header {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+}
+
+.calendar-title {
+    font-family: var(--taskas-font-display);
+    font-size: 22px;
+    font-weight: 700;
+    color: var(--taskas-text);
+}
+
+.calendar-header-btn {
+    width: 36px;
+    height: 36px;
+    border: 1px solid var(--taskas-border);
+    border-radius: var(--taskas-radius);
+    background: var(--taskas-surface);
+    color: var(--taskas-text-dim);
+    cursor: pointer;
+}
+
+.calendar-header-btn:hover:not(:disabled) {
+    background: var(--taskas-surface-2);
+    color: var(--taskas-text);
+}
+
+.calendar-month {
+    background: var(--taskas-surface);
+    border: 1px solid var(--taskas-border);
+    border-radius: var(--taskas-radius-card);
+    padding: 16px;
+}
+
+.calendar-month-head {
+    color: var(--taskas-text-muted);
+    font-size: 11px;
+    font-weight: 700;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+}
+
+.calendar-month-cell {
+    border-radius: var(--taskas-radius);
+    color: var(--taskas-text);
+}
+
+.calendar-month-cell:hover {
+    background: var(--taskas-surface-2);
+}
+
+.calendar-month-cell.out {
+    color: var(--taskas-text-muted);
+    opacity: 0.55;
+}
+
+.calendar-month-cell.today {
+    background: var(--taskas-week-selected-bg);
+    color: var(--taskas-week-selected-text);
+}
+
+.calendar-month-cell.today .calendar-month-count,
+.calendar-month-cell.today .dot {
+    color: var(--taskas-week-selected-text);
+    background: var(--taskas-week-selected-text);
+}
+
+.calendar-year {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 12px;
+}
+
+.calendar-year-cell {
+    min-height: 108px;
+    padding: 14px;
+    border: 1px solid var(--taskas-border);
+    border-radius: var(--taskas-radius-card);
+    background: var(--taskas-surface);
+    cursor: pointer;
+}
+
+.calendar-year-cell:hover {
+    background: var(--taskas-surface-2);
+}
+
+.calendar-year-name {
+    color: var(--taskas-text);
+    font-size: 15px;
+    font-weight: 600;
+}
+
+.calendar-year-count {
+    color: var(--taskas-text-muted);
+    font-size: 12px;
+}
+
+.calendar-day-wrapper {
+    padding: 0 var(--taskas-space-5) var(--taskas-space-5);
+}
+
+.calendar-day-list {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+}
+
+.calendar-day-empty {
+    padding: 32px;
+    color: var(--taskas-text-muted);
+    text-align: center;
+}
+
+/* =============================================================
+   Заметки
+   ============================================================= */
+.notes-panel {
+    padding: 18px var(--taskas-space-5);
+    background: var(--taskas-bg);
+    gap: 12px;
+}
+
+.notes-toolbar {
+    gap: 10px;
+    padding: 0 0 4px;
+}
+
+.notes-list {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+}
+
+.note-item {
+    min-height: 54px;
+    padding: 0 12px;
+    border: 1px solid var(--taskas-border);
+    border-radius: var(--taskas-radius);
+    background: var(--taskas-surface);
+}
+
+.note-item:hover {
+    background: var(--taskas-surface-2);
+    border-color: var(--taskas-border-strong);
+    filter: none;
+}
+
+.note-item-title {
+    color: var(--taskas-text);
+    font-size: 14px;
+    font-weight: 500;
+}
+
+.note-item-del {
+    width: 28px;
+    height: 28px;
+    border: none;
+    border-radius: var(--taskas-radius-sm);
+    background: transparent;
+    color: var(--taskas-text-muted);
+    cursor: pointer;
+}
+
+.note-item-del:hover {
+    background: var(--taskas-danger-soft);
+    color: var(--taskas-danger-text);
+}
+
+.note-floating-window {
+    background: var(--taskas-surface);
+    border: 1px solid var(--taskas-border);
+    border-radius: var(--taskas-radius-modal);
+    box-shadow: var(--taskas-shadow-lg);
+    color: var(--taskas-text);
+}
+
+.note-floating-header {
+    padding: 12px 16px;
+    border-bottom: 1px solid var(--taskas-border);
+}
+
+.note-floating-title {
+    font-family: var(--taskas-font-display);
+    font-size: 17px;
+    font-weight: 700;
+}
+
+.note-tabs {
+    display: inline-flex;
+    gap: 4px;
+    padding: 3px;
+    border: 1px solid var(--taskas-border);
+    border-radius: var(--taskas-radius-pill);
+    background: var(--taskas-bg);
+}
+
+.note-tab {
+    height: 30px;
+    padding: 0 14px;
+    border: none;
+    border-radius: var(--taskas-radius-pill);
+    background: transparent;
+    color: var(--taskas-text-dim);
+    font-family: var(--taskas-font-ui);
+    font-size: 13px;
+    font-weight: 600;
+    cursor: pointer;
+}
+
+.note-tab.active {
+    background: var(--taskas-tab-active-bg);
+    color: var(--taskas-tab-active-text);
+}
+
+.note-editor {
+    background: var(--taskas-surface);
+    color: var(--taskas-text);
+    border: 1px solid var(--taskas-border);
+    border-radius: var(--taskas-radius);
+    padding: 12px;
+    font-family: "Cascadia Code", "Consolas", "Courier New", monospace;
+    font-size: 13px;
+    line-height: 1.6;
+    tab-size: 4;
+}
+
+.note-preview {
+    background: var(--taskas-surface);
+    color: var(--taskas-text);
+    border: none;
+    font-family: var(--taskas-font-ui);
+    font-size: 14px;
+    line-height: 1.55;
+}
+
+.note-editor:focus {
+    outline: none;
+    border-color: var(--taskas-accent);
+}
+
+/* Панель форматирования — отдельная карточка НАД полем редактора. */
+.note-floating-window .note-md-toolbar {
+    margin: 10px 16px 0;
+    padding: 5px 7px;
+    border: 1px solid var(--taskas-border);
+    border-radius: var(--taskas-radius);
+    background: var(--taskas-bg);
+    box-shadow: var(--taskas-shadow-sm);
+}
+
+.note-floating-window .note-body {
+    padding: 10px 16px 14px;
+}
+
+.note-footer {
+    padding: 10px 16px;
+    border-top: 1px solid var(--taskas-border);
+    background: var(--taskas-surface);
+}
+
+.note-status {
+    color: var(--taskas-text-muted);
+    font-size: 11px;
+}
+
+.note-footer.error .note-status {
+    color: var(--taskas-danger-text);
+}
+
+.note-md-toolbar {
+    border: 1px solid var(--taskas-border);
+    border-radius: var(--taskas-radius);
+    background: var(--taskas-bg);
+}
+
+/* =============================================================
+   Метки/хештеги
+   ============================================================= */
+.tag-cloud {
+    padding: 20px var(--taskas-space-5);
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+    background: var(--taskas-bg);
+}
+
+.tag-cloud-section {
+    padding: 18px;
+    border: 1px solid var(--taskas-border);
+    border-radius: var(--taskas-radius-card);
+    background: var(--taskas-surface);
+}
+
+.tag-cloud-section-title {
+    font-family: var(--taskas-font-display);
+    font-size: 18px;
+    font-weight: 700;
+    color: var(--taskas-text);
+    margin-bottom: 4px;
+}
+
+.tag-cloud-section-empty {
+    color: var(--taskas-text-muted);
+    font-size: 13px;
+}
+
+.tag-cloud-list {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin-top: 12px;
+}
+
+.tag-chip {
+    padding: 4px 12px;
+    border: 1px solid var(--taskas-border);
+    border-radius: var(--taskas-radius-pill);
+    background: var(--taskas-surface-2);
+    color: var(--taskas-text-dim);
+    font-size: 12px;
+    font-weight: 600;
+    cursor: pointer;
+}
+
+.tag-chip.hashtag {
+    background: var(--taskas-hashtag-bg);
+    border-color: var(--taskas-hashtag-border);
+    color: var(--taskas-hashtag-text);
+}
+
+.tag-chip.label {
+    background: var(--taskas-label-bg);
+    border-color: var(--taskas-label-border);
+    color: var(--taskas-label-text);
+}
+
+.tag-chip:hover {
+    filter: brightness(0.97);
+}
+
+/* =============================================================
+   Обмен файлами
+   ============================================================= */
+.share-panel {
+    padding: 20px var(--taskas-space-5);
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+    background: var(--taskas-bg);
+}
+
+.share-section {
+    padding: 20px;
+    border: 1px solid var(--taskas-border);
+    border-radius: var(--taskas-radius-card);
+    background: var(--taskas-surface);
+}
+
+.share-section-title {
+    font-family: var(--taskas-font-display);
+    font-size: 18px;
+    font-weight: 700;
+    color: var(--taskas-text);
+}
+
+.share-hint,
+.share-info {
+    color: var(--taskas-text-muted);
+    font-size: 12px;
+}
+
+.share-btn {
+    height: 38px;
+    padding: 0 16px;
+    border: 1px solid var(--taskas-btn-normal-border);
+    border-radius: var(--taskas-radius);
+    background: var(--taskas-btn-normal-bg);
+    color: var(--taskas-btn-normal-text);
+    font-size: 13px;
+    font-weight: 600;
+    cursor: pointer;
+}
+
+.share-btn.primary {
+    background: var(--taskas-accent-normal-bg);
+    border-color: var(--taskas-accent-normal-border);
+    color: var(--taskas-accent-normal-text);
+}
+
+.share-progress {
+    background: var(--taskas-surface-2);
+    border-radius: var(--taskas-radius-pill);
+}
+
+.share-progress-fill {
+    background: var(--taskas-accent);
+}
+
+/* =============================================================
+   Узкое окно / высокий DPI
+   WebView2 масштабирует CSS-пиксели вместе с DPI, поэтому здесь
+   компенсируем именно нехватку ширины, а не масштаб.
+   ============================================================= */
+.top-tabs {
+    overflow-x: auto;
+    scrollbar-width: none;
+}
+
+.top-tabs::-webkit-scrollbar {
+    display: none;
+}
+
+@media (max-width: 820px) {
+    .top-tabs {
+        padding: 0 16px;
+        gap: 2px;
+    }
+
+    .top-tab {
+        padding: 0 11px;
+        font-size: 13px;
+    }
+
+    .task-search,
+    .task-filters-container,
+    .task-list {
+        padding-left: 16px;
+        padding-right: 16px;
+    }
+
+    .task-row {
+        padding: 12px 12px;
+        gap: 10px;
+    }
+
+    .task-left {
+        gap: 8px;
+    }
+
+    .task-content {
+        gap: 6px;
+    }
+
+    .task-due {
+        max-width: 42%;
+        padding: 3px 8px;
+        font-size: 10px;
+        white-space: normal;
+        text-align: right;
+        line-height: 1.35;
+    }
+
+    .task-priority-wrap {
+        width: 20px;
+        height: 20px;
+    }
+
+    .task-priority-icon {
+        width: 20px;
+        height: 20px;
+        font-size: 11px;
+    }
+
+    .filter-chip {
+        height: 30px;
+        padding: 0 11px;
+        line-height: 28px;
+    }
+
+    .calendar-wrap {
+        max-width: 100%;
+    }
+}
+
+@media (max-width: 640px) {
+    .task-search {
+        flex-wrap: wrap;
+    }
+
+    .task-search-input {
+        min-width: 160px;
+    }
+
+    .task-due {
+        max-width: 46%;
+    }
+
+    .task-due {
+        align-self: flex-start;
+    }
+
+    .status-bar {
+        padding: 0 16px;
+    }
+}
+
+/* На очень широких окнах список не растягиваем на километр —
+   карточки остаются читаемыми. */
+/* На широких окнах задачи и тулбар занимают всю доступную ширину:
+   никакого центрирования узкой колонки. */
+
+/* =============================================================
+   Календарь v2: месяц + повестка
+   ============================================================= */
+.calendar-panel {
+    height: 100%;
+    padding: 18px var(--taskas-space-5) var(--taskas-space-5);
+    background: var(--taskas-bg);
+    gap: 14px;
+    overflow: auto;
+}
+
+.calendar-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 14px;
+    height: auto;
+    margin-bottom: 0;
+    flex-wrap: wrap;
+}
+
+.calendar-nav {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+}
+
+.calendar-title {
+    flex: 0 1 auto;
+    min-width: 0;
+    padding: 2px 6px;
+    border: none;
+    background: transparent;
+    color: var(--taskas-text);
+    font-family: var(--taskas-font-display);
+    font-size: 24px;
+    font-weight: 700;
+    line-height: 1.2;
+    text-align: left;
+    cursor: pointer;
+    border-radius: var(--taskas-radius-sm);
+}
+
+.calendar-title:hover {
+    background: var(--taskas-surface-2);
+}
+
+.calendar-actions {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin-left: auto;
+}
+
+.calendar-mode-toggle {
+    display: inline-flex;
+    gap: 2px;
+    padding: 3px;
+    border: 1px solid var(--taskas-border);
+    border-radius: var(--taskas-radius-pill);
+    background: var(--taskas-panel);
+}
+
+.calendar-mode-btn {
+    height: 32px;
+    padding: 0 14px;
+    border: none;
+    border-radius: var(--taskas-radius-pill);
+    background: transparent;
+    color: var(--taskas-text-dim);
+    font-family: var(--taskas-font-ui);
+    font-size: 12px;
+    font-weight: 600;
+    cursor: pointer;
+}
+
+.calendar-mode-btn:hover {
+    background: var(--taskas-surface-2);
+    color: var(--taskas-text);
+}
+
+.calendar-mode-btn.active {
+    background: var(--taskas-tab-active-bg);
+    color: var(--taskas-tab-active-text);
+}
+
+.calendar-today-btn {
+    height: 34px;
+    padding: 0 14px;
+    border: 1px solid var(--taskas-border);
+    border-radius: var(--taskas-radius-pill);
+    background: var(--taskas-surface);
+    color: var(--taskas-text);
+    font-family: var(--taskas-font-ui);
+    font-size: 12px;
+    font-weight: 600;
+    cursor: pointer;
+}
+
+.calendar-today-btn:hover {
+    background: var(--taskas-surface-2);
+    border-color: var(--taskas-border-strong);
+}
+
+.calendar-content {
+    flex: 1 1 auto;
+    min-height: 0;
+    display: block;
+}
+
+.calendar-month-layout {
+    display: grid;
+    grid-template-columns: minmax(0, 1.1fr) minmax(340px, 0.9fr);
+    gap: 16px;
+    height: 100%;
+    min-height: 0;
+}
+
+.calendar-surface {
+    border: 1px solid var(--taskas-border);
+    border-radius: var(--taskas-radius-card);
+    background: var(--taskas-surface);
+    box-shadow: var(--taskas-shadow-sm);
+}
+
+.calendar-month-card {
+    min-height: 0;
+    padding: 18px;
+    display: flex;
+}
+
+.calendar-month-card .calendar-month {
+    max-width: none;
+    height: 100%;
+}
+
+.calendar-month-head {
+    height: 30px;
+    margin-bottom: 4px;
+    color: var(--taskas-text-muted);
+    font-size: 10px;
+    font-weight: 700;
+    letter-spacing: 0.07em;
+    text-transform: uppercase;
+}
+
+.calendar-month-grid {
+    gap: 2px 4px;
+}
+
+.calendar-month-cell {
+    position: relative;
+    width: auto;
+    max-width: none;
+    max-height: none;
+    min-height: 64px;
+    aspect-ratio: auto;
+    margin: 0;
+    padding: 7px 4px 6px;
+    border-radius: var(--taskas-radius);
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: flex-start;
+    gap: 5px;
+    color: var(--taskas-text);
+    transition: background-color 0.15s ease;
+}
+
+.calendar-month-cell:hover {
+    background: var(--taskas-surface-2);
+}
+
+.calendar-month-cell.out {
+    opacity: 0.35;
+}
+
+.calendar-month-cell.today {
+    background: transparent;
+    color: var(--taskas-text);
+}
+
+.calendar-month-cell.today .calendar-month-num {
+    background: var(--taskas-week-selected-bg);
+    color: var(--taskas-week-selected-text);
+}
+
+.calendar-month-cell.selected:not(.today) .calendar-month-num {
+    background: var(--taskas-accent-soft);
+    color: var(--taskas-tab-active-text);
+}
+
+.calendar-month-cell.selected:not(.today) {
+    background: var(--taskas-surface-2);
+}
+
+.calendar-month-num {
+    width: 30px;
+    height: 30px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    border-radius: 50%;
+    font-size: 14px;
+    font-weight: 600;
+    line-height: 1;
+}
+
+.calendar-month-count {
+    position: absolute;
+    top: 5px;
+    right: 6px;
+    padding: 0;
+    color: var(--taskas-text-muted);
+    font-size: 9px;
+    font-weight: 600;
+    line-height: 1.2;
+}
+
+.calendar-month-cell.today .calendar-month-count {
+    color: var(--taskas-text-muted);
+}
+
+.calendar-month-dots {
+    position: static;
+    display: flex;
+    gap: 3px;
+    min-height: 5px;
+    margin-top: 0;
+}
+
+.calendar-month-dots .dot {
+    width: 5px;
+    height: 5px;
+}
+
+.calendar-month-cell.today .dot {
+    box-shadow: none;
+}
+
+.calendar-agenda-card {
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+    padding: 16px;
+}
+
+.calendar-agenda-head {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 10px;
+    padding-bottom: 12px;
+    border-bottom: 1px solid var(--taskas-border);
+    flex: 0 0 auto;
+}
+
+.calendar-agenda-heading {
+    min-width: 0;
+}
+
+.calendar-agenda-date {
+    color: var(--taskas-text);
+    font-family: var(--taskas-font-display);
+    font-size: 17px;
+    font-weight: 700;
+    line-height: 1.3;
+}
+
+.calendar-agenda-sub {
+    margin-top: 2px;
+    color: var(--taskas-text-muted);
+    font-size: 11px;
+    font-weight: 600;
+}
+
+.calendar-agenda-count {
+    flex: 0 0 auto;
+    padding: 4px 9px;
+    border-radius: var(--taskas-radius-pill);
+    background: var(--taskas-surface-2);
+    color: var(--taskas-text-dim);
+    font-size: 10px;
+    font-weight: 700;
+    white-space: nowrap;
+}
+
+.calendar-agenda-meta {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex: 0 0 auto;
+}
+
+.calendar-agenda-add {
+    width: 26px;
+    height: 26px;
+    padding: 0;
+    border: 1px solid var(--taskas-border);
+    border-radius: 50%;
+    background: var(--taskas-surface);
+    color: var(--taskas-text-dim);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    transition: background-color 0.16s ease, border-color 0.16s ease, color 0.16s ease;
+}
+
+.calendar-agenda-add:hover {
+    background: var(--taskas-accent-soft);
+    border-color: var(--taskas-accent);
+    color: var(--taskas-tab-active-text);
+}
+
+.calendar-agenda-add:disabled {
+    opacity: 0.45;
+    cursor: default;
+}
+
+.calendar-agenda-body {
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow: auto;
+    padding-top: 10px;
+}
+
+.calendar-agenda-body .calendar-day-wrapper {
+    height: auto;
+    min-height: 0;
+}
+
+.calendar-agenda-body .calendar-day-list {
+    overflow: visible;
+    padding: 0;
+}
+
+.calendar-agenda-card .task-row,
+.calendar-day-card .task-row {
+    padding: 10px 12px;
+    border-radius: var(--taskas-radius);
+    gap: 10px;
+    margin-bottom: 6px;
+    box-shadow: none;
+}
+
+.calendar-agenda-card .task-due,
+.calendar-day-card .task-due {
+    display: none;
+}
+
+.calendar-agenda-card .task-content,
+.calendar-day-card .task-content {
+    gap: 4px;
+}
+
+.calendar-agenda-card .task-line-text,
+.calendar-day-card .task-line-text {
+    font-size: 13px;
+}
+
+.calendar-agenda-card .task-labels .label,
+.calendar-day-card .task-labels .label {
+    font-size: 10px;
+}
+
+.calendar-agenda-card .task-checkbox,
+.calendar-day-card .task-checkbox {
+    width: 20px;
+    height: 20px;
+}
+
+.calendar-agenda-card .task-priority-wrap,
+.calendar-day-card .task-priority-wrap {
+    width: 20px;
+    height: 20px;
+}
+
+.calendar-day-layout {
+    height: 100%;
+    min-height: 0;
+}
+
+.calendar-day-card {
+    display: flex;
+    flex-direction: column;
+    height: 100%;
+    min-height: 0;
+    padding: 16px;
+}
+
+.calendar-day-card .calendar-agenda-body {
+    padding-top: 10px;
+}
+
+.calendar-year {
+    max-width: none;
+    gap: 12px;
+}
+
+.calendar-year-cell {
+    min-height: 100px;
+    background: var(--taskas-surface);
+    border: 1px solid var(--taskas-border);
+    border-radius: var(--taskas-radius-card);
+}
+
+@media (max-width: 900px) {
+    .calendar-month-layout {
+        grid-template-columns: minmax(0, 1fr);
+        height: auto;
+    }
+
+    .calendar-month-card {
+        min-height: 420px;
+    }
+
+    .calendar-agenda-card {
+        min-height: 320px;
+    }
+
+    .calendar-title {
+        font-size: 20px;
+    }
+}
+
+/* =============================================================
+   Заметки v2: список + редактор в одном экране
+   ============================================================= */
+.notes-panel {
+    height: 100%;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    padding: 18px var(--taskas-space-5) var(--taskas-space-5);
+    gap: 12px;
+    background: var(--taskas-bg);
+    overflow: hidden;
+}
+
+.notes-toolbar {
+    flex: 0 0 auto;
+    display: flex;
+    gap: 10px;
+    padding: 0;
+    border-bottom: none;
+    background: transparent;
+}
+
+.notes-layout {
+    flex: 1 1 auto;
+    min-height: 0;
+    display: grid;
+    grid-template-columns: minmax(260px, 360px) minmax(0, 1fr);
+    gap: 14px;
+}
+
+.notes-list-pane {
+    min-height: 0;
+    overflow: auto;
+    padding-right: 2px;
+}
+
+.notes-list {
+    display: flex;
+    flex: 1 1 auto;
+    min-height: 0;
+    flex-direction: column;
+    gap: 7px;
+    overflow: auto;
+    padding-bottom: 6px;
+}
+
+.note-item {
+    min-height: 52px;
+    padding: 0 10px;
+    border: 1px solid var(--taskas-border);
+    border-radius: var(--taskas-radius);
+    background: var(--taskas-surface);
+    cursor: default;
+    transition: border-color 0.16s ease, background-color 0.16s ease, box-shadow 0.16s ease;
+}
+
+.note-item:hover {
+    background: var(--taskas-surface-2);
+    border-color: var(--taskas-border-strong);
+    filter: none;
+}
+
+.note-item.selected {
+    border-color: var(--taskas-accent);
+    background: var(--taskas-accent-soft);
+    box-shadow: 0 0 0 2px var(--taskas-accent-soft);
+}
+
+.note-item-open {
+    flex: 1 1 auto;
+    min-width: 0;
+    min-height: 50px;
+    padding: 0 4px;
+    border: none;
+    background: transparent;
+    color: var(--taskas-text);
+    text-align: left;
+    display: flex;
+    align-items: center;
+}
+
+.note-item-title {
+    display: block;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: 14px;
+    font-weight: 500;
+}
+
+.notes-editor-pane {
+    position: relative;
+    min-height: 0;
+    overflow: hidden;
+    border: 1px solid var(--taskas-border);
+    border-radius: var(--taskas-radius-card);
+    background: var(--taskas-surface);
+    box-shadow: var(--taskas-shadow-sm);
+}
+
+.notes-editor-pane .note-floating-window {
+    width: 100%;
+    height: 100%;
+    background: var(--taskas-surface);
+    border: none;
+    border-radius: 0;
+    box-shadow: none;
+}
+
+.notes-editor-pane .note-floating-header {
+    padding: 14px 18px;
+    background: var(--taskas-surface);
+    border-bottom: 1px solid var(--taskas-border);
+}
+
+.notes-editor-pane .note-floating-title {
+    font-family: var(--taskas-font-display);
+    font-size: 20px;
+    font-weight: 700;
+}
+
+.notes-editor-pane .note-tabs {
+    margin: 0;
+    align-self: center;
+    border: none;
+    background: var(--taskas-panel);
+    padding: 3px;
+    border-radius: var(--taskas-radius-pill);
+}
+
+.note-floating-actions {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+}
+
+.note-floating-actions .note-tabs {
+    display: inline-flex;
+    gap: 2px;
+    margin: 0;
+    padding: 3px;
+    border: none;
+    border-radius: var(--taskas-radius-pill);
+    background: var(--taskas-panel);
+}
+
+.note-floating-actions .note-tab {
+    height: 30px;
+    padding: 0 12px;
+    border: none;
+    border-bottom: none;
+    border-radius: var(--taskas-radius-pill);
+    background: transparent;
+    color: var(--taskas-text-dim);
+    font-family: var(--taskas-font-ui);
+    font-size: 12px;
+    font-weight: 600;
+    cursor: pointer;
+}
+
+.note-floating-actions .note-tab:hover {
+    background: var(--taskas-surface-2);
+    color: var(--taskas-text);
+}
+
+.note-floating-actions .note-tab.active {
+    border: none;
+    border-bottom: none;
+    background: var(--taskas-tab-active-bg);
+    color: var(--taskas-tab-active-text);
+}
+
+.notes-editor-pane .note-tab {
+    height: 30px;
+    padding: 0 16px;
+    border-radius: var(--taskas-radius-pill);
+    font-size: 12px;
+}
+
+.notes-editor-pane .note-tab.active {
+    background: var(--taskas-tab-active-bg);
+    color: var(--taskas-tab-active-text);
+}
+
+.notes-editor-pane .note-md-toolbar {
+    margin: 8px 18px 0;
+}
+
+.notes-editor-pane .note-body {
+    padding: 12px 18px;
+}
+
+.notes-editor-pane .note-editor,
+.notes-editor-pane .note-preview {
+    background: transparent;
+    font-size: 14px;
+    line-height: 1.6;
+}
+
+.notes-editor-pane .note-footer {
+    padding: 10px 18px;
+    background: var(--taskas-surface);
+    border-top: 1px solid var(--taskas-border);
+}
+
+.notes-editor-empty {
+    height: 100%;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    padding: 24px;
+    color: var(--taskas-text-muted);
+    text-align: center;
+}
+
+.notes-editor-empty-title {
+    color: var(--taskas-text-dim);
+    font-family: var(--taskas-font-display);
+    font-size: 18px;
+    font-weight: 600;
+}
+
+.notes-editor-empty-hint {
+    font-size: 12px;
+}
+
+.notes-list-empty {
+    padding: 22px 8px;
+    color: var(--taskas-text-muted);
+    text-align: center;
+    font-size: 13px;
+}
+
+@media (max-width: 820px) {
+    .notes-layout {
+        grid-template-columns: minmax(0, 1fr);
+        grid-template-rows: minmax(180px, 260px) minmax(0, 1fr);
+    }
+
+    .notes-editor-pane {
+        min-height: 340px;
+    }
+}
+
+/* =============================================================
+   Настройки v2: вертикальные разделы
+   ============================================================= */
+.modal-window.settings-modal {
+    width: min(820px, calc(100vw - 40px));
+    max-width: 820px;
+}
+
+.settings-layout {
+    display: grid;
+    grid-template-columns: 190px minmax(0, 1fr);
+    gap: 22px;
+    align-items: start;
+    min-height: 360px;
+}
+
+.settings-modal .dlg-tabs {
+    display: flex;
+    flex-direction: column;
+    flex-wrap: nowrap;
+    gap: 4px;
+    padding: 0;
+    border: none;
+    border-radius: 0;
+    background: transparent;
+}
+
+.settings-modal .dlg-tab {
+    width: 100%;
+    height: 38px;
+    padding: 0 13px;
+    border-radius: var(--taskas-radius);
+    text-align: left;
+    font-size: 13px;
+    font-weight: 600;
+}
+
+.settings-modal .dlg-tab.active {
+    background: var(--taskas-tab-active-bg);
+    color: var(--taskas-tab-active-text);
+}
+
+.settings-content {
+    display: flex;
+    flex-direction: column;
+    gap: 13px;
+    min-width: 0;
+}
+
+.settings-content .modal-field {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+}
+
+.settings-content .modal-field-row {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+}
+
+.settings-content .modal-btn {
+    align-self: flex-start;
+}
+
+@media (max-width: 700px) {
+    .settings-layout {
+        grid-template-columns: minmax(0, 1fr);
+        gap: 18px;
+        min-height: 0;
+    }
+
+    .settings-modal .dlg-tabs {
+        flex-direction: row;
+        flex-wrap: wrap;
+    }
+
+    .settings-modal .dlg-tab {
+        width: auto;
+        text-align: center;
+    }
+}
+
+/* =============================================================
+   Обмен v2: две карточки, dropzone, 4 поля кода
+   ============================================================= */
+.share-panel {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    gap: 16px;
+    align-items: start;
+    padding: 20px var(--taskas-space-5) var(--taskas-space-5);
+    background: var(--taskas-bg);
+    overflow: auto;
+}
+
+.share-panel > .share-warning,
+.share-panel > .share-error {
+    grid-column: 1 / -1;
+}
+
+.share-section {
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+    padding: 24px;
+    border: 1px solid var(--taskas-border);
+    border-radius: var(--taskas-radius-card);
+    background: var(--taskas-surface);
+    box-shadow: var(--taskas-shadow-sm);
+}
+
+.share-section-title {
+    font-family: var(--taskas-font-display);
+    font-size: 22px;
+    font-weight: 800;
+    line-height: 1.25;
+    color: var(--taskas-text);
+}
+
+.share-section-subtitle {
+    margin-top: -6px;
+    color: var(--taskas-text-dim);
+    font-size: 13px;
+}
+
+.share-dropzone {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    min-height: 210px;
+    padding: 26px 18px;
+    border: 2px dashed var(--taskas-accent);
+    border-radius: var(--taskas-radius-card);
+    background: var(--taskas-accent-soft);
+    color: var(--taskas-tab-active-text);
+    text-align: center;
+    cursor: pointer;
+    outline: none;
+    transition: background-color 0.16s ease, border-color 0.16s ease;
+}
+
+.share-dropzone:hover,
+.share-dropzone:focus-visible {
+    background: var(--taskas-hashtag-bg);
+    border-color: var(--taskas-accent-hover);
+}
+
+.share-dropzone.has-file {
+    border-style: solid;
+}
+
+.share-dropzone-icon {
+    width: 46px;
+    height: 46px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    color: var(--taskas-accent);
+}
+
+.share-dropzone-title {
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    color: var(--taskas-text);
+    font-family: var(--taskas-font-display);
+    font-size: 17px;
+    font-weight: 700;
+}
+
+.share-dropzone-hint {
+    color: var(--taskas-text-dim);
+    font-size: 12px;
+    text-decoration: underline;
+    text-underline-offset: 3px;
+}
+
+.share-upload-row {
+    margin-top: 0;
+}
+
+.share-upload-row .share-btn,
+.share-download-actions .share-btn {
+    width: 100%;
+    height: 46px;
+    border-radius: var(--taskas-radius);
+    font-size: 15px;
+    font-weight: 700;
+}
+
+.share-code-boxes {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 10px;
+    margin: 4px 0 2px;
+}
+
+.share-code-input {
+    width: 100%;
+    height: 64px;
+    padding: 0;
+    border: 1px solid var(--taskas-border);
+    border-radius: var(--taskas-radius);
+    background: var(--taskas-edit-bg);
+    color: var(--taskas-text);
+    font-family: var(--taskas-font-display);
+    font-size: 28px;
+    font-weight: 600;
+    text-align: center;
+    outline: none;
+    transition: border-color 0.16s ease, box-shadow 0.16s ease;
+}
+
+.share-code-input::placeholder {
+    color: var(--taskas-text-muted);
+}
+
+.share-code-input:focus {
+    border-color: var(--taskas-accent);
+    box-shadow: 0 0 0 3px var(--taskas-accent-soft);
+}
+
+.share-code-boxes[aria-invalid="true"] .share-code-input {
+    border-color: var(--taskas-danger-text);
+}
+
+.share-download-actions {
+    margin-top: 4px;
+}
+
+.share-panel .share-hint {
+    color: var(--taskas-text-muted);
+    font-size: 12px;
+    text-align: center;
+}
+
+.share-panel .share-label {
+    display: none;
+}
+
+@media (max-width: 820px) {
+    .share-panel {
+        grid-template-columns: minmax(0, 1fr);
+    }
+
+    .share-dropzone {
+        min-height: 170px;
+    }
+
+    .share-section-title {
+        font-size: 20px;
+    }
+}
+
+/* =============================================================
+   Верхняя панель задач как в референсе: добавить + поиск + чипы
+   ============================================================= */
+.task-toolbar {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 10px;
+    flex: 0 0 auto;
+    padding: 18px var(--taskas-space-5) 8px;
+    background: var(--taskas-bg);
+    flex-wrap: wrap;
+}
+
+.task-toolbar .task-search {
+    flex: 1 1 300px;
+    min-width: 180px;
+    max-width: 640px;
+    padding: 0;
+    border: none;
+    background: transparent;
+}
+
+.task-toolbar .task-search-add {
+    flex: 0 0 auto;
+}
+
+.task-filter-chips {
+    display: flex;
+    align-items: center;
+    gap: 2px;
+    flex: 0 0 auto;
+    flex-wrap: wrap;
+    margin-left: 0;
+}
+
+.task-filter-chips .filter-chip {
+    height: 36px;
+    padding: 0 10px;
+    border: 1px solid transparent;
+    border-radius: var(--taskas-radius-pill);
+    background: transparent;
+    color: var(--taskas-text-dim);
+    font-size: 13px;
+    font-weight: 500;
+    line-height: 34px;
+    white-space: nowrap;
+}
+
+.task-filter-chips .filter-chip:hover {
+    background: var(--taskas-surface-2);
+    color: var(--taskas-text);
+}
+
+.task-filter-chips .filter-chip.active {
+    background: var(--taskas-surface-2);
+    border-color: var(--taskas-border);
+    color: var(--taskas-text);
+    font-weight: 600;
+}
+
+.task-filters-container {
+    padding-top: 0;
+}
+
+@media (max-width: 900px) {
+    .task-toolbar {
+        padding-left: 16px;
+        padding-right: 16px;
+    }
+
+    .task-filter-chips {
+        margin-left: 0;
+    }
+
+    .task-filter-chips .filter-chip {
+        font-size: 12px;
+        padding: 0 8px;
+    }
+}
+
+
+
+
+
+
+
+
+/* Убираем встроенный крестик поиска WebView2: справа уже есть обычная
+   кнопка очистки поля. */
+input[type="search"]::-webkit-search-cancel-button,
+input[type="search"]::-webkit-search-decoration,
+input[type="search"]::-webkit-search-results-button,
+input[type="search"]::-webkit-search-results-decoration {
+    -webkit-appearance: none;
+    appearance: none;
+    display: none;
+}
+/* =============================================================
+   Кастомная шапка окна (без нативного заголовка)
+   ============================================================= */
+.top-brand-text {
+    display: flex;
+    flex-direction: column;
+    gap: 1px;
+    min-width: 0;
+}
+
+.top-brand-version {
+    color: var(--taskas-text-muted);
+    font-family: var(--taskas-font-ui);
+    font-size: 9.5px;
+    font-weight: 600;
+    letter-spacing: 0.08em;
+    line-height: 1;
+    white-space: nowrap;
+}
+
+.window-controls {
+    display: flex;
+    align-items: center;
+    gap: 2px;
+    margin-left: 4px;
+}
+
+.win-sep {
+    width: 1px;
+    height: 18px;
+    margin: 0 5px;
+    background: var(--taskas-border);
+}
+
+.win-btn {
+    width: 34px;
+    height: 34px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    border: none;
+    border-radius: 8px;
+    background: transparent;
+    color: var(--taskas-text-dim);
+    cursor: pointer;
+}
+
+.win-btn:hover {
+    background: var(--taskas-surface-2);
+    color: var(--taskas-text);
+}
+
+.win-btn.close:hover {
+    background: var(--taskas-titlebar-close-hover);
+    color: var(--taskas-titlebar-close-glyph);
+}
+
+.win-btn svg {
+    display: block;
+}

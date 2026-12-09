@@ -1,0 +1,34 @@
+{
+  "name": "taskas-ui",
+  "private": true,
+  "version": "1.423",
+  "type": "module",
+  "scripts": {
+    "bump-version": "node scripts/bump-version.cjs",
+    "dev": "vite",
+    "build": "npm run bump-version && tsc -b && vite build",
+    "preview": "vite preview"
+  },
+  "dependencies": {
+    "dompurify": "^3.1.7",
+    "highlight.js": "^11.10.0",
+    "markdown-it": "^14.1.0",
+    "markdown-it-footnote": "^4.0.0",
+    "markdown-it-task-lists": "^2.1.1",
+    "qrcode": "^1.5.4",
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1"
+  },
+  "devDependencies": {
+    "@types/dompurify": "^3.0.5",
+    "@types/markdown-it": "^14.1.2",
+    "@types/node": "^20.16.11",
+    "@types/qrcode": "^1.5.5",
+    "@types/react": "^18.3.11",
+    "@types/react-dom": "^18.3.1",
+    "@vitejs/plugin-react": "^4.3.2",
+    "eslint": "^10.14.0",
+    "typescript": "^5.6.2",
+    "vite": "^5.4.8"
+  }
+}

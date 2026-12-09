@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <application>
+        <!-- Только debug: ручная подача текста в оверлей для автотестов. -->
+        <receiver
+            android:name=".debug.DebugCommandReceiver"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="cafe.as.taskas.DEBUG_COMMAND" />
+                <action android:name="cafe.as.taskas.DEBUG_NOTIFY" />
+            </intent-filter>
+        </receiver>
+    </application>
+</manifest>

@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+    Явная сетевая политика безопасности: зеркало платформенного поведения
+    для targetSdk >= 28, зафиксированное в манифесте, чтобы оно не менялось молча.
+    - cleartextTrafficPermitted="false": http://-адреса сервера Taskas
+      блокируются на уровне платформы — сервер Taskas должен использовать https://.
+    - <certificates src="system"/>: доверяем только системным ЦС, пользовательские
+      ЦС не добавляются (как на Android 7+ по умолчанию).
+-->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="false">
+        <trust-anchors>
+            <certificates src="system" />
+        </trust-anchors>
+    </base-config>
+</network-security-config>

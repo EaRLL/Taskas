@@ -1,0 +1,293 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Project DefaultTargets="Build" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <ItemGroup Label="ProjectConfigurations">
+    <ProjectConfiguration Include="Debug|Win32">
+      <Configuration>Debug</Configuration>
+      <Platform>Win32</Platform>
+    </ProjectConfiguration>
+    <ProjectConfiguration Include="Release|Win32">
+      <Configuration>Release</Configuration>
+      <Platform>Win32</Platform>
+    </ProjectConfiguration>
+    <ProjectConfiguration Include="Debug|x64">
+      <Configuration>Debug</Configuration>
+      <Platform>x64</Platform>
+    </ProjectConfiguration>
+    <ProjectConfiguration Include="Release|x64">
+      <Configuration>Release</Configuration>
+      <Platform>x64</Platform>
+    </ProjectConfiguration>
+  </ItemGroup>
+  <PropertyGroup Label="Globals">
+    <VCProjectVersion>17.0</VCProjectVersion>
+    <Keyword>Win32Proj</Keyword>
+    <ProjectGuid>{19593c3b-3d5f-4246-8237-39571c6081d0}</ProjectGuid>
+    <RootNamespace>Taskas</RootNamespace>
+    <WindowsTargetPlatformVersion>10.0</WindowsTargetPlatformVersion>
+  </PropertyGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.Default.props" />
+  <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Debug|Win32'" Label="Configuration">
+    <ConfigurationType>Application</ConfigurationType>
+    <UseDebugLibraries>true</UseDebugLibraries>
+    <PlatformToolset>v145</PlatformToolset>
+    <CharacterSet>Unicode</CharacterSet>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Release|Win32'" Label="Configuration">
+    <ConfigurationType>Application</ConfigurationType>
+    <UseDebugLibraries>false</UseDebugLibraries>
+    <PlatformToolset>v145</PlatformToolset>
+    <WholeProgramOptimization>true</WholeProgramOptimization>
+    <CharacterSet>Unicode</CharacterSet>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Debug|x64'" Label="Configuration">
+    <ConfigurationType>Application</ConfigurationType>
+    <UseDebugLibraries>true</UseDebugLibraries>
+    <PlatformToolset>v145</PlatformToolset>
+    <CharacterSet>Unicode</CharacterSet>
+    <!-- Debug РЅРµ Р·Р°С‚РёСЂР°РµС‚ Release: E:\Dev\Taskas\win\Latest\debug -->
+    <OutDir>$(ProjectDir)Latest\debug\</OutDir>
+    <IntDir>$(ProjectDir)Latest\obj\$(Configuration)\</IntDir>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Release|x64'" Label="Configuration">
+    <ConfigurationType>Application</ConfigurationType>
+    <UseDebugLibraries>false</UseDebugLibraries>
+    <PlatformToolset>v145</PlatformToolset>
+    <WholeProgramOptimization>true</WholeProgramOptimization>
+    <CharacterSet>Unicode</CharacterSet>
+    <!-- Р•РґРёРЅР°СЏ РїР°РїРєР° Р°РєС‚СѓР°Р»СЊРЅРѕР№ СЃР±РѕСЂРєРё: E:\Dev\Taskas\win\Latest -->
+    <OutDir>$(ProjectDir)Latest\</OutDir>
+    <IntDir>$(ProjectDir)Latest\obj\$(Configuration)\</IntDir>
+  </PropertyGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.props" />
+  <PropertyGroup>
+    <!-- Прямой путь к winsqlite3.h из Windows SDK: $(WindowsSDK_IncludePath)
+         содержит несколько путей, поэтому берём первый (um) и добавляем
+         подпапку winsqlite. -->
+    <WinsqliteIncludeDir>$([System.String]::Copy('$(WindowsSDK_IncludePath)').Split(';')[0])\winsqlite</WinsqliteIncludeDir>
+  </PropertyGroup>
+  <ImportGroup Label="ExtensionSettings">
+  </ImportGroup>
+  <ImportGroup Label="Shared">
+  </ImportGroup>
+  <ImportGroup Label="PropertySheets" Condition="'$(Configuration)|$(Platform)'=='Debug|Win32'">
+    <Import Project="$(UserRootDir)\Microsoft.Cpp.$(Platform).user.props" Condition="exists('$(UserRootDir)\Microsoft.Cpp.$(Platform).user.props')" Label="LocalAppDataPlatform" />
+  </ImportGroup>
+  <ImportGroup Label="PropertySheets" Condition="'$(Configuration)|$(Platform)'=='Release|Win32'">
+    <Import Project="$(UserRootDir)\Microsoft.Cpp.$(Platform).user.props" Condition="exists('$(UserRootDir)\Microsoft.Cpp.$(Platform).user.props')" Label="LocalAppDataPlatform" />
+  </ImportGroup>
+  <ImportGroup Label="PropertySheets" Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">
+    <Import Project="$(UserRootDir)\Microsoft.Cpp.$(Platform).user.props" Condition="exists('$(UserRootDir)\Microsoft.Cpp.$(Platform).user.props')" Label="LocalAppDataPlatform" />
+  </ImportGroup>
+  <ImportGroup Label="PropertySheets" Condition="'$(Configuration)|$(Platform)'=='Release|x64'">
+    <Import Project="$(UserRootDir)\Microsoft.Cpp.$(Platform).user.props" Condition="exists('$(UserRootDir)\Microsoft.Cpp.$(Platform).user.props')" Label="LocalAppDataPlatform" />
+  </ImportGroup>
+  <PropertyGroup Label="UserMacros" />
+  <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Release|x64'">
+    <IncludePath>$(IncludePath)</IncludePath>
+  </PropertyGroup>
+  <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='Debug|Win32'">
+    <ClCompile>
+      <WarningLevel>Level3</WarningLevel>
+      <SDLCheck>true</SDLCheck>
+      <PreprocessorDefinitions>WIN32;_DEBUG;_CONSOLE;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <ConformanceMode>true</ConformanceMode>
+      <LanguageStandard>stdcpp17</LanguageStandard>
+      <AdditionalIncludeDirectories>$(WinsqliteIncludeDir);%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+    </ClCompile>
+    <Link>
+      <SubSystem>Console</SubSystem>
+      <GenerateDebugInformation>true</GenerateDebugInformation>
+      <AdditionalDependencies>shlwapi.lib;gdiplus.lib;winsqlite3.lib;%(AdditionalDependencies)</AdditionalDependencies>
+    </Link>
+  </ItemDefinitionGroup>
+  <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='Release|Win32'">
+    <ClCompile>
+      <WarningLevel>Level3</WarningLevel>
+      <FunctionLevelLinking>true</FunctionLevelLinking>
+      <IntrinsicFunctions>true</IntrinsicFunctions>
+      <SDLCheck>true</SDLCheck>
+      <PreprocessorDefinitions>WIN32;NDEBUG;_CONSOLE;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <ConformanceMode>true</ConformanceMode>
+      <LanguageStandard>stdcpp17</LanguageStandard>
+      <AdditionalIncludeDirectories>$(WinsqliteIncludeDir);%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+    </ClCompile>
+    <Link>
+      <SubSystem>Console</SubSystem>
+      <GenerateDebugInformation>true</GenerateDebugInformation>
+      <AdditionalDependencies>shlwapi.lib;gdiplus.lib;winsqlite3.lib;%(AdditionalDependencies)</AdditionalDependencies>
+    </Link>
+  </ItemDefinitionGroup>
+  <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">
+    <ClCompile>
+      <WarningLevel>Level3</WarningLevel>
+      <SDLCheck>true</SDLCheck>
+      <PreprocessorDefinitions>_DEBUG;_CONSOLE;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <ConformanceMode>true</ConformanceMode>
+      <LanguageStandard>stdcpp17</LanguageStandard>
+      <AdditionalIncludeDirectories>$(WinsqliteIncludeDir);%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+    </ClCompile>
+    <Link>
+      <SubSystem>Windows</SubSystem>
+      <GenerateDebugInformation>true</GenerateDebugInformation>
+      <AdditionalDependencies>shlwapi.lib;gdiplus.lib;winsqlite3.lib;%(AdditionalDependencies)</AdditionalDependencies>
+    </Link>
+  </ItemDefinitionGroup>
+  <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='Release|x64'">
+    <ClCompile>
+      <WarningLevel>Level3</WarningLevel>
+      <FunctionLevelLinking>true</FunctionLevelLinking>
+      <IntrinsicFunctions>true</IntrinsicFunctions>
+      <SDLCheck>true</SDLCheck>
+      <PreprocessorDefinitions>NDEBUG;_WINDOWS;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <ConformanceMode>true</ConformanceMode>
+      <LanguageStandard>stdcpp17</LanguageStandard>
+      <AdditionalIncludeDirectories>$(WinsqliteIncludeDir);%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <AdditionalOptions>/utf-8 %(AdditionalOptions)</AdditionalOptions>
+    </ClCompile>
+    <Link>
+      <SubSystem>Windows</SubSystem>
+      <GenerateDebugInformation>true</GenerateDebugInformation>
+      <AdditionalDependencies>shlwapi.lib;gdiplus.lib;winsqlite3.lib;%(AdditionalDependencies)</AdditionalDependencies>
+    </Link>
+  </ItemDefinitionGroup>
+  <ItemGroup>
+    <ClCompile Include="AppSettings.cpp" />
+    <ClCompile Include="AppSync.cpp" />
+    <ClCompile Include="IpcHandlers.cpp" />
+    <ClCompile Include="NativeNoteWindow.cpp" />
+    <ClCompile Include="NotesStore.cpp" />
+    <ClCompile Include="PinDialog.cpp" />
+    <ClCompile Include="main.cpp" />
+    <ClCompile Include="Sha256.cpp" />
+    <ClCompile Include="ServerClient.cpp" />
+    <ClCompile Include="ServerFiles.cpp" />
+    <ClCompile Include="ServerSync.cpp" />
+    <ClCompile Include="SqlStore.cpp" />
+    <ClCompile Include="Theme.cpp" />
+    <ClCompile Include="ThemeStore.cpp" />
+    <ClCompile Include="UiHost.cpp" />
+    <ClCompile Include="UiHtml.cpp" />
+    <ClCompile Include="WebViewEnv.cpp" />
+    <ResourceCompile Include="Taskas.rc" />
+    <Manifest Include="app.manifest" />
+    <ClInclude Include="AppSettings.h" />
+    <ClInclude Include="AppSync.h" />
+    <ClInclude Include="HttpFileName.h" />
+    <ClInclude Include="IpcHandlers.h" />
+    <ClInclude Include="NativeNoteWindow.h" />
+    <ClInclude Include="NotesStore.h" />
+    <ClInclude Include="PinDialog.h" />
+    <ClInclude Include="resource.h" />
+    <ClInclude Include="Sha256.h" />
+    <ClInclude Include="ServerClient.h" />
+    <ClInclude Include="ServerFiles.h" />
+    <ClInclude Include="ServerSync.h" />
+    <ClInclude Include="SqlStore.h" />
+    <ClInclude Include="SyncMode.h" />
+    <ClInclude Include="Theme.h" />
+    <ClInclude Include="ThemeStore.h" />
+    <ClInclude Include="UiHost.h" />
+    <ClInclude Include="UiHtml.h" />
+    <ClInclude Include="UtfConv.h" />
+    <ClInclude Include="version.h" />
+    <ClInclude Include="WebViewEnv.h" />
+  </ItemGroup>
+  <ItemGroup>
+    <None Include="packages.config" />
+    <None Include="ui\index.html" />
+    <None Include="ui\package.json" />
+    <None Include="ui\scripts\bump-version.cjs" />
+    <None Include="ui\src\App.tsx" />
+    <None Include="ui\src\components\calendar.css" />
+    <None Include="ui\src\components\CalendarDay.tsx" />
+    <None Include="ui\src\components\CalendarMonth.tsx" />
+    <None Include="ui\src\components\CalendarPanel.tsx" />
+    <None Include="ui\src\components\CalendarYear.tsx" />
+    <None Include="ui\src\components\dialogs\AddEditTaskDialog.tsx" />
+    <None Include="ui\src\components\dialogs\dialogs.css" />
+    <None Include="ui\src\components\dialogs\Modal.tsx" />
+    <None Include="ui\src\components\dialogs\NoteNameDialog.tsx" />
+    <None Include="ui\src\components\dialogs\SettingsDialog.tsx" />
+    <None Include="ui\src\components\mini-calendar.css" />
+    <None Include="ui\src\components\MiniCalendar.tsx" />
+    <None Include="ui\src\components\notes.css" />
+    <None Include="ui\src\components\NotesPanel.tsx" />
+    <None Include="ui\src\components\NoteWindow.tsx" />
+    <None Include="ui\src\components\share.css" />
+    <None Include="ui\src\components\SharePanel.tsx" />
+    <None Include="ui\src\components\status-bar.css" />
+    <None Include="ui\src\components\StatusBar.tsx" />
+    <None Include="ui\src\components\Tabs.tsx" />
+    <None Include="ui\src\components\tag-cloud.css" />
+    <None Include="ui\src\components\TagCloud.tsx" />
+    <None Include="ui\src\components\task-filters.css" />
+    <None Include="ui\src\components\task-row.css" />
+    <None Include="ui\src\components\task-search.css" />
+    <None Include="ui\src\components\TaskFilters.tsx" />
+    <None Include="ui\src\components\TaskList.tsx" />
+    <None Include="ui\src\components\TaskRow.tsx" />
+    <None Include="ui\src\components\TaskSearchBar.tsx" />
+    <None Include="ui\src\ipc.ts" />
+    <None Include="ui\src\ipc\types.ts" />
+    <None Include="ui\src\lib\calendar.ts" />
+    <None Include="ui\src\lib\dates.ts" />
+    <None Include="ui\src\lib\hashtags.ts" />
+    <None Include="ui\src\lib\inlineCheckbox.ts" />
+    <None Include="ui\src\lib\makeTaskId.ts" />
+    <None Include="ui\src\lib\markdown.tsx" />
+    <None Include="ui\src\main.tsx" />
+    <None Include="ui\src\store\notes.ts" />
+    <None Include="ui\src\store\noteWindows.ts" />
+    <None Include="ui\src\store\share.ts" />
+    <None Include="ui\src\store\syncStatus.ts" />
+    <None Include="ui\src\store\tasks.ts" />
+    <None Include="ui\src\store\theme.ts" />
+    <None Include="ui\src\styles\global.css" />
+    <None Include="ui\src\vite-env.d.ts" />
+    <None Include="ui\tsconfig.json" />
+    <None Include="ui\tsconfig.node.json" />
+    <None Include="ui\vite.config.ts" />
+    <None Include="Latest\themes\dark.css" />
+    <None Include="Latest\themes\light.css" />
+    <None Include="Latest\themes\neon-vice-light.css" />
+    <None Include="Latest\themes\neon-vice.css" />
+    <None Include="Latest\themes\nord.css" />
+    <None Include="Latest\themes\ocean.css" />
+    <None Include="Latest\themes\sakura.css" />
+    <None Include="Latest\themes\solarized-light.css" />
+    <None Include="Latest\themes\README.md" />
+    <None Include="ui\public\Manrope.ttf" />
+    <None Include="ui\public\OFL.txt" />
+  </ItemGroup>
+  <ItemGroup>
+    <!-- Р вЂ™РЎвЂ¦Р С•Р Т‘РЎвЂ№ Р Т‘Р В»РЎРЏ Р С‘Р Р…Р С”РЎР‚Р ВµР СР ВµР Р…РЎвЂљР В°Р В»РЎРЉР Р…Р С•Р в„– РЎРѓР В±Р С•РЎР‚Р С”Р С‘ Web-UI. -->
+    <UiSrc Include="$(ProjectDir)ui\src\**\*.*" />
+    <UiSrc Include="$(ProjectDir)ui\public\**\*.*" />
+    <UiSrc Include="$(ProjectDir)ui\index.html" />
+    <UiSrc Include="$(ProjectDir)ui\package.json" />
+    <UiSrc Include="$(ProjectDir)ui\vite.config.ts" />
+  </ItemGroup>
+  <Target Name="BumpVersion" BeforeTargets="ClCompile">
+    <Exec Command="cscript //nologo &quot;$(ProjectDir)bump_version.vbs&quot; &quot;$(ProjectDir)version.h&quot;" />
+  </Target>
+  <!-- Р ВР Р…Р С”РЎР‚Р ВµР СР ВµР Р…РЎвЂљР В°Р В»РЎРЉР Р…Р В°РЎРЏ РЎРѓР В±Р С•РЎР‚Р С”Р В° Web-UI: Р С—Р ВµРЎР‚Р ВµРЎРѓР С•Р В±Р С‘РЎР‚Р В°Р ВµР С РЎвЂљР С•Р В»РЎРЉР С”Р С• Р ВµРЎРѓР В»Р С‘ ui/src Р Р…Р С•Р Р†Р ВµР Вµ
+       Р С–Р С•РЎвЂљР С•Р Р†Р С•Р С–Р С• index.html. Р СћРЎР‚Р ВµР В±РЎС“Р ВµРЎвЂљ РЎС“РЎРѓРЎвЂљР В°Р Р…Р С•Р Р†Р В»Р ВµР Р…Р Р…РЎвЂ№Р в„– Node.js/npm. -->
+  <Target Name="BuildUi" BeforeTargets="Link"
+          Condition="'$(Configuration)'=='Release' And Exists('$(ProjectDir)ui\package.json')"
+          Inputs="@(UiSrc)"
+          Outputs="$(ProjectDir)Latest\ui\index.html">
+    <Exec Command="npm run build" WorkingDirectory="$(ProjectDir)ui" />
+  </Target>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
+  <ImportGroup Label="ExtensionTargets">
+    <Import Project="packages\Microsoft.Windows.ImplementationLibrary.1.0.260126.7\build\native\Microsoft.Windows.ImplementationLibrary.targets" Condition="Exists('packages\Microsoft.Windows.ImplementationLibrary.1.0.260126.7\build\native\Microsoft.Windows.ImplementationLibrary.targets')" />
+    <Import Project="packages\Microsoft.Web.WebView2.1.0.4314.35\build\native\Microsoft.Web.WebView2.targets" Condition="Exists('packages\Microsoft.Web.WebView2.1.0.4314.35\build\native\Microsoft.Web.WebView2.targets')" />
+  </ImportGroup>
+  <Target Name="EnsureNuGetPackageBuildImports" BeforeTargets="PrepareForBuild">
+    <PropertyGroup>
+      <ErrorText>Р вЂќР В°Р Р…Р Р…РЎвЂ№Р в„– Р С—РЎР‚Р С•Р ВµР С”РЎвЂљ РЎРѓРЎРѓРЎвЂ№Р В»Р В°Р ВµРЎвЂљРЎРѓРЎРЏ Р Р…Р В° Р С—Р В°Р С”Р ВµРЎвЂљРЎвЂ№ NuGet, Р С•РЎвЂљРЎРѓРЎС“РЎвЂљРЎРѓРЎвЂљР Р†РЎС“РЎР‹РЎвЂ°Р С‘Р Вµ Р Р…Р В° РЎРЊРЎвЂљР С•Р С Р С”Р С•Р СР С—РЎРЉРЎР‹РЎвЂљР ВµРЎР‚Р Вµ. Р ВРЎРѓР С—Р С•Р В»РЎРЉР В·РЎС“Р в„–РЎвЂљР Вµ Р Р†Р С•РЎРѓРЎРѓРЎвЂљР В°Р Р…Р С•Р Р†Р В»Р ВµР Р…Р С‘Р Вµ Р С—Р В°Р С”Р ВµРЎвЂљР С•Р Р† NuGet, РЎвЂЎРЎвЂљР С•Р В±РЎвЂ№ РЎРѓР С”Р В°РЎвЂЎР В°РЎвЂљРЎРЉ Р С‘РЎвЂ¦.  Р вЂќР С•Р С—Р С•Р В»Р Р…Р С‘РЎвЂљР ВµР В»РЎРЉР Р…РЎС“РЎР‹ Р С‘Р Р…РЎвЂћР С•РЎР‚Р СР В°РЎвЂ Р С‘РЎР‹ РЎРѓР С. Р С—Р С• Р В°Р Т‘РЎР‚Р ВµРЎРѓРЎС“: http://go.microsoft.com/fwlink/?LinkID=322105. Р С›РЎвЂљРЎРѓРЎС“РЎвЂљРЎРѓРЎвЂљР Р†РЎС“Р ВµРЎвЂљ РЎРѓР В»Р ВµР Т‘РЎС“РЎР‹РЎвЂ°Р С‘Р в„– РЎвЂћР В°Р в„–Р В»: {0}.</ErrorText>
+    </PropertyGroup>
+    <Error Condition="!Exists('packages\Microsoft.Windows.ImplementationLibrary.1.0.260126.7\build\native\Microsoft.Windows.ImplementationLibrary.targets')" Text="$([System.String]::Format('$(ErrorText)', 'packages\Microsoft.Windows.ImplementationLibrary.1.0.260126.7\build\native\Microsoft.Windows.ImplementationLibrary.targets'))" />
+    <Error Condition="!Exists('packages\Microsoft.Web.WebView2.1.0.4314.35\build\native\Microsoft.Web.WebView2.targets')" Text="$([System.String]::Format('$(ErrorText)', 'packages\Microsoft.Web.WebView2.1.0.4314.35\build\native\Microsoft.Web.WebView2.targets'))" />
+  </Target>
+</Project>

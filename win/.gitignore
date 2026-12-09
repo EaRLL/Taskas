@@ -1,0 +1,55 @@
+# ── Visual Studio ──────────────────────────────────────────────
+.vs/
+*.user
+*.aps
+*.suo
+*.sdf
+*.ncb
+*.ipch
+*.docstates
+
+# ── Артефакты MSBuild в Latest/ ───────────────────────────────
+Latest/obj/
+Latest/debug/
+Latest/ui/
+Latest/WebView2/
+Latest/data/
+Latest/*.exe
+Latest/*.pdb
+Latest/*.ilk
+Latest/*.exp
+Latest/*.lib
+Latest/*.tlog
+Latest/*.log
+Latest/*.res
+Latest/*.lastbuildstate
+Latest/*.cache
+Latest/*.json
+
+# Старые каталоги сборки (на случай остатков)
+x64/
+Taskas/
+
+# ── NuGet ────────────────────────────────────────────────────
+packages/
+
+# ── Веб-UI ────────────────────────────────────────────────────
+ui/node_modules/
+ui/tsconfig.tsbuildinfo
+ui/tsconfig.node.tsbuildinfo
+ui/dist/
+
+# ── Архивы релизов (содержат данные и токены) ─────────────────
+Taskas*.zip
+Taskas*.rar
+Release.zip
+cmark-*.zip
+
+# ── Временные файлы ───────────────────────────────────────────
+*.tmp
+*.bak
+Thumbs.db
+desktop.ini
+*.bak-before-e2e-cleanup
+*.bak-final
+

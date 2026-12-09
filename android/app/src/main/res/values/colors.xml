@@ -1,0 +1,73 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Основной фон (кремовый, как в референсе) -->
+    <color name="bg_main">#F3EFE8</color>
+    
+    <!-- Панели и модальные окна -->
+    <color name="panel_main">#FFFFFF</color>
+    <color name="panel_elevated">#FFFFFF</color>
+    
+    <!-- Карточки и элементы (чисто белый) -->
+    <color name="row_normal">#FCFBF9</color>
+    <color name="row_yellow">#FFF9E6</color>
+    <color name="row_red">#FDF0ED</color>
+    <color name="bg_card">#FCFBF9</color>
+    
+    <!-- Текст -->
+    <color name="text_primary">#1A1A1A</color>
+    <color name="text_secondary">#6B6B6B</color>
+    <color name="text_tertiary">#9E9E9E</color>
+    
+    <!-- Акцентные цвета (зелёный как в референсе) -->
+    <color name="accent">#3C895D</color>
+    <color name="accent_pressed">#2F6E4A</color>
+    
+    <!-- FAB быстрой задачи (персиковый/оранжевый) -->
+    <color name="quick_fab">#E89B74</color>
+    
+    <!-- Приоритеты задач -->
+    <color name="priority_high">#E63946</color>
+    <color name="priority_medium">#F4A261</color>
+    <color name="priority_low">#9E9E9E</color>
+    
+    <!-- Просроченные задачи (красный бейдж) -->
+    <color name="overdue_badge_bg">#FDEAE6</color>
+    <color name="overdue_badge_text">#C84A3E</color>
+    
+    <!-- Чипсы и фильтры -->
+    <color name="chip_active_bg">#3C895D</color>
+    <color name="chip_active_text">#FFFFFF</color>
+    <color name="chip_bg">#FCFBF9</color>
+    <color name="chip_text">#3B3A37</color>
+    <color name="chip_border">#DDD7CD</color>
+    
+    <!-- Хэштеги (серо-зелёные чипы) -->
+    <color name="hashtag_bg">#E1EAE2</color>
+    <color name="hashtag_text">#336347</color>
+    
+    <!-- Элементы ввода -->
+    <color name="input_bg">#F5F5F5</color>
+    <color name="border">#E0E0E0</color>
+    
+    <!-- Календарь -->
+    <color name="calendar_today_bg">#3C895D</color>
+    <color name="calendar_today_text">#FFFFFF</color>
+    <color name="calendar_other_month">#B0B0B0</color>
+    <color name="calendar_dot_red">#E63946</color>
+    <color name="calendar_dot_green">#4CAF50</color>
+    
+    <!-- Нижняя навигация -->
+    <color name="nav_inactive">#1F2421</color>
+    <color name="nav_active">#2F6B4F</color>
+    <color name="nav_pill_bg">#D7E7DC</color>
+    
+    <!-- Системные цвета -->
+    <color name="white">#FFFFFF</color>
+    <color name="black">#000000</color>
+    
+    <!-- Дополнительные цвета для совместимости со старым кодом -->
+    <color name="due_red">#E63946</color>
+    <color name="bg_pin">#E8E4DC</color>
+    <color name="label_text">#2E7D32</color>
+    <color name="calendar_day_text">#1A1A1A</color>
+</resources>

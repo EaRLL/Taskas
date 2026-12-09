@@ -1,0 +1,621 @@
+.notes-panel {
+    height: 100%;
+    display: flex;
+    flex-direction: column;
+    background: var(--taskas-panel);
+    padding: 0;
+    color: var(--taskas-text);
+    min-height: 0;
+}
+
+.notes-toolbar {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 3px 10px;
+    background: transparent;
+    border-bottom: 1px solid var(--taskas-border);
+    flex: 0 0 auto;
+}
+
+.notes-list {
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow-y: auto;
+    padding: 6px;
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+}
+
+.notes-list-empty {
+    padding: 19px;
+    text-align: center;
+    color: var(--taskas-text-dim);
+    font-size: var(--taskas-fs-base);
+    flex: 0 0 auto; /* <-- важно: не сжимается */
+}
+
+/* Баннер ошибки заметок (note_save/note_delete/note_window и список). */
+.notes-error {
+    margin: var(--taskas-space-1) 0 var(--taskas-space-2);
+    padding: 6px var(--taskas-space-2);
+    border: 1px solid var(--taskas-error);
+    border-radius: var(--taskas-radius);
+    color: var(--taskas-error);
+    font-size: var(--taskas-fs-small);
+    flex: 0 0 auto;
+}
+
+.note-item:focus-visible {
+    outline: 2px solid var(--taskas-accent);
+    outline-offset: 2px;
+}
+
+.note-item {
+    flex: 0 0 auto; /* <-- ключевое: элемент не сжимается */
+    padding: 10px 11px;
+    border-radius: var(--taskas-radius);
+    background: var(--taskas-row-normal);
+    color: var(--taskas-text);
+    font-size: var(--taskas-fs-base);
+    cursor: pointer;
+    transition: filter 0.12s ease;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    user-select: none;
+}
+
+    .note-item:hover {
+        filter: brightness(1.12);
+    }
+
+/* Плавающее окно заметки */
+.note-floating-window {
+    position: absolute;
+    width: 700px;
+    height: 500px;
+    background: var(--taskas-panel);
+    border: 1px solid var(--taskas-border);
+    border-radius: 12px;
+    box-shadow: 0 16px 48px rgba(0, 0, 0, 0.6);
+    display: flex;
+    flex-direction: column;
+    z-index: 100;
+    overflow: hidden;
+    /* top/left задаются инлайн */
+}
+
+.note-floating-header {
+    padding: 10px 13px;
+    background: var(--taskas-bg);
+    border-bottom: 1px solid var(--taskas-border);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    cursor: move;
+    user-select: none;
+    flex: 0 0 auto;
+}
+
+.note-floating-title {
+    font-family: var(--taskas-font-display);
+    font-size: 15px;
+    font-weight: 600;
+    color: var(--taskas-text);
+}
+
+.note-floating-actions {
+    display: flex;
+    gap: 6px;
+    align-items: center;
+}
+
+.note-floating-close {
+    background: transparent;
+    border: none;
+    color: var(--taskas-text-dim);
+    font-size: 18px;
+    cursor: pointer;
+    padding: 0 3px;
+    line-height: 1;
+}
+
+    .note-floating-close:hover {
+        color: var(--taskas-error);
+    }
+
+.note-tabs {
+    display: flex;
+    gap: 3px;
+    border-bottom: 1px solid var(--taskas-border);
+    padding: 0 13px;
+    background: var(--taskas-bg);
+    flex: 0 0 auto;
+}
+
+.note-tab {
+    padding: 8px 13px;
+    border: none;
+    background: transparent;
+    color: var(--taskas-text-dim);
+    font-family: var(--taskas-font-ui);
+    font-size: var(--taskas-fs-base);
+    font-weight: 500;
+    cursor: pointer;
+    border-bottom: 2px solid transparent;
+    transition: all 0.15s ease;
+}
+
+    .note-tab:hover {
+        color: var(--taskas-text);
+    }
+
+    .note-tab.active {
+        color: var(--taskas-text);
+        border-bottom-color: var(--taskas-accent);
+    }
+
+.note-body {
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow: auto;
+    display: flex;
+    flex-direction: column;
+    padding: 13px;
+}
+
+.note-editor {
+    flex: 1 1 auto;
+    min-height: 160px;
+    width: 100%;
+    resize: none;
+    background: var(--taskas-bg);
+    color: var(--taskas-text);
+    border: 1px solid var(--taskas-border);
+    border-radius: var(--taskas-radius-sm);
+    font-family: "Cascadia Code", "Consolas", monospace;
+    font-size: var(--taskas-fs-base);
+    line-height: 1.5;
+    padding: 10px;
+    outline: none;
+}
+
+    .note-editor:focus {
+        border-color: var(--taskas-accent);
+    }
+
+.note-preview {
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow: auto;
+    padding: 0 13px;
+}
+
+.note-footer {
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 6px;
+    padding: 6px 13px;
+    border-top: 1px solid var(--taskas-border);
+    background: var(--taskas-bg);
+    font-size: var(--taskas-fs-xs);
+    color: var(--taskas-text-dim);
+    text-align: right;
+    flex: 0 0 auto;
+}
+
+/* Подсказка «автосохранение» в футере окна заметки (standalone). */
+.note-autosave-hint {
+    flex: 0 0 auto;
+    font-size: 11px;
+    color: var(--taskas-text-dim);
+    opacity: 0.75;
+    white-space: nowrap;
+}
+
+/* Конфликт версий заметки: выбор «взять с диска» / «сохранить мою». */
+.note-conflict {
+    flex: 0 0 auto;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+}
+
+    .note-conflict .modal-btn {
+        padding: 4px 10px;
+        font-size: 12px;
+    }
+
+.note-status {
+    flex: 1 1 auto;
+    color: var(--taskas-text-dim);
+    font-size: 13px;
+}
+
+.note-footer.error .note-status {
+    color: var(--taskas-error);
+}
+/* SAFE-01 (t43): notes_local.json повреждён — окно только для чтения. */
+.note-safe-banner {
+    flex: 0 0 auto;
+    margin: 8px 10px 0;
+    padding: 10px 12px;
+    border: 1px solid var(--taskas-error);
+    border-radius: 8px;
+    background: var(--taskas-row-red);
+    color: var(--taskas-text);
+    font-size: 13px;
+    line-height: 1.45;
+}
+
+.note-safe-banner-hint {
+    margin-top: 4px;
+    font-size: 12px;
+    color: var(--taskas-text-dim);
+}
+
+/* SAFE-01 (t47): fallback-окно заметки, когда заметка не найдена из-за
+   повреждённого notes_local.json. */
+.note-safe-fallback {
+    height: 100vh;
+    width: 100vw;
+    box-sizing: border-box;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    padding: 16px;
+    background: var(--taskas-bg);
+    color: var(--taskas-text);
+}
+
+    .note-safe-fallback .note-safe-banner {
+        margin: 0;
+    }
+
+.note-safe-status {
+    font-size: 13px;
+    color: var(--taskas-error);
+}
+
+/* Тулбар стал fieldset'ом, чтобы read-only отключал все кнопки нативно. */
+fieldset.note-md-toolbar {
+    border: 0;
+    border-bottom: 1px solid var(--taskas-border);
+    margin: 0;
+    min-width: 0;
+}
+
+/* =============================================================
+   Панель форматирования Markdown в редакторе заметки
+   ============================================================= */
+.note-md-toolbar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 4px;
+    flex: 0 0 auto;
+    padding: 6px 10px;
+    border-bottom: 1px solid var(--taskas-border);
+    background: var(--taskas-panel);
+}
+
+.note-md-toolbar button {
+    min-width: 28px;
+    height: 26px;
+    padding: 0 8px;
+    border: 1px solid var(--taskas-btn-normal-border);
+    border-radius: 6px;
+    background: var(--taskas-btn-normal-bg);
+    color: var(--taskas-btn-normal-text);
+    font: inherit;
+    font-size: 13px;
+    line-height: 1;
+    cursor: pointer;
+    white-space: nowrap;
+}
+
+.note-md-toolbar button:hover {
+    background: var(--taskas-btn-hover-bg);
+    border-color: var(--taskas-btn-hover-border);
+    color: var(--taskas-btn-hover-text);
+}
+
+.note-md-toolbar button:active {
+    background: var(--taskas-btn-pressed-bg);
+    border-color: var(--taskas-btn-pressed-border);
+}
+
+.note-md-toolbar button:focus-visible {
+    outline: 2px solid var(--taskas-accent);
+    outline-offset: 1px;
+}
+
+.note-md-toolbar .note-md-sep {
+    width: 1px;
+    height: 18px;
+    margin: 0 3px;
+    background: var(--taskas-border);
+}
+.note-md-toolbar button:disabled {
+    opacity: 0.45;
+    cursor: default;
+}
+/* Удаление заметки: двухшаговая кнопка в строке списка. */
+.note-item {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    justify-content: space-between;
+    cursor: default;
+}
+
+/* Открытие заметки — настоящая кнопка на всю строку (одиночный клик,
+   Enter/Space с клавиатуры). Раньше открывалось только двойным кликом
+   по div, хотя cursor:pointer обещал одиночный. */
+.note-item-open {
+    flex: 1 1 auto;
+    min-width: 0;
+    display: flex;
+    align-items: center;
+    padding: 0;
+    border: none;
+    background: transparent;
+    color: inherit;
+    font: inherit;
+    text-align: left;
+    cursor: pointer;
+}
+
+.note-item-open:disabled {
+    cursor: default;
+    opacity: 0.6;
+}
+
+.note-item-title {
+    flex: 1 1 auto;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.note-item-del {
+    flex: 0 0 auto;
+    width: 22px;
+    height: 22px;
+    padding: 0;
+    border-radius: var(--taskas-radius-sm);
+    border: 1px solid var(--taskas-border);
+    background: var(--taskas-btn-normal-bg);
+    color: var(--taskas-text-dim);
+    font-size: var(--taskas-fs-small);
+    line-height: 1;
+    cursor: pointer;
+}
+
+.note-item-del:hover {
+    color: var(--taskas-error, #e53935);
+    border-color: var(--taskas-error, #e53935);
+}
+
+    .note-item-del:disabled {
+        opacity: 0.45;
+        cursor: default;
+    }
+
+        .note-item-del:disabled:hover {
+            color: var(--taskas-text-dim);
+            border-color: var(--taskas-border);
+        }
+
+.note-item-del.confirm {
+    width: auto;
+    padding: 0 8px;
+    color: var(--taskas-btn-hover-text, #fff);
+    background: var(--taskas-error, #e53935);
+    border-color: var(--taskas-error, #e53935);
+}
+
+/* =============================================================
+   Окно заметки — выбранный вариант 1 «Единая шапка» + редактор A
+   ============================================================= */
+
+.note-floating-header {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    min-height: 64px;
+    padding: 10px 16px;
+    background: var(--taskas-bg);
+    border-bottom: 1px solid var(--taskas-border);
+}
+
+.note-head-left {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    min-width: 0;
+    flex: 1 1 auto;
+}
+
+.note-head-icon {
+    width: 34px;
+    height: 34px;
+    flex: 0 0 auto;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    border-radius: 9px;
+    background: var(--taskas-accent);
+    color: var(--taskas-accent-text, #fff);
+    box-shadow: 0 1px 2px rgba(0, 0, 0, 0.08);
+}
+
+.note-head-icon svg {
+    display: block;
+}
+
+.note-head-text {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    min-width: 0;
+}
+
+.note-floating-title {
+    font-size: 18px;
+    font-weight: 700;
+    line-height: 1.2;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.note-head-breadcrumb {
+    color: var(--taskas-text-muted);
+    font-size: 11px;
+    line-height: 1.2;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.note-floating-actions {
+    flex: 0 0 auto;
+    gap: 8px;
+}
+
+.note-save-btn {
+    height: 34px;
+    padding: 0 16px;
+    border-radius: 9px;
+    font-size: 13px;
+    font-weight: 600;
+}
+
+.note-window-controls {
+    margin-left: 2px;
+}
+
+.note-window-controls .win-sep {
+    margin: 0 4px;
+}
+
+/* Тонкая строка форматирования; все команды остаются на месте. */
+.note-floating-window .note-md-toolbar {
+    margin: 0;
+    padding: 8px 16px;
+    border: 0;
+    border-bottom: 1px solid var(--taskas-border);
+    border-radius: 0;
+    background: var(--taskas-bg);
+    box-shadow: none;
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    scrollbar-width: thin;
+}
+
+.note-floating-window .note-md-toolbar button {
+    min-width: 30px;
+    height: 30px;
+    padding: 0 7px;
+    border: 1px solid transparent;
+    border-radius: 7px;
+    background: transparent;
+    color: var(--taskas-text-dim);
+    font-size: 13px;
+}
+
+.note-floating-window .note-md-toolbar button:hover {
+    background: var(--taskas-surface-2);
+    border-color: transparent;
+    color: var(--taskas-text);
+}
+
+.note-floating-window .note-md-toolbar button:active {
+    background: var(--taskas-pressed, var(--taskas-surface-2));
+    border-color: transparent;
+}
+
+.note-floating-window .note-md-toolbar .note-md-sep {
+    height: 18px;
+    margin: 0 4px;
+    background: var(--taskas-border);
+}
+
+/* Редактор A: текст прямо на бумаге, без карточки и лишней рамки. */
+.note-floating-window .note-body {
+    padding: 0 28px 10px;
+}
+
+.note-floating-window .note-editor {
+    flex: 1 1 auto;
+    min-height: 0;
+    width: 100%;
+    resize: none;
+    padding: 22px 0 24px;
+    border: 0;
+    border-radius: 0;
+    background: transparent;
+    color: var(--taskas-text);
+    font-family: var(--taskas-font-ui);
+    font-size: 15px;
+    line-height: 1.75;
+    tab-size: 4;
+}
+
+.note-floating-window .note-editor:focus {
+    outline: none;
+    border: 0;
+}
+
+.note-floating-window .note-preview {
+    padding: 22px 0 24px;
+    border: 0;
+    background: transparent;
+    font-size: 15px;
+    line-height: 1.7;
+}
+
+.note-footer {
+    justify-content: space-between;
+    gap: 12px;
+    padding: 8px 16px;
+    background: var(--taskas-bg);
+}
+
+.note-wordcount {
+    flex: 0 0 auto;
+    color: var(--taskas-text-muted);
+    font-size: 11px;
+    white-space: nowrap;
+}
+
+.note-footer-right {
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 8px;
+    min-width: 0;
+    flex-wrap: wrap;
+}
+
+.note-footer-right .note-status {
+    flex: 0 1 auto;
+    text-align: right;
+}
+
+@media (max-width: 780px) {
+    .note-head-breadcrumb {
+        display: none;
+    }
+
+    .note-floating-window .note-body {
+        padding-left: 20px;
+        padding-right: 20px;
+    }
+}

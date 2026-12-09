@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Строки напоминаний вынесены отдельно, чтобы не трогать общий strings.xml. -->
+<resources>
+    <!-- Название и описание канала уведомлений -->
+    <string name="notify_channel_name">Напоминания Taskas</string>
+    <string name="notify_channel_description">Периодическое напоминание о задачах на сегодня</string>
+
+    <!-- Текст уведомления: "У Вас на сегодня N задач" с русскими формами числа -->
+    <plurals name="notify_today_tasks">
+        <item quantity="one">У Вас на сегодня %1$d задача</item>
+        <item quantity="few">У Вас на сегодня %1$d задачи</item>
+        <item quantity="many">У Вас на сегодня %1$d задач</item>
+        <item quantity="other">У Вас на сегодня %1$d задач</item>
+    </plurals>
+
+    <string name="notify_today_expand">Разверните, чтобы увидеть задачи</string>
+    <string name="notify_today_more">и ещё %1$d…</string>
+    <string name="notify_today_open">Открыть «Сегодня»</string>
+</resources>

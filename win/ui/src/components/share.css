@@ -1,0 +1,276 @@
+.share-panel {
+    height: 100%;
+    overflow: auto;
+    padding: 19px;
+    box-sizing: border-box;
+    background: var(--taskas-panel);
+    color: var(--taskas-text);
+}
+
+.share-section {
+    margin-bottom: 19px;
+    background: var(--taskas-row-normal);
+    border: 1px solid var(--taskas-border);
+    border-radius: var(--taskas-radius);
+    padding: var(--taskas-space-4);
+}
+
+.share-section-title {
+    margin: 0 0 13px;
+    font-family: var(--taskas-font-display);
+    font-size: var(--taskas-fs-section);
+    font-weight: 600;
+    color: var(--taskas-text);
+}
+
+/* Нейтральная справка о том, где хранятся файлы (режим уточняется в JS). */
+.share-notice {
+    margin-bottom: 13px;
+    padding: 10px 11px;
+    border: 1px solid var(--taskas-border);
+    border-radius: var(--taskas-radius);
+    background: var(--taskas-bg);
+    color: var(--taskas-text);
+    font-size: var(--taskas-fs-base);
+    line-height: var(--taskas-lh);
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+}
+
+/* Предупреждение: обмен недоступен или требует настройки. */
+.share-warning {
+    margin-bottom: 13px;
+    padding: 10px 11px;
+    border: 1px solid var(--taskas-priority-medium, #fbbc05);
+    border-radius: var(--taskas-radius);
+    background: var(--taskas-row-normal);
+    color: var(--taskas-text);
+    font-size: var(--taskas-fs-base);
+    line-height: var(--taskas-lh);
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+}
+
+.share-label {
+    flex: 0 0 auto;
+    color: var(--taskas-text-dim);
+    font-size: var(--taskas-fs-small);
+}
+
+/* Нейтральное состояние (например, «Отменено»). */
+.share-info {
+    margin-top: 6px;
+    color: var(--taskas-text-dim);
+    font-size: var(--taskas-fs-base);
+}
+
+.share-hint {
+    margin-top: 6px;
+    color: var(--taskas-text-dim);
+    font-size: var(--taskas-fs-xs);
+    line-height: 1.4;
+}
+
+.share-hint code {
+    background: rgba(127, 127, 127, 0.18);
+    border-radius: 3px;
+    padding: 0 3px;
+}
+
+/* MD5 содержимого загруженного файла. */
+.share-checksum {
+    margin-top: 6px;
+    color: var(--taskas-text);
+    font-size: var(--taskas-fs-small);
+    word-break: break-all;
+}
+
+.share-checksum code {
+    background: rgba(127, 127, 127, 0.18);
+    border-radius: 3px;
+    padding: 1px 4px;
+    font-family: "Cascadia Code", "Consolas", monospace;
+    font-size: var(--taskas-fs-xs);
+}
+
+.share-row {
+    display: flex;
+    align-items: center;
+    gap: var(--taskas-space-2);
+    margin-bottom: 6px;
+}
+
+.share-path {
+    flex: 1 1 auto;
+    min-width: 0;
+    background: var(--taskas-bg);
+    border: 1px solid var(--taskas-border);
+    border-radius: var(--taskas-radius-sm);
+    padding: 6px 10px;
+    color: var(--taskas-text);
+    font-size: var(--taskas-fs-base);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+/* Обычная кнопка (Btn*) */
+.share-btn {
+    height: var(--taskas-control-h);
+    padding: 0 var(--taskas-space-3);
+    border-radius: var(--taskas-radius-sm);
+    border: 1px solid var(--taskas-border);
+    background: transparent;
+    color: var(--taskas-text);
+    font-family: var(--taskas-font-ui);
+    font-size: var(--taskas-fs-base);
+    font-weight: 500;
+    cursor: pointer;
+    transition: all 0.12s ease;
+}
+
+    .share-btn:hover:not(:disabled) {
+        background: var(--taskas-row-hover);
+    }
+
+    /* Акцентная кнопка (Accent*) */
+    .share-btn.primary {
+        background: var(--taskas-accent-normal-bg);
+        border-color: var(--taskas-accent-normal-border);
+        color: var(--taskas-accent-normal-text);
+    }
+
+        .share-btn.primary:hover:not(:disabled) {
+            background: var(--taskas-accent-hover-bg);
+            border-color: var(--taskas-accent-hover-border);
+            color: var(--taskas-accent-hover-text);
+        }
+
+        .share-btn.primary:active:not(:disabled) {
+            background: var(--taskas-accent-pressed-bg);
+            border-color: var(--taskas-accent-pressed-border);
+            color: var(--taskas-accent-normal-text);
+        }
+
+    .share-btn:disabled {
+        opacity: 0.5;
+        cursor: default;
+    }
+
+.share-progress {
+    margin-top: var(--taskas-space-2);
+    height: 6px;
+    background: var(--taskas-bg);
+    border-radius: 3px;
+    overflow: hidden;
+    position: relative;
+}
+
+.share-progress-fill {
+    height: 100%;
+    background: var(--taskas-accent);
+    transition: width 0.15s ease;
+}
+
+.share-progress-text {
+    margin-top: 6px;
+    font-size: var(--taskas-fs-small);
+    color: var(--taskas-text-dim);
+}
+
+.share-error {
+    color: var(--taskas-error);
+    font-size: var(--taskas-fs-base);
+    margin-top: 6px;
+}
+
+.share-success {
+    color: var(--taskas-priority-low, #43a047);
+    font-size: var(--taskas-fs-base);
+    margin-top: 6px;
+}
+
+/* Окно успешной загрузки: только имя файла, QR «Ночь» и код. */
+.share-upload-modal .modal-header {
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.share-upload-modal .modal-body {
+    padding: 18px 20px 4px;
+}
+
+.modal-overlay:has(.share-upload-modal) {
+    backdrop-filter: blur(6px);
+}
+
+.share-upload-modal-body {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 18px;
+}
+
+.share-upload-qr-shell {
+    display: block;
+    padding: 20px;
+    border: 0;
+    border-radius: 28px;
+    background: #0E2F28;
+    box-shadow: 0 16px 30px rgba(14, 47, 40, 0.28);
+    line-height: 0;
+    cursor: pointer;
+    transition: transform 0.12s ease, box-shadow 0.12s ease;
+}
+
+    .share-upload-qr-shell:hover {
+        transform: translateY(-1px);
+        box-shadow: 0 20px 34px rgba(14, 47, 40, 0.34);
+    }
+
+    .share-upload-qr-shell:focus-visible {
+        outline: 2px solid var(--taskas-accent);
+        outline-offset: 4px;
+    }
+
+.share-upload-qr {
+    display: block;
+    width: 400px;
+    height: 400px;
+    border-radius: 18px;
+    background: #F9F7F0;
+}
+
+.share-upload-qr-hint {
+    margin-top: -8px;
+    color: var(--taskas-text-dim);
+    font-size: 10.5px;
+    line-height: 1.35;
+    text-align: center;
+}
+
+    .share-upload-qr-hint.is-error {
+        color: var(--taskas-error);
+    }
+
+.share-upload-code {
+    display: flex;
+    justify-content: center;
+    gap: 18px;
+    padding: 7px 0 3px;
+    font-family: var(--taskas-font-display);
+    font-size: 38px;
+    font-weight: 700;
+    line-height: 1.1;
+    font-variant-numeric: tabular-nums;
+    color: var(--taskas-text);
+}
+
+.share-upload-code span {
+    display: block;
+    min-width: 28px;
+    text-align: center;
+}

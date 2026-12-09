@@ -1,0 +1,60 @@
+import React from 'react';
+import {useTasks} from '../store/tasks';
+import TaskRow from './TaskRow';
+import MiniCalendar from './MiniCalendar';
+import {YMD} from '../lib/calendar';
+import './task-row.css';
+import './calendar.css';
+
+interface Props {
+    date: YMD;
+    onDateChange: (d: YMD) => void;
+    /** SAFE-01/sync: правка и открытие задач запрещены. */
+    disabled?: boolean;
+    /** В двухпанельном календаре мини-календарь не нужен. */
+    showMiniCalendar?: boolean;
+}
+
+const CalendarDay: React.FC<Props>=({date,onDateChange,disabled,showMiniCalendar}) => {
+    const {tasks,toggleTask,updateTaskText}=useTasks();
+
+    const onEdit=(id: string) => {
+        if(disabled) return;
+        const w=window as unknown as {__taskas_openEditTask?: (id: string) => void};
+        if(w.__taskas_openEditTask) w.__taskas_openEditTask(id);
+    };
+
+    const filtered=tasks.filter(
+        (t) =>
+            t.hasDue&&
+            t.due_year===date.year&&
+            t.due_month===date.month&&
+            t.due_day===date.day
+    );
+
+    return (
+        <div className="calendar-day-wrapper" style={{display: 'flex',flexDirection: 'column',height: '100%'}
+}>
+    {showMiniCalendar!==false&&<MiniCalendar selectedDate={date} onSelectDate={onDateChange}/>}
+        <div className="calendar-day-list">
+            {
+                filtered.length===0? (
+                    <div className="calendar-day-empty">На этот день задач нет</div>
+                ) : (
+    filtered.map((t) => (
+        <TaskRow
+                            key={t.id}
+                            task={t}
+                            onToggle={toggleTask}
+                            onEdit={onEdit}
+                            onUpdateText={updateTaskText}
+                            disabled={disabled}
+        />
+                    ))
+                )}
+</div>
+    </div>
+    );
+};
+
+export default CalendarDay;

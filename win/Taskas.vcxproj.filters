@@ -1,0 +1,331 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Project ToolsVersion="4.0" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <ItemGroup>
+    <Filter Include="Исходные файлы">
+      <UniqueIdentifier>{4FC737F1-C7A5-4376-A066-2A32D752A2FF}</UniqueIdentifier>
+      <Extensions>cpp;c;cc;cxx;c++;cppm;ixx;def;odl;idl;hpj;bat;asm;asmx</Extensions>
+    </Filter>
+    <Filter Include="Файлы заголовков">
+      <UniqueIdentifier>{93995380-89BD-4b04-88EB-625FBE52EBFB}</UniqueIdentifier>
+      <Extensions>h;hh;hpp;hxx;h++;hm;inl;inc;ipp;xsd</Extensions>
+    </Filter>
+    <Filter Include="Файлы ресурсов">
+      <UniqueIdentifier>{67DA6AB6-F800-4c08-8B7A-83BB121AAD01}</UniqueIdentifier>
+      <Extensions>rc;ico;cur;bmp;dlg;rc2;rct;bin;rgs;gif;jpg;jpeg;jpe;resx;tiff;tif;png;wav;mfcribbon-ms</Extensions>
+    </Filter>
+    <Filter Include="Настройки">
+      <UniqueIdentifier>{2dbfb4e6-1166-43fe-809b-02a0155ee058}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="ui">
+      <UniqueIdentifier>{1f334d4e-96c2-4180-b168-60765673a49f}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="ui\src">
+      <UniqueIdentifier>{63defea0-7dff-4fca-b3e0-f764ff07c6c1}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="ui\src\styles">
+      <UniqueIdentifier>{1601cdea-0a54-4a58-8582-78b84e695a70}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="ui\src\ipc">
+      <UniqueIdentifier>{1826d135-a45b-44a5-a075-4b332a79006b}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="ui\src\store">
+      <UniqueIdentifier>{fff54530-ec09-4626-9277-a9892a693b5f}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="ui\src\components">
+      <UniqueIdentifier>{b1872b2a-59c7-44db-992a-baa810044f9c}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="ui\src\lib">
+      <UniqueIdentifier>{e3785076-6d61-4c73-b653-6357cdd61690}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="ui\src\components\dialogs">
+      <UniqueIdentifier>{0ccce14a-dedd-41be-9311-f5abf2c408e7}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="ui\scripts">
+      <UniqueIdentifier>{c1fcbb49-6780-48df-aa89-be7ace2001e6}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="Настройки\themes">
+      <UniqueIdentifier>{147614cf-b75d-481a-b46b-69f021679ccb}</UniqueIdentifier>
+    </Filter>
+  </ItemGroup>
+  <ItemGroup>
+    <ClCompile Include="main.cpp">
+      <Filter>Исходные файлы</Filter>
+    </ClCompile>
+    <ClCompile Include="AppSettings.cpp">
+      <Filter>Исходные файлы</Filter>
+    </ClCompile>
+    <ResourceCompile Include="Taskas.rc">
+      <Filter>Файлы ресурсов</Filter>
+    </ResourceCompile>
+    <ClInclude Include="resource.h">
+      <Filter>Файлы заголовков</Filter>
+    </ClInclude>
+    <ClInclude Include="version.h">
+      <Filter>Файлы заголовков</Filter>
+    </ClInclude>
+    <ClCompile Include="ThemeStore.cpp">
+      <Filter>Исходные файлы</Filter>
+    </ClCompile>
+    <ClCompile Include="Sha256.cpp">
+      <Filter>Исходные файлы</Filter>
+    </ClCompile>
+    <ClCompile Include="ServerClient.cpp">
+      <Filter>Исходные файлы</Filter>
+    </ClCompile>
+    <ClCompile Include="ServerFiles.cpp">
+      <Filter>Исходные файлы</Filter>
+    </ClCompile>
+    <ClCompile Include="ServerSync.cpp">
+      <Filter>Исходные файлы</Filter>
+    </ClCompile>
+    <ClCompile Include="SqlStore.cpp">
+      <Filter>Исходные файлы</Filter>
+    </ClCompile>
+    <ClCompile Include="PinDialog.cpp">
+      <Filter>Исходные файлы</Filter>
+    </ClCompile>
+    <ClCompile Include="AppSync.cpp">
+      <Filter>Исходные файлы</Filter>
+    </ClCompile>
+    <ClCompile Include="NotesStore.cpp">
+      <Filter>Исходные файлы</Filter>
+    </ClCompile>
+    <ClCompile Include="UiHost.cpp">
+      <Filter>Исходные файлы</Filter>
+    </ClCompile>
+    <ClCompile Include="IpcHandlers.cpp">
+      <Filter>Исходные файлы</Filter>
+    </ClCompile>
+    <ClCompile Include="NativeNoteWindow.cpp">
+      <Filter>Исходные файлы</Filter>
+    </ClCompile>
+  </ItemGroup>
+  <ItemGroup>
+    <ClInclude Include="AppSettings.h">
+      <Filter>Файлы заголовков</Filter>
+    </ClInclude>
+    <ClInclude Include="Sha256.h">
+      <Filter>Файлы заголовков</Filter>
+    </ClInclude>
+    <ClInclude Include="ServerClient.h">
+      <Filter>Файлы заголовков</Filter>
+    </ClInclude>
+    <ClInclude Include="ServerFiles.h">
+      <Filter>Файлы заголовков</Filter>
+    </ClInclude>
+    <ClInclude Include="ServerSync.h">
+      <Filter>Файлы заголовков</Filter>
+    </ClInclude>
+    <ClInclude Include="SqlStore.h">
+      <Filter>Файлы заголовков</Filter>
+    </ClInclude>
+    <ClInclude Include="Theme.h">
+      <Filter>Файлы заголовков</Filter>
+    </ClInclude>
+    <ClInclude Include="AppSync.h">
+      <Filter>Файлы заголовков</Filter>
+    </ClInclude>
+    <ClInclude Include="HttpFileName.h">
+      <Filter>Файлы заголовков</Filter>
+    </ClInclude>
+    <ClInclude Include="UtfConv.h">
+      <Filter>Файлы заголовков</Filter>
+    </ClInclude>
+    <ClInclude Include="PinDialog.h">
+      <Filter>Файлы заголовков</Filter>
+    </ClInclude>
+    <ClInclude Include="NotesStore.h">
+      <Filter>Файлы заголовков</Filter>
+    </ClInclude>
+    <ClInclude Include="SyncMode.h">
+      <Filter>Файлы заголовков</Filter>
+    </ClInclude>
+    <ClInclude Include="UiHost.h">
+      <Filter>Файлы заголовков</Filter>
+    </ClInclude>
+    <ClInclude Include="IpcHandlers.h">
+      <Filter>Файлы заголовков</Filter>
+    </ClInclude>
+    <ClInclude Include="NativeNoteWindow.h">
+      <Filter>Файлы заголовков</Filter>
+    </ClInclude>
+    <ClInclude Include="ThemeStore.h">
+      <Filter>Файлы заголовков</Filter>
+    </ClInclude>
+  </ItemGroup>
+  <ItemGroup>
+    <None Include="ui\package.json">
+      <Filter>ui</Filter>
+    </None>
+    <None Include="packages.config">
+      <Filter>ui</Filter>
+    </None>
+    <None Include="ui\vite.config.ts">
+      <Filter>ui</Filter>
+    </None>
+    <None Include="ui\tsconfig.json">
+      <Filter>ui</Filter>
+    </None>
+    <None Include="ui\tsconfig.node.json">
+      <Filter>ui</Filter>
+    </None>
+    <None Include="ui\index.html">
+      <Filter>ui</Filter>
+    </None>
+    <None Include="ui\src\main.tsx">
+      <Filter>ui\src</Filter>
+    </None>
+    <None Include="ui\src\App.tsx">
+      <Filter>ui\src</Filter>
+    </None>
+    <None Include="ui\src\styles\global.css">
+      <Filter>ui\src\styles</Filter>
+    </None>
+    <None Include="ui\src\ipc.ts">
+      <Filter>ui\src</Filter>
+    </None>
+    <None Include="ui\src\vite-env.d.ts">
+      <Filter>ui\src</Filter>
+    </None>
+    <None Include="ui\src\ipc\types.ts">
+      <Filter>ui\src\ipc</Filter>
+    </None>
+    <None Include="ui\src\store\tasks.ts">
+      <Filter>ui\src\store</Filter>
+    </None>
+    <None Include="ui\src\components\task-row.css">
+      <Filter>ui\src\components</Filter>
+    </None>
+    <None Include="ui\src\components\TaskRow.tsx">
+      <Filter>ui\src\components</Filter>
+    </None>
+    <None Include="ui\src\components\TaskList.tsx">
+      <Filter>ui\src\components</Filter>
+    </None>
+    <None Include="ui\src\lib\hashtags.ts">
+      <Filter>ui\src\lib</Filter>
+    </None>
+    <None Include="ui\src\lib\dates.ts">
+      <Filter>ui\src\lib</Filter>
+    </None>
+    <None Include="ui\src\lib\inlineCheckbox.ts">
+      <Filter>ui\src\lib</Filter>
+    </None>
+    <None Include="ui\src\lib\calendar.ts">
+      <Filter>ui\src\lib</Filter>
+    </None>
+    <None Include="ui\src\components\calendar.css">
+      <Filter>ui\src\components</Filter>
+    </None>
+    <None Include="ui\src\components\CalendarDay.tsx">
+      <Filter>ui\src\components</Filter>
+    </None>
+    <None Include="ui\src\components\CalendarMonth.tsx">
+      <Filter>ui\src\components</Filter>
+    </None>
+    <None Include="ui\src\components\CalendarYear.tsx">
+      <Filter>ui\src\components</Filter>
+    </None>
+    <None Include="ui\src\components\CalendarPanel.tsx">
+      <Filter>ui\src\components</Filter>
+    </None>
+    <None Include="ui\src\components\tag-cloud.css">
+      <Filter>ui\src\components</Filter>
+    </None>
+    <None Include="ui\src\components\TagCloud.tsx">
+      <Filter>ui\src\components</Filter>
+    </None>
+    <None Include="ui\src\components\task-search.css">
+      <Filter>ui\src\components</Filter>
+    </None>
+    <None Include="ui\src\components\TaskSearchBar.tsx">
+      <Filter>ui\src\components</Filter>
+    </None>
+    <None Include="ui\src\components\dialogs\dialogs.css">
+      <Filter>ui\src\components\dialogs</Filter>
+    </None>
+    <None Include="ui\src\components\dialogs\Modal.tsx">
+      <Filter>ui\src\components\dialogs</Filter>
+    </None>
+    <None Include="ui\src\lib\makeTaskId.ts">
+      <Filter>ui\src\lib</Filter>
+    </None>
+    <None Include="ui\src\components\dialogs\AddEditTaskDialog.tsx">
+      <Filter>ui\src\components\dialogs</Filter>
+    </None>
+    <None Include="ui\src\components\dialogs\SettingsDialog.tsx">
+      <Filter>ui\src\components\dialogs</Filter>
+    </None>
+    <None Include="ui\src\components\dialogs\NoteNameDialog.tsx">
+      <Filter>ui\src\components\dialogs</Filter>
+    </None>
+    <None Include="ui\src\store\notes.ts">
+      <Filter>ui\src\store</Filter>
+    </None>
+    <None Include="ui\src\lib\markdown.tsx">
+      <Filter>ui\src\lib</Filter>
+    </None>
+    <None Include="ui\src\components\notes.css">
+      <Filter>ui\src\components</Filter>
+    </None>
+    <None Include="ui\src\components\NotesList.tsx">
+      <Filter>ui\src\components</Filter>
+    </None>
+    <None Include="ui\src\components\NoteWindow.tsx">
+      <Filter>ui\src\components</Filter>
+    </None>
+    <None Include="ui\src\components\NotesPanel.tsx">
+      <Filter>ui\src\components</Filter>
+    </None>
+    <None Include="ui\src\store\share.ts">
+      <Filter>ui\src\store</Filter>
+    </None>
+    <None Include="ui\src\components\share.css">
+      <Filter>ui\src\components</Filter>
+    </None>
+    <None Include="ui\src\components\SharePanel.tsx">
+      <Filter>ui\src\components</Filter>
+    </None>
+    <None Include="ui\src\store\theme.ts">
+      <Filter>ui\src\store</Filter>
+    </None>
+    <None Include="ui\src\store\syncStatus.ts">
+      <Filter>ui\src\store</Filter>
+    </None>
+    <None Include="ui\src\components\StatusBar.tsx">
+      <Filter>ui\src\components</Filter>
+    </None>
+    <None Include="ui\src\components\status-bar.css">
+      <Filter>ui\src\components</Filter>
+    </None>
+    <None Include="ui\src\components\Tabs.tsx">
+      <Filter>ui\src\components</Filter>
+    </None>
+    <None Include="ui\src\store\noteWindows.ts">
+      <Filter>ui\src\store</Filter>
+    </None>
+    <None Include="ui\scripts\bump-version.cjs">
+      <Filter>ui\scripts</Filter>
+    </None>
+    <None Include="ui\src\components\TaskFilters.tsx">
+      <Filter>ui\src\components</Filter>
+    </None>
+    <None Include="ui\src\components\task-filters.css">
+      <Filter>ui\src\components</Filter>
+    </None>
+    <None Include="ui\src\components\MiniCalendar.tsx">
+      <Filter>ui\src\components</Filter>
+    </None>
+    <None Include="ui\src\components\mini-calendar.css">
+      <Filter>ui\src\components</Filter>
+    </None>
+  </ItemGroup>
+  <ItemGroup>
+    <Natvis Include="$(MSBuildThisFileDirectory)..\..\natvis\wil.natstepfilter">
+      <Filter>ui</Filter>
+    </Natvis>
+    <Natvis Include="$(MSBuildThisFileDirectory)..\..\natvis\wil.natvis">
+      <Filter>ui</Filter>
+    </Natvis>
+  </ItemGroup>
+</Project>

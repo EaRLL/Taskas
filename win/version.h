@@ -1,0 +1,19 @@
+﻿// version.h - application version.
+// MAJOR is changed manually.
+// BUILD is incremented automatically on each build
+// (see the BumpVersion target in the .vcxproj).
+#pragma once
+
+#define APP_VERSION_MAJOR 4
+#define APP_VERSION_BUILD 883
+
+#define APP_VERSION_WSTR_HELPER(x) L##x
+#define APP_VERSION_WSTR(x) APP_VERSION_WSTR_HELPER(x)
+
+// String like L"4.694" for display in C++ code.
+#define APP_VERSION_STRING \
+    APP_VERSION_WSTR(APP_VERSION_MAJOR) L"." APP_VERSION_WSTR(APP_VERSION_BUILD)
+
+// Plain string for VERSIONINFO in version_res.h. rc.exe не склеивает
+// соседние литералы, поэтому это значение ведёт BumpVersion вместе с BUILD.
+#define APP_VERSION_STRING_RAW "4.883"

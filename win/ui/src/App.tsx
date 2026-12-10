@@ -156,7 +156,7 @@ const MarkdownExtras: React.FC<{onIssue: (issue: ScriptIssue) => void}>=({onIssu
 
         const off=onMessage((msg) => {
             if(isSETTINGS(msg)) {
-                // До появления поля в старых сборках C++ считаем false.
+                // Если поля нет в SETTINGS — считаем false.
                 jsEnabledRef.current=msg.payload.markdown?.JsEnabled===true;
                 const sig=[
                     msg.payload.markdown?.CssFiles??'',

@@ -23,7 +23,7 @@ class QrCodeTest {
 
     @Test
     fun `long hash is not a valid code`() {
-        // 32-hex file_id больше не принимается ни в каком виде.
+        // 32-hex file_id не принимается ни в каком виде.
         assertNull(QrCode.parseCode("TASKAS|id=f15049b0e0a4489246b2b3063bb82da5|md5=x"))
         assertNull(QrCode.parseCode("f15049b0e0a4489246b2b3063bb82da5"))
         assertEquals(null, QrCode.parseCode("12345"))

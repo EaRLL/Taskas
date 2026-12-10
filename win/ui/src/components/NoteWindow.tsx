@@ -108,8 +108,7 @@ const NoteWindow: React.FC<Props>=({
         return q.length>0? q[q.length-1]:null;
     };
     // Таймаут ожидания ответа на сохранение: главное окно может не прислать
-    // NOTE_SAVE_RESULT (старые сборки C++), поэтому «Сохранение...» не
-    // должно висеть вечно.
+    // NOTE_SAVE_RESULT, поэтому «Сохранение...» не должно висеть вечно.
     const saveTimerRef=useRef<number|null>(null);
     // Проверка «не изменился ли текст на диске» перед сохранением:
     // GET_NOTE_TEXT → NOTE_TEXT. Нужна, чтобы окно со старым текстом не
@@ -164,8 +163,8 @@ const NoteWindow: React.FC<Props>=({
     // Окно могло быть открыто до синхронизации (или до правки в другом окне).
     // Перед перезаписью спрашиваем текущий текст с диска: если он отличается
     // от того, что мы загрузили (originalRef), сохранять нельзя — иначе
-    // затрём более свежую версию. UI-полей modified/rev в NOTE_TEXT нет,
-    // поэтому сравниваем сам текст (эквивалентно поколению для заметки).
+    // затрём более свежую версию. Поколение загруженного текста мы не храним
+    // (modified в NOTE_TEXT — текущее), поэтому сравниваем сам текст.
     function clearProbe() {
         const p=probeRef.current;
         if(!p) return;
@@ -179,7 +178,7 @@ const NoteWindow: React.FC<Props>=({
             onSame,
             timer: window.setTimeout(() => {
                 // Ответа нет — не теряем правки пользователя: сохраняем как
-                // раньше (лучше возможный конфликт, чем потеря ввода).
+                // обычно (лучше возможный конфликт, чем потеря ввода).
                 const p=probeRef.current;
                 probeRef.current=null;
                 if(p) p.onSame();
@@ -189,7 +188,7 @@ const NoteWindow: React.FC<Props>=({
     }
 
     // Подтверждение сохранения (ok:true) — общая точка для NOTE_SAVE_RESULT
-    // и NOTES_UPDATED (старые сборки главного окна).
+    // и NOTES_UPDATED (подтверждение по обновлённому списку заметок).
     function applySaveConfirmed(cloudPending: boolean) {
         const done=sentQueueRef.current.shift();
         if(done===undefined) {
@@ -359,8 +358,8 @@ const NoteWindow: React.FC<Props>=({
                     setDirtyBoth(textRef.current!==originalRef.current);
                 }
             } else if(isNOTES_UPDATED(msg)) {
-                // Старые сборки главного окна не отвечают NOTE_SAVE_RESULT —
-                // подтверждением служил обновлённый список заметок.
+                // Если NOTE_SAVE_RESULT не пришёл, подтверждением служит
+                // обновлённый список заметок.
                 if(sentQueueRef.current.length>0&&
                     msg.payload.notes.some((n) => n.id===note.id)) {
                     applySaveConfirmed(false);

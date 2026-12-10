@@ -150,12 +150,12 @@ namespace {
         // CSS темы: единый CSS-файл, тот же, что и для главного окна.
         opt.themeCss = ThemeStore::CurrentCss();
 
-        // id приходит из облака: экранируем для JS-строки, чтобы через него
+        // id приходит из UI: экранируем для JS-строки, чтобы через него
         // нельзя было внедрить код в WebView2 (доступ к chrome.webview).
         opt.preBodyScript = "window.__taskas_note_id = '" +
             EscapeJsSingleQuoted(W2U8(noteId)) + "';";
 
-        // title приходит из облака — экранируем как HTML-текст.
+        // title приходит из UI — экранируем как HTML-текст.
         opt.htmlTitleUtf8 = EscapeHtml(W2U8(noteTitle));
 
         std::string html;

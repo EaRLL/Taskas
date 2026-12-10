@@ -4,12 +4,12 @@
 #
 # ПРИМЕЧАНИЕ: на данный момент isMinifyEnabled = false (см. app/build.gradle.kts).
 # Правила ниже подготовлены заранее, чтобы включение минификации не сломало
-# Gson-сериализацию моделей (тихая потеря данных задач/заметок).
+# Gson-сериализацию DTO протокола Taskas Server и моделей данных.
 #
 # Чек-лист ПЕРЕД включением isMinifyEnabled = true (release):
 #   1. Собрать release-APK, установить на реальное устройство.
 #   2. Добавить задачу -> редактировать -> удалить -> перезапустить приложение
-#      (проверить сохранение и загрузку JSON без потерь полей).
+#      (данные должны сохраниться в SQLite без потерь полей).
 #   3. Создать заметку с Markdown (таблицы/чекбоксы/сноски) -> открыть просмотр
 #      (рендеринг flexmark + WebView должен работать).
 #   4. Проверить режим синхронизации с собственным сервером Taskas
@@ -29,7 +29,7 @@
     <init>();
 }
 
-# --- Gson: DTO протокола server714 (data.server.**) ---
+# --- Gson: DTO протокола Taskas Server (data.server.**) ---
 # SyncRequest/SyncResponse/SyncChanges/ServerTaskChange/ServerNoteChange/
 # ServerNoteTextChange/ServerFileChange/ServerConflict сериализуются
 # через ServerGson (@SerializedName-поля).
@@ -70,7 +70,7 @@
 # --- Gson: общий экземпляр для протокола Taskas Server ---
 -keep class cafe.as.taskas.data.server.ServerGson { *; }
 
-# --- Enum'ы со значением `value`, восстанавливаемые из JSON-числа ---
+# --- Enum'ы TaskState/TaskPriority: сохраняем поля (на случай сериализации) ---
 -keepclassmembers enum cafe.as.taskas.data.model.TaskState {
     <fields>;
 }

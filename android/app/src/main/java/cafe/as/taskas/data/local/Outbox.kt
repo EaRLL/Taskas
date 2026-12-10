@@ -6,8 +6,7 @@ import cafe.`as`.taskas.data.model.Task
 import cafe.`as`.taskas.data.model.Tombstone
 
 /**
- * Постоянный набор локальных изменений для отправки на сервер Taskas —
- * замена прежнему набору dirty-меток в SharedPreferences.
+ * Постоянный набор локальных изменений для отправки на сервер Taskas.
  *
  * В приложении снимок/коммит читает таблицу `outbox` (`SqliteOutbox`).
  * [MemoryOutbox] используется в JVM-тестах (и как эталон семантики поколений):

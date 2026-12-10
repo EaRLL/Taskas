@@ -48,9 +48,9 @@ struct Task {
     std::wstring extra4;
     std::wstring extra5;
     // Время последнего изменения самой задачи ("YYYY_MM_DD_HH_MM_SS[_mmm]").
-    // Нужно для per-item слияния при синхронизации: без него правки на двух
-    // устройствах разрешались только по времени файла целиком, и изменения
-    // проигравшей стороны терялись.
+    // Нужно для per-item слияния при синхронизации: по нему решается, чья
+    // правка новее, поэтому изменения проигравшей стороны не затираются
+    // молча.
     std::wstring modified;
 };
 
@@ -168,7 +168,7 @@ struct SyncDonePayload {
     std::vector<NoteFolder>        serverFolders;
     std::vector<Tombstone>         serverDeletedFolders;
     std::vector<ServerConflictInfo> serverConflicts;
-    std::wstring serverRev;            // ревизия, до которой теперь синхронизированы
+    std::wstring serverRev;            // ревизия, до которой клиент синхронизирован
     bool         serverResetRequired = false;
     bool         serverNeedsFullRepull = false; // конфликт server_newer без версии
     std::wstring serverError;

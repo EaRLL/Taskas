@@ -22,7 +22,8 @@ android {
             // Правила R8 лежат в src/main/keepRules/*.keep (подхватываются AGP
             // автоматически; файла proguard-rules.pro в репозитории нет).
             // Включать minify ТОЛЬКО после прогона чек-листа из
-            // src/main/keepRules/rules.keep (Gson-модели задач/заметок).
+            // src/main/keepRules/rules.keep (Gson-сериализация протокола
+            // Taskas Server).
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt")
             )
@@ -51,8 +52,8 @@ android {
 
 dependencies {
     // Все версии — из gradle/libs.versions.toml (единственный источник).
-    // Локальное хранилище — обычный android.database.sqlite (SQLiteOpenHelper),
-    // без Room и без шифрования. Внешнее облако не используется.
+    // Локальное хранилище — обычный android.database.sqlite (SQLiteDatabase),
+    // без Room и без шифрования. Сеть — только собственный сервер Taskas.
 
     // Базовые AndroidX
     implementation(libs.androidx.core.ktx)
@@ -68,7 +69,7 @@ dependencies {
     // Корутины
     implementation(libs.kotlinx.coroutines.android)
 
-    // JSON (Gson): протокол sync.php и миграция legacy-JSON
+    // JSON (Gson): протокол sync.php (DTO ServerGson)
     implementation(libs.gson)
 
     // Биометрия (отпечаток пальца)

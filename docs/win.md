@@ -6,7 +6,6 @@ Windows-клиент Taskas — настольное приложение для
 [серверную часть](cloud.md) и [Android-клиент](android.md)).
 
 Документ описывает, как устроен клиент, что он умеет и где это реализовано.
-Код не изменялся — все утверждения получены чтением исходников.
 
 ## Содержание
 
@@ -32,10 +31,10 @@ Windows-клиент Taskas — настольное приложение для
 | --- | --- |
 | Назначение | настольный клиент Taskas: задачи, заметки, календарь, метки, файлы |
 | Язык и UI | C++17/Win32 + WebView2; интерфейс на React 18 + TypeScript + Vite |
-| Версия | `version.h` задаёт major 4 и build 883; собранный `Latest/Taskas.exe` показывает 4.884 |
+| Версия | `version.h` задаёт major 4 и build 884; собранный `Latest/Taskas.exe` — 4.884 |
 | Локальные данные | SQLite `data/taskas.db` рядом с `.exe` (или в `%APPDATA%\Taskas\`) |
 | Сеть | собственная серверная синхронизация, режимы «Оффлайн» и «Сервер Taskas» |
-| Защита | PIN-код (PBKDF2-HMAC-SHA256), темы, резервные копии при миграциях |
+| Защита | PIN-код (PBKDF2-HMAC-SHA256 с 16-байтной солью) и темы оформления |
 | Сборка | `win/Taskas.sln`, MSVC, WebView2 Runtime, `win/ui` собирается Vite |
 
 Корень проекта: `E:\Dev\Taskas`. Клиент лежит в `win/`, готовый комплект — в
@@ -45,26 +44,25 @@ Windows-клиент Taskas — настольное приложение для
 
 1. **Открыть решение.** `win/Taskas.sln` собирается в Visual Studio; проект
    использует платформенный набор инструментов `v145` и стандарт C++17
-   ([win/Taskas.vcxproj:32](../win/Taskas.vcxproj#L32),
-   [win/Taskas.vcxproj:94](../win/Taskas.vcxproj#L94)).
+   ([win/Taskas.vcxproj](../win/Taskas.vcxproj)).
 2. **Зависимости Windows.** Дополнительно линкуются `shlwapi.lib`,
    `gdiplus.lib` и `winsqlite3.lib` из Windows SDK
-   ([win/Taskas.vcxproj:100](../win/Taskas.vcxproj#L100)). NuGet-пакет
+   ([win/Taskas.vcxproj](../win/Taskas.vcxproj)). NuGet-пакет
    `Microsoft.Web.WebView2` версии `1.0.4314.35` подключает WebView2
-   ([win/Taskas.vcxproj:282](../win/Taskas.vcxproj#L282)); на машине должен
+   ([win/Taskas.vcxproj](../win/Taskas.vcxproj)); на машине должен
    быть установлен WebView2 Runtime.
 3. **Собрать интерфейс.** React-часть живёт в `win/ui`; `npm run build`
    обновляет версию, запускает `tsc -b` и Vite, а готовые файлы кладёт прямо в
    `win/Latest/ui` (так настроен `vite.config.ts`). `npm run dev` запускает
-   Vite для разработки ([win/ui/package.json:6](../win/ui/package.json#L6)).
+   Vite для разработки ([win/ui/package.json](../win/ui/package.json)).
 4. **Запуск.** Приложение ищет `ui/index.html` рядом с `.exe`
-   ([win/main.cpp:254](../win/main.cpp#L254)). Шрифт Manrope регистрируется из
-   `ui/Manrope.ttf` ([win/main.cpp:435](../win/main.cpp#L435)); если его нет,
+   ([win/main.cpp](../win/main.cpp)). Шрифт Manrope регистрируется из
+   `ui/Manrope.ttf` ([win/main.cpp](../win/main.cpp)); если его нет,
    используется Segoe UI.
 
 Каталог данных выбирается один раз: если папка с `.exe` доступна для записи,
 данные остаются рядом с программой, иначе используется
-`%APPDATA%\Taskas\` ([win/AppSettings.cpp:106](../win/AppSettings.cpp#L106)).
+`%APPDATA%\Taskas\` ([win/AppSettings.cpp](../win/AppSettings.cpp)).
 Внутри каталога данных находятся `data/taskas.db`, файлы тем в `themes/` и профиль
 WebView2 `WebView2/`.
 
@@ -76,23 +74,20 @@ WebView2 `WebView2/`.
    `AppMainClass`, показывает его без системного заголовка
    (`WS_POPUP`) и обрабатывает оконные сообщения: изменение размера,
    перетаскивание, закрытие, таймеры и пользовательские сообщения
-   `WM_APP_*` ([win/main.cpp:146](../win/main.cpp#L146),
-   [win/main.cpp:546](../win/main.cpp#L546)).
+   `WM_APP_*` ([win/main.cpp](../win/main.cpp)).
 2. **WebView2-хост.** `UiHost` создаёт контроллер WebView2, отдаёт React-сборку
    через `NavigateToString` и подписывается на сообщения из JavaScript
-   ([win/UiHost.cpp:92](../win/UiHost.cpp#L92),
-   [win/UiHost.cpp:251](../win/UiHost.cpp#L251)). Окружение WebView2 общее для
+   ([win/UiHost.cpp](../win/UiHost.cpp)). Окружение WebView2 общее для
    главного окна и окон заметок (`WebViewEnv.cpp`). Настройки браузера
    отключают контекстное меню, DevTools, горячие клавиши браузера, статус-бар и
    стандартные JS-диалоги, но включают `IsWebMessageEnabled`
-   ([win/UiHost.cpp:279](../win/UiHost.cpp#L279),
-   [win/UiHost.cpp:291](../win/UiHost.cpp#L291)).
+   ([win/UiHost.cpp](../win/UiHost.cpp)).
 3. **React-интерфейс.** `win/ui/src/App.tsx` содержит вкладки
    «Задачи», «Заметки», «Календарь», «Метки/хештеги», «Обмен», диалоги задачи и
    настроек, статус-бар и кастомные кнопки окна
-   ([win/ui/src/App.tsx:403](../win/ui/src/App.tsx#L403)). Состояние разложено
-   по провайдерам: задачи, заметки, обмен, тема, статус синхронизации, загрузка
-   данных ([win/ui/src/App.tsx:577](../win/ui/src/App.tsx#L577)).
+   ([win/ui/src/App.tsx](../win/ui/src/App.tsx)). Состояние разложено
+   по провайдерам: задачи, заметки, обмен, тема, статус синхронизации
+   ([win/ui/src/App.tsx](../win/ui/src/App.tsx)).
 4. **Домен и хранение.** Задачи и заметки живут в памяти (`g_tasks`,
    `g_notes`) и сохраняются в SQLite через `SqlStore`; синхронизация —
    `AppSync`/`ServerSync`/`ServerClient`; темы — `ThemeStore`; PIN — `PinDialog`;
@@ -117,25 +112,29 @@ flowchart TB
 **Потоки.** Интерфейс и изменения модели выполняются в UI-потоке. Сетевые
 операции синхронизации вынесены в фоновые потоки; они не трогают `g_tasks` и
 `g_notes` напрямую, а возвращают результат на главный поток сообщением
-`WM_APP_SYNC_DONE` ([win/main.cpp:188](../win/main.cpp#L188)). Это же
+`WM_APP_SYNC_DONE` ([win/main.cpp](../win/main.cpp)). Это же
 сообщение обновляет UI и завершает выход из приложения, если он ждал
 синхронизации. Таймеры главного окна отвечают за автосохранение, обновление
 статус-бара и отложенное закрытие после флаша заметок
-([win/main.cpp:251](../win/main.cpp#L251)).
+([win/main.cpp](../win/main.cpp)).
 
 **IPC.** Интерфейс общается с C++ сообщениями `{type, payload}` через
 `window.chrome.webview.postMessage`; ответы приходят из
 `UiHost::PostMessageToJs`. Типы сообщений и их payload описаны в
-`win/ui/src/ipc/types.ts` (например, `TASKS`, `NOTES`, `SETTINGS`,
-`SYNC_STATUS`, `TASKS_UPDATED`, `NOTE_TEXT`, `NOTE_SAVE_RESULT`,
-`MARKDOWN_EXTRAS`). Диспетчер `IpcHandlers.cpp` разбирает сообщение, вызывает
-нужный доменный модуль и отправляет ответ; неизвестные типы логируются, но не
-роняют приложение ([win/IpcHandlers.cpp:1919](../win/IpcHandlers.cpp#L1919)).
+`win/ui/src/ipc/types.ts`: входящие команды (`SAVE_TASK`, `DELETE_TASK`,
+`SAVE_NOTE_TEXT`, `CREATE_NOTE`, `CREATE_FOLDER`, `GET_TASKS`, `GET_NOTES`,
+`GET_SETTINGS`, …) и ответы (`TASKS`, `NOTES`, `SETTINGS`, `SYNC_STATUS`,
+`TASKS_UPDATED`, `NOTES_UPDATED`, `NOTE_TEXT`, `NOTE_SAVE_RESULT`,
+`MARKDOWN_EXTRAS`, `THEME`, `UPLOAD_PROGRESS`, `UPLOAD_DONE`,
+`DOWNLOAD_PROGRESS`, `DOWNLOAD_DONE`, `ERROR`). Диспетчер `IpcHandlers.cpp`
+разбирает сообщение, вызывает нужный доменный модуль и отправляет ответ;
+неизвестные типы логируются, но не роняют приложение
+([win/IpcHandlers.cpp](../win/IpcHandlers.cpp)).
 
 **Окна заметок.** Каждая заметка может открываться в отдельном нативном окне
 класса `NativeNoteWindowClass`: своя шапка, вкладки «Редактор»/«Просмотр»,
 панель Markdown, автосохранение и собственный контроллер WebView2
-([win/NativeNoteWindow.cpp:1108](../win/NativeNoteWindow.cpp#L1108)). Общий
+([win/NativeNoteWindow.cpp](../win/NativeNoteWindow.cpp)). Общий
 код страницы собирается в C++ и передаётся в WebView2; освобождение
 контроллера отложено через `WM_APP_NOTE_RELEASE`, чтобы не падать при закрытии
 окна.
@@ -143,7 +142,7 @@ flowchart TB
 ## Локальное хранилище
 
 Все данные лежат в SQLite-файле `data/taskas.db`; путь формируется в
-`SqlStore::Init` ([win/SqlStore.cpp:1246](../win/SqlStore.cpp#L1246)). Схема
+`SqlStore::Init` ([win/SqlStore.cpp](../win/SqlStore.cpp)). Схема
 создаётся при первом запуске и состоит из таблиц:
 
 | Таблица | Назначение |
@@ -157,23 +156,20 @@ flowchart TB
 | `sync_state` | служебное состояние синхронизации, в том числе `server.base_rev` |
 | `outbox` | локальные изменения, ожидающие отправки на сервер |
 
-DDL таблиц находится в `SqlStore.cpp` ([win/SqlStore.cpp:334](../win/SqlStore.cpp#L334)).
+DDL таблиц находится в `SqlStore.cpp` ([win/SqlStore.cpp](../win/SqlStore.cpp)).
 Идентификаторы заметок и папок проверяются на формат: заметка — почти
-timestamp `YYYY_MM_DD_HH_MM_SS[_NNN]`, папка —
-`[A-Za-z0-9_-]{1,64}` ([win/NotesStore.cpp:23](../win/NotesStore.cpp#L23),
-[win/NotesStore.cpp:58](../win/NotesStore.cpp#L58)). Это защищает от подстановки
-пути через id.
+timestamp `YYYY_MM_DD_HH_MM_SS[_NNN]`, папка — `[A-Za-z0-9_-]{1,64}`
+([win/NotesStore.cpp](../win/NotesStore.cpp)). Это защищает от подстановки пути
+через id.
 
-**Миграции.** Старые версии хранили данные в JSON (`tasks_local.json`,
-`notes_local.json`, config/settings.json). При первом запуске новой версии
-JSON импортируется в SQLite; перед миграцией создаётся резервная копия файла, а
-факт миграции фиксируется в `sync_state` (`migration.tasks_json`,
-`migration.notes_json`, `migration.settings_json`)
-([win/SqlStore.cpp:442](../win/SqlStore.cpp#L442),
-[win/SqlStore.cpp:770](../win/SqlStore.cpp#L770)). Если файл повреждён, клиент
-не перезаписывает его молча: рядом появляется копия `.bad-<дата>`, а запись
-данных блокируется до устранения причины — интерфейс показывает баннер и
-переводит соответствующие действия в read-only.
+**Запись.** Хранилище одно — SQLite; других форматов и разовых импортов нет.
+Каждое изменение сразу пишется в базу: `SqlStore::SaveTasks` и
+`SqlStore::SaveNotes` в одной транзакции синхронизируют снимок памяти с
+таблицами и дописывают пометки в `outbox`. Удаления не исчезают, а остаются
+надгробиями (`deleted = 1`), поэтому удаление доезжает до других устройств.
+Строки, которых нет в снимке, удаляются из таблицы, а неизменившиеся не
+перезаписываются — для этого ведутся «тени» строк (`g_taskShadow` и другие) с
+сигнатурой содержимого ([win/SqlStore.cpp](../win/SqlStore.cpp)).
 
 **Настройки.** Таблица `settings` хранит как пользовательские, так и служебные
 ключи:
@@ -191,10 +187,10 @@ JSON импортируется в SQLite; перед миграцией соз�
 | `markdown.CssFiles`, `markdown.JsFiles`, `markdown.JsEnabled` | дополнительные файлы оформления Markdown |
 
 Значения читаются в `AppSettings_Load`
-([win/AppSettings.cpp:244](../win/AppSettings.cpp#L244)) и сохраняются в
-`AppSettings_Save` ([win/AppSettings.cpp:296](../win/AppSettings.cpp#L296)).
+([win/AppSettings.cpp](../win/AppSettings.cpp)) и сохраняются в
+`AppSettings_Save` ([win/AppSettings.cpp](../win/AppSettings.cpp)).
 Пароль сервера хранится целиком — это осознанное решение владельца, отражённое в
-комментарии кода ([win/AppSettings.cpp:316](../win/AppSettings.cpp#L316)).
+комментарии кода ([win/AppSettings.cpp](../win/AppSettings.cpp)).
 
 ## Модель задач
 
@@ -205,39 +201,37 @@ JSON импортируется в SQLite; перед миграцией соз�
   - `1` — обычная;
   - `2` — выполненная.
   При снятии отметки с выполненной задачи восстанавливается прежний тип через
-  `wasRed` ([win/ui/src/components/TaskRow.tsx:89](../win/ui/src/components/TaskRow.tsx#L89)).
+  `wasRed` ([win/ui/src/components/TaskRow.tsx](../win/ui/src/components/TaskRow.tsx)).
 - **Приоритет (`priority`).** `-1` — без приоритета; `0` — информационный
   («!»); `1` — важный («!!»); `2` — срочный (красная точка); `3` — средний
   (жёлтая); `4` — низкий (зелёная). В коде enum `TaskPriority` использует имена
   `Urgent`/`High` для 1 и 2, но пользовательские подписи в UI — «важный» и
-  «срочный». Подписи заданы в
-  `AddEditTaskDialog.tsx` ([win/ui/src/components/dialogs/AddEditTaskDialog.tsx:111](../win/ui/src/components/dialogs/AddEditTaskDialog.tsx#L111)).
+  «срочный». Подписи заданы в `AddEditTaskDialog.tsx`
+  ([win/ui/src/components/dialogs/AddEditTaskDialog.tsx](../win/ui/src/components/dialogs/AddEditTaskDialog.tsx)).
 - **Срок.** `hasDue` + `due_date` (`YYYY-MM-DD`). Просроченные и сегодняшние
   подсвечиваются в зависимости от текущей даты.
 - **Метки.** Поле `extra1` — метки через пробел; в списке они рисуются как
   `@метка`, а поиск по строке, начинающейся с `@`, ищет именно по `extra1`
-  ([win/ui/src/store/tasks.ts:359](../win/ui/src/store/tasks.ts#L359)).
+  ([win/ui/src/store/tasks.ts](../win/ui/src/store/tasks.ts)).
 - **Хештеги.** Распознаются в тексте задачи (например, `#работа`) и
   отображаются кликабельными; клик подставляет хештег в поиск.
 - **Инлайн-чекбоксы.** Строки, начинающиеся с `[ ]`/`[x]`, превращаются в
   отдельные чекбоксы внутри задачи; нажатие меняет текст задачи и сохраняет его
-  ([win/ui/src/lib/inlineCheckbox.ts:1](../win/ui/src/lib/inlineCheckbox.ts#L1)).
+  ([win/ui/src/lib/inlineCheckbox.ts](../win/ui/src/lib/inlineCheckbox.ts)).
 - **Сортировка.** Сначала важные, затем обычные, затем выполненные. Внутри
   группы — по сроку (просроченные, сегодня, завтра, позже, без срока), затем по
-  id ([win/AppSync.cpp:193](../win/AppSync.cpp#L193),
-  [win/AppSync.cpp:214](../win/AppSync.cpp#L214)).
+  id ([win/AppSync.cpp](../win/AppSync.cpp)).
 - **Поиск и фильтры.** Вкладка «Задачи» умеет фильтровать «Все»,
   «Просроченные», «Сегодня», «Завтра», «Последние», скрывать выполненные и
   показывать их по кнопке «Скрыто N выполненных»
-  ([win/ui/src/components/TaskList.tsx:46](../win/ui/src/components/TaskList.tsx#L46)).
+  ([win/ui/src/components/TaskList.tsx](../win/ui/src/components/TaskList.tsx)).
 
 Каждое изменение немедленно пишется в SQLite: обработчик `SAVE_TASK`
 обновляет задачу в памяти, помечает её грязной для сервера и вызывает
-`SqlStore::SaveTasks` ([win/IpcHandlers.cpp:1171](../win/IpcHandlers.cpp#L1171),
-[win/IpcHandlers.cpp:1210](../win/IpcHandlers.cpp#L1210)). Таймер
-автосохранения не пишет файл заново — он запускает фоновую синхронизацию в
-режиме сервера и сбрасывает счётчик после ручных изменений
-([win/AppSync.cpp:960](../win/AppSync.cpp#L960)).
+`SqlStore::SaveTasks` ([win/IpcHandlers.cpp](../win/IpcHandlers.cpp)). Таймер
+автосохранения данные не переписывает — в серверном режиме он запускает
+фоновую синхронизацию и сбрасывает счётчик после ручных изменений
+([win/AppSync.cpp](../win/AppSync.cpp)).
 
 ## Заметки
 
@@ -248,27 +242,26 @@ JSON импортируется в SQLite; перед миграцией соз�
 - **Создание и папки.** Вкладка «Заметки» показывает дерево папок, «Все
   заметки», «Без папки», поиск по названию и кнопку «+ Заметка». Папки можно
   создавать, переименовывать, менять цвет и перетаскивать
-  ([win/ui/src/components/NotesPanel.tsx:640](../win/ui/src/components/NotesPanel.tsx#L640)).
+  ([win/ui/src/components/NotesPanel.tsx](../win/ui/src/components/NotesPanel.tsx)).
 - **Открытие.** Двойной клик по заметке отправляет `OPEN_NOTE_WINDOW`; C++
   открывает отдельное нативное окно с собственным WebView2
-  ([win/ui/src/components/NotesPanel.tsx:435](../win/ui/src/components/NotesPanel.tsx#L435)).
+  ([win/ui/src/components/NotesPanel.tsx](../win/ui/src/components/NotesPanel.tsx)).
 - **Редактор.** В окне заметки есть вкладки «Редактор» и «Просмотр», панель
   Markdown (жирный, курсив, заголовки, списки, чекбоксы, цитата, код, ссылка,
   таблица, горизонтальная линия), счётчик слов и кнопка «Сохранить»
-  ([win/ui/src/components/NoteWindow.tsx:903](../win/ui/src/components/NoteWindow.tsx#L903)).
+  ([win/ui/src/components/NoteWindow.tsx](../win/ui/src/components/NoteWindow.tsx)).
   Правки сохраняются автоматически; окно умеет показывать конфликт версий и
-  предлагать взять версию с диска или записать свою
-  ([win/ui/src/components/NoteWindow.tsx:1044](../win/ui/src/components/NoteWindow.tsx#L1044)).
+  предлагать загрузить актуальную версию заметки или записать свою
+  ([win/ui/src/components/NoteWindow.tsx](../win/ui/src/components/NoteWindow.tsx)).
 - **Текст.** Markdown рендерится в интерфейсе; поддерживаются таблицы, списки
   задач, сноски и подсветка кода — соответствующие зависимости подключены в
   `win/ui/package.json`. Пользовательские CSS/JS читаются C++ из папки рядом с
   `.exe` по именам из настроек и передаются в UI; JS исполняется только при
   явно включённом `markdown.JsEnabled`
-  ([win/IpcHandlers.cpp:583](../win/IpcHandlers.cpp#L583),
-  [win/IpcHandlers.cpp:686](../win/IpcHandlers.cpp#L686)).
+  ([win/IpcHandlers.cpp](../win/IpcHandlers.cpp)).
 - **Сохранение.** `SAVE_NOTE_TEXT` обновляет текст в памяти и SQLite; при
   отсутствии изменений запись пропускается, чтобы не двигать ревизию
-  ([win/IpcHandlers.cpp:1407](../win/IpcHandlers.cpp#L1407)).
+  ([win/IpcHandlers.cpp](../win/IpcHandlers.cpp)).
 
 ## Экраны и действия
 
@@ -277,19 +270,18 @@ JSON импортируется в SQLite; перед миграцией соз�
 закрыть». Шапка нарисована в React, а перетаскивание окна выполняется через
 IPC-сообщение `WINDOW_DRAG`; кнопки окна отправляют
 `WINDOW_MINIMIZE`, `WINDOW_TOGGLE_MAXIMIZE`, `WINDOW_CLOSE`
-([win/ui/src/App.tsx:391](../win/ui/src/App.tsx#L391)). Окно имеет скруглённые
+([win/ui/src/App.tsx](../win/ui/src/App.tsx)). Окно имеет скруглённые
 углы DWM и минимальный размер 1000×735
-([win/main.cpp:299](../win/main.cpp#L299),
-[win/main.cpp:552](../win/main.cpp#L552)).
+([win/main.cpp](../win/main.cpp)).
 
 **Вкладка «Задачи».** Сверху — кнопка «+ Добавить», поиск и сброс поиска
-([win/ui/src/components/TaskSearchBar.tsx:19](../win/ui/src/components/TaskSearchBar.tsx#L19)),
+([win/ui/src/components/TaskSearchBar.tsx](../win/ui/src/components/TaskSearchBar.tsx)),
 чипы фильтров и полоса недели с точками задач
-([win/ui/src/components/TaskFilters.tsx:75](../win/ui/src/components/TaskFilters.tsx#L75)).
+([win/ui/src/components/TaskFilters.tsx](../win/ui/src/components/TaskFilters.tsx)).
 Ниже — список задач: чекбокс, значок приоритета, текст с хештегами и
 чекбоксами, метки `@…`, срок. Двойной клик по строке открывает редактирование,
 клик по хештегу или метке подставляет их в поиск
-([win/ui/src/components/TaskRow.tsx:105](../win/ui/src/components/TaskRow.tsx#L105)).
+([win/ui/src/components/TaskRow.tsx](../win/ui/src/components/TaskRow.tsx)).
 Выполненные задачи можно скрывать; если они скрыты, внизу показывается кнопка
 «Скрыто N выполненных».
 
@@ -297,41 +289,40 @@ IPC-сообщение `WINDOW_DRAG`; кнопки окна отправляют
 вложенностью), справа — хлебные крошки, подпапки и список заметок; есть поиск по
 названию, создание заметки и папки, контекстное меню папки, перетаскивание
 заметок между папками и подтверждение удаления
-([win/ui/src/components/NotesPanel.tsx:640](../win/ui/src/components/NotesPanel.tsx#L640)).
+([win/ui/src/components/NotesPanel.tsx](../win/ui/src/components/NotesPanel.tsx)).
 Двойной клик открывает заметку в отдельном окне.
 
 **Вкладка «Календарь».** Режимы «Месяц», «День» и выбор года; в месячном режиме
 видны дни с числом задач, в дневном — расписание выбранного дня и кнопка
 добавления задачи на дату
-([win/ui/src/components/CalendarPanel.tsx:116](../win/ui/src/components/CalendarPanel.tsx#L116)).
+([win/ui/src/components/CalendarPanel.tsx](../win/ui/src/components/CalendarPanel.tsx)).
 Задачи создаются через тот же диалог, что и в списке, с предзаполненным сроком.
 
 **Вкладка «Метки/хештеги».** Каталог и статистика: количество хештегов, меток,
 упоминаний, самые частые теги и два облака — хештеги и `@метки`
-([win/ui/src/components/TagCloud.tsx:131](../win/ui/src/components/TagCloud.tsx#L131)).
+([win/ui/src/components/TagCloud.tsx](../win/ui/src/components/TagCloud.tsx)).
 Клик по тегу открывает задачи с этим тегом.
 
 **Вкладка «Обмен».** В режиме «Сервер Taskas» — загрузка файла через dropzone
 или выбор файла, прогресс, результат с 4-значным кодом и QR-код; скачивание —
 ввод четырёх цифр, прогресс, проверка целостности и сохранение файла
-([win/ui/src/components/SharePanel.tsx:184](../win/ui/src/components/SharePanel.tsx#L184),
-[win/ui/src/components/SharePanel.tsx:305](../win/ui/src/components/SharePanel.tsx#L305)).
+([win/ui/src/components/SharePanel.tsx](../win/ui/src/components/SharePanel.tsx)).
 В оффлайн-режиме вместо действий показывается предупреждение: обмен возможен
 только через сервер.
 
 **Статус-бар.** Показывает состояние: «Оффлайн — данные хранятся в локальной
 базе», «Синхронизировано в HH:MM:SS (N сек назад)», стадии синхронизации задач и
 заметок, ошибки с текстом
-([win/ui/src/components/StatusBar.tsx:16](../win/ui/src/components/StatusBar.tsx#L16)).
+([win/ui/src/components/StatusBar.tsx](../win/ui/src/components/StatusBar.tsx)).
 Пока идёт синхронизация, интерфейс блокирует изменение данных; если стадия не
 меняется дольше двух минут, срабатывает предохранитель и работа продолжается
-([win/ui/src/App.tsx:30](../win/ui/src/App.tsx#L30)).
+([win/ui/src/App.tsx](../win/ui/src/App.tsx)).
 
 **Диалог задачи.** Создание и редактирование: многострочный текст, вставка
 популярных хештегов, выбор приоритета, флажок «Важно», срок, поле меток,
 вставка популярных меток. У редактирования есть удаление с подтверждением
 вторым нажатием; пустой текст не сохраняется
-([win/ui/src/components/dialogs/AddEditTaskDialog.tsx:171](../win/ui/src/components/dialogs/AddEditTaskDialog.tsx#L171)).
+([win/ui/src/components/dialogs/AddEditTaskDialog.tsx](../win/ui/src/components/dialogs/AddEditTaskDialog.tsx)).
 
 **Диалог настроек.** Три раздела: «Общие», «Markdown», «Сервер Taskas»; кнопки
 «Применить» и «Отмена» (при несохранённых изменениях отмена требует
@@ -343,14 +334,14 @@ IPC-сообщение `WINDOW_DRAG`; кнопки окна отправляют
   количество задач и цветовые точки помогают оценить загрузку дня.
 - Дневной режим можно листать стрелками; кнопка «Сегодня» возвращает к текущей
   дате; режим года открывается кнопкой с годом
-  ([win/ui/src/components/CalendarPanel.tsx:41](../win/ui/src/components/CalendarPanel.tsx#L41)).
+  ([win/ui/src/components/CalendarPanel.tsx](../win/ui/src/components/CalendarPanel.tsx)).
 - Каталог меток строится по всем задачам: хештеги ищутся в тексте, метки — в
   `extra1`. Статистика считает уникальные теги и упоминания
-  ([win/ui/src/components/TagCloud.tsx:69](../win/ui/src/components/TagCloud.tsx#L69)).
+  ([win/ui/src/components/TagCloud.tsx](../win/ui/src/components/TagCloud.tsx)).
 - Поиск в списке задач ищет подстроку в тексте; запрос, начинающийся с `@`,
   ищет по меткам. Фильтры «Просроченные», «Сегодня», «Завтра» и «Последние»
   работают по датам и состоянию задач
-  ([win/ui/src/components/TaskList.tsx:46](../win/ui/src/components/TaskList.tsx#L46)).
+  ([win/ui/src/components/TaskList.tsx](../win/ui/src/components/TaskList.tsx)).
 
 ## Обмен файлами
 
@@ -361,28 +352,27 @@ Taskas» с заполненными адресом, логином и паро�
    `files_prepare.php`; если сервер уже знает такой хэш, файл не передаётся
    повторно. Иначе файл уходит последовательными чанками через
    `files_chunk.php`, после чего `files_commit.php` проверяет размер и SHA-256 и
-   фиксирует файл ([win/ServerFiles.cpp:5](../win/ServerFiles.cpp#L5)).
+   фиксирует файл ([win/ServerFiles.cpp](../win/ServerFiles.cpp)).
 2. **Код.** Сервер присваивает файлу короткий 4-значный код; клиент показывает
    его и QR-код, по которому другое устройство может начать скачивание
-   ([win/ui/src/components/SharePanel.tsx:587](../win/ui/src/components/SharePanel.tsx#L587)).
+   ([win/ui/src/components/SharePanel.tsx](../win/ui/src/components/SharePanel.tsx)).
 3. **Скачивание.** Вводятся четыре цифры; клиент запрашивает файл по коду,
    показывает прогресс, проверяет контрольную сумму и предлагает выбрать путь
    сохранения. Успешная проверка отображается сообщением «Целостность
-   подтверждена» ([win/ui/src/components/SharePanel.tsx:343](../win/ui/src/components/SharePanel.tsx#L343),
-   [win/ui/src/components/SharePanel.tsx:367](../win/ui/src/components/SharePanel.tsx#L367)).
+   подтверждена» ([win/ui/src/components/SharePanel.tsx](../win/ui/src/components/SharePanel.tsx)).
 4. **Ограничения.** Действуют серверные лимиты размера файла, квоты
    пользователя и срок хранения; ошибки сервера (`file_too_large`,
    `quota_exceeded`, `hash_mismatch`, `codes_exhausted` и другие) переводятся в
-   понятные сообщения ([win/ServerFiles.cpp:289](../win/ServerFiles.cpp#L289)).
+   понятные сообщения ([win/ServerFiles.cpp](../win/ServerFiles.cpp)).
 
 В оффлайн-режиме вкладка «Обмен» неактивна и объясняет, что файлы передаются
 только через сервер Taskas.
 
 ## Синхронизация с сервером
 
-Синхронизация — собственная, не привязанная к сторонним облакам. Режим хранится
+Синхронизация — только с собственным сервером Taskas. Режим хранится
 в `system.sync`: `0` — оффлайн, `2` — сервер Taskas
-([win/SyncMode.h:14](../win/SyncMode.h#L14)). Для серверного режима нужны адрес,
+([win/SyncMode.h](../win/SyncMode.h)). Для серверного режима нужны адрес,
 логин и пароль; они задаются в настройках и проверяются кнопкой «Проверить
 подключение».
 
@@ -395,53 +385,53 @@ Taskas» с заполненными адресом, логином и паро�
    папкам и текстам заметок на главном потоке. Метаданные файлов через
    `sync.php` не синхронизируются: секция `files` игнорируется, а сам обмен
    файлами идёт отдельным файловым API
-   ([win/ServerSync.cpp:434](../win/ServerSync.cpp#L434)). Для каждой сущности
+   ([win/ServerSync.cpp](../win/ServerSync.cpp)). Для каждой сущности
    учитывается `updated_at`: если локальная правка новее, она остаётся в
    очереди на отправку; если серверная — применяется серверная. Удаления
    приходят надгробиями.
 3. **Push.** Накопленные «грязные» сущности из `outbox` отправляются на сервер
    одним пакетом; ответ сервера содержит применённые изменения и конфликты.
    Секция `files` в push всегда пустая
-   ([win/ServerSync.cpp:1061](../win/ServerSync.cpp#L1061)).
+   ([win/ServerSync.cpp](../win/ServerSync.cpp)).
 4. **Фиксация.** Новая ревизия сохраняется в `sync_state`, а `CommitDirty`
    снимает с учёта только тот снимок, который был отправлен, и только те id,
    которые не пометили заново за время запроса. Отклонённые сервером элементы
    остаются в outbox и повторяются в следующем цикле; после этого статус
    переходит в «Синхронизировано»
-   ([win/AppSync.cpp:913](../win/AppSync.cpp#L913),
-   [win/ServerSync.cpp:831](../win/ServerSync.cpp#L831)).
+   ([win/AppSync.cpp](../win/AppSync.cpp),
+   [win/ServerSync.cpp](../win/ServerSync.cpp)).
 
 Цикл описан в комментариях `AppSync.cpp` и `ServerSync.h`
-([win/AppSync.cpp:292](../win/AppSync.cpp#L292),
-[win/ServerSync.h:1](../win/ServerSync.h#L1)). Сетевые операции выполняются в
+([win/AppSync.cpp](../win/AppSync.cpp),
+[win/ServerSync.h](../win/ServerSync.h)). Сетевые операции выполняются в
 фоновом потоке, а применение результата — на главном; для этого используются
 `WM_APP_SYNC_START` и `WM_APP_SYNC_DONE`
-([win/main.cpp:174](../win/main.cpp#L174)).
+([win/main.cpp](../win/main.cpp)).
 
 **Надёжность обмена.**
 
 - Очередь `outbox` хранится в SQLite, поэтому переживает перезапуск. Первый синк
   процесса отправляет только накопленные изменения, а не всё состояние
-  ([win/ServerSync.h:9](../win/ServerSync.h#L9)).
+  ([win/ServerSync.h](../win/ServerSync.h)).
 - Удаления не теряются: они хранятся как надгробия `{id, modified}` и
-  отправляются на сервер ([win/AppSync.h:66](../win/AppSync.h#L66)).
+  отправляются на сервер ([win/AppSync.h](../win/AppSync.h)).
 - Сервер может ответить `reset_required`, если клиент отстал сильнее, чем
   хранятся надгробия; тогда клиент перезагружает данные целиком.
 - Конфликт `server_newer` означает, что серверная версия строго новее; элемент
   не применяется и попадает в список конфликтов. Если сервер не прислал версию
   элемента, клиент делает полную сверку (`base_rev = 0`)
-  ([win/ServerSync.h:105](../win/ServerSync.h#L105)).
+  ([win/ServerSync.h](../win/ServerSync.h)).
 - Время клиента (`YYYY_MM_DD_HH_MM_SS[_mmm]`, локальное) и сервера
   (`YYYY-MM-DD HH:MM:SS.mmm`, UTC) преобразуется в движке синхронизации.
 - Статус синхронизации показывается в статус-баре стадиями
-  `Connecting → TasksAnalyzing → TasksApplying → NotesAnalyzing →
-  NotesApplying → Done/Error` ([win/AppSync.h:17](../win/AppSync.h#L17)).
+  `Connecting → Connected → TasksAnalyzing → TasksApplying → NotesAnalyzing →
+  NotesApplying → Done/Error` ([win/AppSync.h](../win/AppSync.h)).
 
 **Запуск и выход.** При старте в серверном режиме выполняется первичная
 синхронизация; кнопка в шапке запускает синхронизацию вручную. Если включено
 «Сохранять при выходе», закрытие окна сначала закрывает окна заметок и даёт им
 сохранить текст, затем ждёт завершения синхронизации; таймеры не дают процессу
-зависнуть навсегда ([win/main.cpp:128](../win/main.cpp#L128)).
+зависнуть навсегда ([win/main.cpp](../win/main.cpp)).
 
 ## Настройки и темы
 
@@ -449,57 +439,56 @@ Taskas» с заполненными адресом, логином и паро�
 выходе», «Скрывать выполненные задачи», режим синхронизации и тема оформления.
 Автосохранение в серверном режиме запускает фоновую синхронизацию по таймеру;
 в оффлайне данные и так пишутся в SQLite сразу
-([win/AppSync.cpp:960](../win/AppSync.cpp#L960)).
+([win/AppSync.cpp](../win/AppSync.cpp)).
 
 **Markdown.** Пользователь может указать списки CSS- и JS-файлов через запятую;
 файлы читаются из папки рядом с `.exe`, а не из WebView2. CSS применяется
 всегда, JS — только при включённом флажке «Разрешить выполнение JS из файлов»
-([win/IpcHandlers.cpp:583](../win/IpcHandlers.cpp#L583),
-[win/ui/src/App.tsx:175](../win/ui/src/App.tsx#L175)). Это важная мера
+([win/IpcHandlers.cpp](../win/IpcHandlers.cpp),
+[win/ui/src/App.tsx](../win/ui/src/App.tsx)). Это важная мера
 безопасности: пользовательский JS получает доступ к IPC и может читать
 настройки, включая секреты.
 
 **Сервер Taskas.** Адрес, логин, пароль и кнопка проверки подключения. Пароль
 хранится в локальной SQLite открытым текстом — так задумано владельцем; в
 документации это отмечено как риск
-([win/AppSettings.cpp:316](../win/AppSettings.cpp#L316)).
+([win/AppSettings.cpp](../win/AppSettings.cpp)).
 
 **Темы.** Темы — это CSS-файлы в `themes/`. `ThemeStore` читает файлы,
 извлекает имя из `@name`, разбирает переменные `--taskas-*` и применяет их как к
 нативным цветам окна, так и к интерфейсу; список тем формируется по содержимому
-папки ([win/ThemeStore.cpp:1](../win/ThemeStore.cpp#L1),
-[win/ThemeStore.cpp:118](../win/ThemeStore.cpp#L118)). В поставке восемь тем:
+папки ([win/ThemeStore.cpp](../win/ThemeStore.cpp)). В поставке восемь тем:
 Dark, Light, Neon Vice, Neon Vice Light, Nord, Ocean, Sakura, Solarized Light.
-Если настройка темы пуста или файл не найден, используется значение по умолчанию
-(`Dark` в коде, `Light` в сохранённых настройках пользователя).
+Если настройка темы пуста, используется текущая тема `ThemeStore` (`Light` по
+умолчанию); если файла нет — тема `Light`, иначе первая найденная в `themes/`.
 
 **Шрифт.** Manrope лежит в `ui/Manrope.ttf`, регистрируется в системе на время
 работы и используется интерфейсом; при отсутствии файла остаётся Segoe UI
-([win/main.cpp:421](../win/main.cpp#L421)).
+([win/main.cpp](../win/main.cpp)).
 
 ## Безопасность и надёжность
 
 - **PIN-код.** При включённом PIN приложение при старте просит 4–8 цифр. Хэш
   считается PBKDF2-HMAC-SHA256 с солью и числом итераций (по умолчанию 100000);
-  старый формат SHA-256 автоматически мигрирует при успешном вводе
-  ([win/PinDialog.cpp:269](../win/PinDialog.cpp#L269)).
+  соль хранится рядом с хэшем и должна состоять ровно из 32 hex-символов
+  (16 байт) — при другом формате вход отклоняется
+  ([win/PinDialog.cpp](../win/PinDialog.cpp)).
   После пяти неудачных попыток включается нарастающая задержка
-  ([win/PinDialog.cpp:544](../win/PinDialog.cpp#L544)).
+  ([win/PinDialog.cpp](../win/PinDialog.cpp)).
   PIN защищает интерфейс, но не шифрует базу.
 - **WebView2.** Отключены DevTools, контекстное меню, горячие клавиши браузера,
   статус-бар и стандартные JS-диалоги; внешние переходы по ссылкам блокируются
-  ([win/UiHost.cpp:208](../win/UiHost.cpp#L208),
-  [win/UiHost.cpp:279](../win/UiHost.cpp#L279)). Все данные интерфейс получает
+  ([win/UiHost.cpp](../win/UiHost.cpp)). Все данные интерфейс получает
   через IPC, прямого доступа к диску у страницы нет.
-- **Защита данных.** Перед миграциями создаются резервные копии; повреждённый
-  JSON не перезаписывается, а сохраняется как `.bad-<дата>`; при ошибке загрузки
-  запись блокируется и UI объясняет причину. Окно заметки умеет разрешать
-  конфликт версий, не теряя черновик.
+- **Защита данных.** Запись в SQLite идёт сразу при каждом изменении, удаления
+  хранятся надгробиями, а очередь `outbox` переживает перезапуск; неизменившиеся
+  строки не перезаписываются. Окно заметки умеет разрешать конфликт версий, не
+  теряя черновик.
 - **Выход.** Сначала закрываются окна заметок и сохраняют текст, затем
   выполняется синхронизация (если включена), и только потом процесс завершается.
 - **Валидация.** Id задач и заметок проверяются на допустимый формат, текст
   задачи ограничивается 65536 символами, id и текст проходят проверку перед
-  записью ([win/IpcHandlers.cpp:1189](../win/IpcHandlers.cpp#L1189)).
+  записью ([win/IpcHandlers.cpp](../win/IpcHandlers.cpp)).
 
 ## Ограничения
 
@@ -513,8 +502,10 @@ Dark, Light, Neon Vice, Neon Vice Light, Nord, Ocean, Sakura, Solarized Light.
   полный доступ к IPC.
 - Лимиты текста и файлов задаются клиентом и сервером; очень большие заметки
   или файлы могут быть отклонены.
-- Версия в `version.h` (4.883) и собранный `Latest/Taskas.exe` (4.884) могут
-  расходиться: номер в интерфейсе приходит из ресурса сборки.
+- Версия в `version.h` — 4.884, столько же показывает собранный
+  `Latest/Taskas.exe`: номер в интерфейсе приходит из ресурса сборки, а
+  build-номер увеличивается автоматически при каждой сборке (target
+  `BumpVersion` в `win/Taskas.vcxproj`).
 
 ## Карта кода
 
@@ -526,12 +517,12 @@ Dark, Light, Neon Vice, Neon Vice Light, Nord, Ocean, Sakura, Solarized Light.
 | `win/AppSync.*` | модель задач, сортировка, применение дельт, статус, автосохранение |
 | `win/ServerSync.*`, `win/ServerClient.*` | цикл pull/apply/push, HTTP, конфликты, ревизии |
 | `win/ServerFiles.*` | загрузка/скачивание файлов, короткие коды, ошибки |
-| `win/SqlStore.*` | SQLite: схема, миграции, загрузка/сохранение, настройки |
-| `win/NotesStore.*` | заметки и папки: id, память, сохранение |
+| `win/SqlStore.*` | SQLite: схема, загрузка/сохранение строк, тени строк, настройки, outbox |
+| `win/NotesStore.*` | заметки и папки: проверка id, память (`g_notes`), загрузка/сохранение |
 | `win/NativeNoteWindow.*` | отдельные окна заметок, Markdown-редактор, автосохранение |
-| `win/PinDialog.*`, `win/Sha256.*` | PIN, PBKDF2, SHA-256 |
+| `win/PinDialog.*`, `win/Sha256.*` | PIN: диалог, PBKDF2-HMAC-SHA256, соль |
 | `win/ThemeStore.*`, `win/Theme.*` | темы из CSS и нативные цвета |
-| `win/AppSettings.*` | пути, настройки, чтение/запись SQLite |
+| `win/AppSettings.*` | пути приложения, глобальные настройки, чтение/запись SQLite |
 | `win/ui/src/App.tsx`, `components/**`, `store/**` | интерфейс, вкладки, диалоги, состояние |
 
 ## Скриншоты

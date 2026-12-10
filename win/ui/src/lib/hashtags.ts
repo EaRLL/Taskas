@@ -1,5 +1,5 @@
-// hashtags.ts — порт FindHashtags и SplitLabels из C++, плюс
-// сборщики частот для облака тегов.
+// hashtags.ts — поиск #хештегов и @меток в тексте, плюс
+// сборщики частот для каталога меток и хештегов.
 
 export interface HashtagSpan {
     start: number;

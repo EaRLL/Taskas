@@ -58,7 +58,7 @@ class TextUtilsTest {
 
     @Test
     fun `em space and vertical tab are not delimiters`() {
-        // Раньше здесь использовался Char.isWhitespace() и тег рвался.
+        // Char.isWhitespace() здесь нельзя: он рвёт тег не там, где десктоп.
         assertEquals(listOf("#a\u2003b"), tags("#a\u2003b"))
         assertEquals(listOf("#a\u000Bb"), tags("#a\u000Bb"))
         assertEquals(listOf("#a\u00A0b"), tags("#a\u00A0b"))

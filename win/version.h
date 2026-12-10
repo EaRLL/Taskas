@@ -10,7 +10,7 @@
 #define APP_VERSION_WSTR_HELPER(x) L##x
 #define APP_VERSION_WSTR(x) APP_VERSION_WSTR_HELPER(x)
 
-// String like L"4.694" for display in C++ code.
+// String of the form L"<major>.<build>" for display in C++ code.
 #define APP_VERSION_STRING \
     APP_VERSION_WSTR(APP_VERSION_MAJOR) L"." APP_VERSION_WSTR(APP_VERSION_BUILD)
 

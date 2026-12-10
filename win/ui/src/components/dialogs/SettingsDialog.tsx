@@ -96,12 +96,11 @@ const SettingsDialog: React.FC<{onClose: () => void}>=({onClose}) => {
         setSync(p.system.sync);
         setCssFiles(p.markdown.CssFiles);
         setJsFiles(p.markdown.JsFiles);
-        // Поле JsEnabled появилось в новых сборках C++; пока его нет —
-        // считаем, что JS запрещён.
+        // Если поля JsEnabled нет в SETTINGS — считаем, что JS запрещён.
         setJsEnabled(p.markdown.JsEnabled===true);
         setThemeCurrent(p.themes.current);
         setThemeNames(p.themes.names);
-        // Сервер Taskas: секция может отсутствовать в старых сборках C++.
+        // Сервер Taskas: секция необязательна.
         setServerUrl(p.server?.url ?? '');
         setServerLogin(p.server?.login ?? '');
         setServerPassword(p.server?.password ?? '');

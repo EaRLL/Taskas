@@ -1,5 +1,5 @@
-// dates.ts — порт FormatDue и DaysBetween из C++ AppSync.cpp.
-// Считаем разницу по UTC-датам, чтобы не ловить DST.
+// dates.ts — текст срока задачи: «Просрочено», «Сегодня», «Завтра» или дата.
+// Разницу считаем по UTC-датам, чтобы не ловить DST.
 import {Task} from '../ipc/types';
 
 export interface DueText {

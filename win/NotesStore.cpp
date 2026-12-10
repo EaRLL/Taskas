@@ -54,7 +54,7 @@ std::wstring NotesStore_MakeId() {
 
 bool NotesStore_IsValidFolderId(const std::wstring& id) {
     // Тот же алфавит, что у сервера: [A-Za-z0-9_-]{1,64}. Папка не является
-    // путём на диске, но единая проверка защищает от мусора из облака.
+    // путём на диске, но единая проверка защищает от мусора из IPC и с сервера.
     if (id.empty() || id.size() > 64) return false;
     for (wchar_t c : id) {
         const bool ok = (c >= L'a' && c <= L'z') || (c >= L'A' && c <= L'Z') ||

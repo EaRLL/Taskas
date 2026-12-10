@@ -43,8 +43,8 @@ function reducer(state: NotesState,action: Action): NotesState {
     }
 }
 
-// Guard'ы проверяют только массив: id/title/modified после синхронизации с
-// С сервера Taskas могут прийти не строки — нормализуем, иначе рендер падает.
+// Guard'ы проверяют только массив: id/title/modified после синхронизации
+// с сервера Taskas могут прийти не строки — нормализуем, иначе рендер падает.
 function normalizeNotes(raw: unknown): Note[] {
     if(!Array.isArray(raw)) return [];
     const out: Note[]=[];

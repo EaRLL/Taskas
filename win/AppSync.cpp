@@ -382,7 +382,7 @@ namespace {
                 if (d.hasText) {
                     const std::wstring textTs = d.textModified.empty()
                         ? d.note.modified : d.textModified;
-                    // Не затираем более новый локальный текст старым облачным.
+                    // Не затираем более новый локальный текст старым серверным.
                     if (textTs >= it->modified || it->text.empty())
                         it->text = d.note.text;
                 }

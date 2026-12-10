@@ -37,7 +37,7 @@ extern std::wstring g_markdownJsFiles;
 // Разрешение исполнять содержимое markdown.JsFiles в UI.
 // По умолчанию false: JS-файлы — это код, он исполняется в WebView, поэтому
 // включение только явной галочкой в настройках ("markdown.JsEnabled": true).
-// C++ по-прежнему отдаёт содержимое через GET_MARKDOWN_EXTRAS, но исполняет
+// C++ отдаёт содержимое через GET_MARKDOWN_EXTRAS, но исполняет
 // его UI только при этом флаге.
 extern bool g_markdownJsEnabled;
 

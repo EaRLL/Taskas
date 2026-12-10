@@ -66,7 +66,7 @@ flowchart LR
 Все ответы API — JSON, кроме `files_get.php` (поток файла) и страниц панели.
 Ошибки имеют единый вид `{"error":{"code":"…","message":"…"}}`, а внутренние
 подробности пишутся в `error_log`, но не отдаются клиенту
-([cloud/lib/json.php:6](../cloud/lib/json.php#L6)).
+([cloud/lib/json.php](../cloud/lib/json.php)).
 
 ## Требования и развёртывание
 
@@ -74,7 +74,7 @@ flowchart LR
 
 - PHP 8.1+ (используются `readonly`-свойства и `never`).
 - MySQL 8.0, InnoDB, `utf8mb4` — схема рассчитана на эту версию
-  ([cloud/schema.sql:2](../cloud/schema.sql#L2)).
+  ([cloud/schema.sql](../cloud/schema.sql)).
 - Apache 2.4 с поддержкой `.htaccess` (или nginx с аналогичными правилами).
 - Расширения PHP: `pdo_mysql`, `json`; `mbstring` используется только как
   fallback в обработке строк, `apcu` — опционально для кэша авторизации.
@@ -95,26 +95,23 @@ flowchart LR
    администратора создают вручную: сгенерировать bcrypt-хеш
    (`php -r "echo password_hash('…', PASSWORD_BCRYPT);"`) и выполнить `INSERT`
    в `users` (`is_admin = 1`); строка `user_rev` создаётся лениво при первой
-   синхронизации. Устаревший ключ
-   `ADMIN_PASSWORD_HASH` в `config.php` больше не используется
-   ([cloud/lib/db.php:39](../cloud/lib/db.php#L39)). Дальше пользователей
-   создаёт администратор в панели.
+   синхронизации. Дальше пользователей создаёт администратор в панели
+   ([cloud/panel/users.php](../cloud/panel/users.php)).
 7. Настроить cron для `tools/maintenance.php` (retention и уборка мусора).
 8. В клиентах указать адрес сервера, логин и пароль.
 
 **Проверка доступности.** `GET /api/ping.php` не требует авторизации, не
 обращается к БД и возвращает версию API и время сервера
-([cloud/api/ping.php:6](../cloud/api/ping.php#L6)).
+([cloud/api/ping.php](../cloud/api/ping.php)).
 
 ## Конфигурация
 
-`config.php` возвращает массив. Секреты (пароль БД, хеш администратора) в
-документе не приводятся; ниже — только имена и смысл ключей.
+`config.php` возвращает массив. Секреты (пароль БД) в документе не приводятся;
+ниже — только имена и смысл ключей.
 
 | Ключ | Смысл |
 | --- | --- |
 | `DB_HOST`, `DB_PORT`, `DB_NAME`, `DB_USER`, `DB_PASS` | подключение к MySQL |
-| `ADMIN_PASSWORD_HASH` | устаревший ключ: код его игнорирует, вход в панель идёт через `users.pass_hash` |
 | `FILES_DIR` | абсолютный путь к файловому хранилищу (может быть вне web-root) |
 | `MAX_FILE_SIZE` | максимальный размер одного файла, байт (пример — 64 МиБ) |
 | `USER_QUOTA` | суммарная квота файлов пользователя, байт (пример — 1 ГиБ) |
@@ -123,7 +120,7 @@ flowchart LR
 | `TOMBSTONE_RETENTION_DAYS` | срок хранения надгробий удалённых записей (пример — 90 дней; 0 — бессрочно) |
 
 `config.php` закрыт правилами `.htaccess` от прямого скачивания
-([cloud/.htaccess:9](../cloud/.htaccess#L9)). Файл не должен быть доступен как
+([cloud/.htaccess](../cloud/.htaccess)). Файл не должен быть доступен как
 PHP-точка входа.
 
 ## HTTP API
@@ -144,7 +141,7 @@ PHP-точка входа.
 `login.php` принимает `{"login":"…","password":"…"}` и возвращает
 `{"ok":true,"user_id":N,"login":"…"}`; при ошибке — `401 invalid_credentials`
 с задержкой 250 мс, чтобы затруднить перебор
-([cloud/api/login.php:6](../cloud/api/login.php#L6)).
+([cloud/api/login.php](../cloud/api/login.php)).
 
 ## Схема базы данных
 
@@ -163,7 +160,7 @@ PHP-точка входа.
 | `files` | `user_id`, `id`, `name`, `mime`, `size`, `sha256`, `short_code`, `created_at`, `updated_at`, `deleted`, `rev` | метаданные файлов; содержимое — на диске |
 
 Схема подробно описана в
-[cloud/schema.sql:13](../cloud/schema.sql#L13). Особенности:
+[cloud/schema.sql](../cloud/schema.sql). Особенности:
 
 - **Ревизии.** `user_rev.next_rev` — единый монотонный счётчик пользователя.
   Каждое изменение любой сущности получает новую ревизию; клиент получает
@@ -171,10 +168,17 @@ PHP-точка входа.
 - **Надгробия.** Удаление — это `deleted = 1` и новая ревизия, а не физическое
   удаление. Надгробия живут `TOMBSTONE_RETENTION_DAYS`, затем удаляются
   физически, а `user_rev.prune_before` поднимается как водяной знак
-  ([cloud/lib/retention.php:9](../cloud/lib/retention.php#L9)).
+  ([cloud/lib/retention.php](../cloud/lib/retention.php)).
 - **Короткий код.** `files.short_code` — 4 цифры, уникальные среди живых файлов
-  одного пользователя; ведущие нули значимы. Для старых строк код может быть
-  `NULL` и назначается лениво или командой `--backfill-codes`.
+  одного пользователя; ведущие нули значимы. Код назначает только сервер и
+  только в трёх случаях: новая строка в `files_commit` — прямой вызов
+  `short_code_generate`; применённые из sync push файловые записи — тоже
+  `short_code_generate` (валидный код существующей строки сохраняется); а на
+  ветках дедупликации `files_prepare`/`files_commit` — `short_code_ensure`,
+  который возвращает уже выданный код, а при `NULL` назначает новый с новой
+  ревизией, чтобы код доехал до клиентов через sync. Назначения «при первом
+  обращении» нет: обычный pull без push-изменений файлов и запросы по коду
+  (`files_get`) коды не выдают.
 - **Файлы на диске.** Имя blob'а — `sha256`; метаданные и содержимое разделены,
   поэтому дедупликация и сборка мусора работают независимо от строки файла.
 
@@ -185,10 +189,10 @@ PHP-точка входа.
 `password_verify()` против bcrypt-хеша `users.pass_hash`. Для выравнивания
 времени ответа при несуществующем логине проверяется фиктивный хеш, а результат
 авторизации может кэшироваться в APCu на минуту
-([cloud/lib/auth.php:6](../cloud/lib/auth.php#L6)).
+([cloud/lib/auth.php](../cloud/lib/auth.php)).
 HTTPS обязателен: Basic-пароль иначе уходит открытым текстом. При отсутствии
 учётных данных сервер отвечает `401` с `WWW-Authenticate: Basic realm="Taskas
-API", charset="UTF-8"` ([cloud/lib/auth.php:140](../cloud/lib/auth.php#L140)).
+API", charset="UTF-8"` ([cloud/lib/auth.php](../cloud/lib/auth.php)).
 
 **Панель.** Отдельная сессия `taskas_panel`:
 
@@ -196,19 +200,19 @@ API", charset="UTF-8"` ([cloud/lib/auth.php:140](../cloud/lib/auth.php#L140)).
 - strict mode сессий, idle-timeout 30 минут;
 - CSRF-токен для всех POST-форм;
 - троттлинг: 5 неудачных попыток за 15 минут → блокировка на 15 минут
-  ([cloud/panel/layout.php:25](../cloud/panel/layout.php#L25),
-  [cloud/panel/login.php:35](../cloud/panel/login.php#L35));
+  ([cloud/panel/layout.php](../cloud/panel/layout.php),
+  [cloud/panel/login.php](../cloud/panel/login.php));
 - пароль — от 6 до 72 байт, хранится bcrypt-хешем
-  ([cloud/panel/users.php:24](../cloud/panel/users.php#L24)).
+  ([cloud/panel/users.php](../cloud/panel/users.php)).
 
 **login.php.** Нужен клиентам для кнопки «Проверить подключение». Принимает
 логин/пароль, отвечает `user_id` и `login`; для самих запросов синхронизации и
-файлов используется Basic ([cloud/api/login.php:6](../cloud/api/login.php#L6)).
+файлов используется Basic ([cloud/api/login.php](../cloud/api/login.php)).
 
 ## Протокол синхронизации
 
 Основной эндпоинт — `POST /api/sync.php`. Формат запроса и ответа описан в
-шапке файла ([cloud/api/sync.php:6](../cloud/api/sync.php#L6)):
+шапке файла ([cloud/api/sync.php](../cloud/api/sync.php)):
 
 ```json
 // запрос
@@ -255,7 +259,7 @@ API", charset="UTF-8"` ([cloud/lib/auth.php:140](../cloud/lib/auth.php#L140)).
 
 1. В одной транзакции блокируется строка `user_rev` (`SELECT … FOR UPDATE`) —
    изменения одного пользователя сериализуются
-   ([cloud/lib/rev.php:24](../cloud/lib/rev.php#L24)).
+   ([cloud/lib/rev.php](../cloud/lib/rev.php)).
 2. Push-элементы проверяются на валидность и конфликты.
 3. Для прошедших проверку выделяются ревизии и выполняются upsert'ы.
 4. Клиенту отдаются все строки в окне `(base_rev; windowEnd]`, а также
@@ -267,7 +271,7 @@ API", charset="UTF-8"` ([cloud/lib/auth.php:140](../cloud/lib/auth.php#L140)).
 применяется и попадает в `conflicts` с причиной `server_newer`; клиент решает,
 что делать (обычно оставляет серверную версию, а свою правку отправляет
 повторно). При равенстве времени и содержимого запись считается идемпотентной и
-не двигает ревизию ([cloud/api/sync.php:388](../cloud/api/sync.php#L388)).
+не двигает ревизию ([cloud/api/sync.php](../cloud/api/sync.php)).
 
 **Лимиты одного запроса.**
 
@@ -282,7 +286,7 @@ API", charset="UTF-8"` ([cloud/lib/auth.php:140](../cloud/lib/auth.php#L140)).
 | ревизий за один pull | 500 |
 
 Константы объявлены в начале `sync.php`
-([cloud/api/sync.php:34](../cloud/api/sync.php#L34)). Валидация не пропускает
+([cloud/api/sync.php](../cloud/api/sync.php)). Валидация не пропускает
 некорректные id, даты, размеры и типы; такие элементы попадают в `conflicts`,
 а не роняют весь запрос.
 
@@ -299,7 +303,7 @@ API", charset="UTF-8"` ([cloud/lib/auth.php:140](../cloud/lib/auth.php#L140)).
 пользователя уже есть живой файл с таким хэшем, сервер отвечает
 `{"ok":true,"dedup":true,"code":"0427"}` — содержимое повторно не передаётся.
 Иначе создаётся `upload_id`, возвращаются `chunk_size` (4 МиБ) и
-`next_offset` ([cloud/api/files_prepare.php:6](../cloud/api/files_prepare.php#L6)).
+`next_offset` ([cloud/api/files_prepare.php](../cloud/api/files_prepare.php)).
 Проверяются формат SHA-256, размер (`MAX_FILE_SIZE`), квота и лимит временных
 загрузок.
 
@@ -307,38 +311,38 @@ API", charset="UTF-8"` ([cloud/lib/auth.php:140](../cloud/lib/auth.php#L140)).
 `offset`, `chunk`/`data`) или сырым телом с заголовками `X-Upload-Id` и
 `X-Upload-Offset`. Чанки идут строго последовательно: смещение должно совпадать
 с текущим размером; иначе `offset_mismatch`. Ответ — сколько байт принято и
-новый суммарный размер ([cloud/api/files_chunk.php:6](../cloud/api/files_chunk.php#L6)).
+новый суммарный размер ([cloud/api/files_chunk.php](../cloud/api/files_chunk.php)).
 
 **`files_commit.php`.** Проверяет фактический размер и SHA-256, переносит
 содержимое в `files/<sha256>`, вставляет/обновляет строку `files` с новой
 ревизией и выдаёт 4-значный `short_code`, уникальный среди живых файлов
 пользователя. Ответ: `{"ok":true,"code":"0427","rev":N,"dedup":bool}`
-([cloud/api/files_commit.php:6](../cloud/api/files_commit.php#L6)).
+([cloud/api/files_commit.php](../cloud/api/files_commit.php)).
 Если за время загрузки тот же файл уже был зафиксирован, срабатывает
 дедупликация.
 
 **`files_get.php`.** Единственный параметр — `code` (4 цифры, ведущие нули
-значимы). 32-hex `id` больше не поддерживается. Код уникален внутри
-пользователя, поэтому чужой или несуществующий код одинаково даёт 404.
+значимы). Код уникален внутри пользователя, поэтому чужой или несуществующий
+код одинаково даёт 404.
 Эндпоинт поддерживает `Range` (один диапазон), `ETag`/`If-None-Match` и `HEAD`,
 отдаёт файл потоком и не раскрывает внутренние пути
-([cloud/api/files_get.php:6](../cloud/api/files_get.php#L6)).
+([cloud/api/files_get.php](../cloud/api/files_get.php)).
 
 **`files_delete.php`.** Принимает `{"code":"0427"}`, помечает файл удалённым
 (`deleted = 1`) с новой ревизией. Повторное удаление идемпотентно. Содержимое
 сразу не удаляется: blob может использоваться другими строками (дедупликация),
 поэтому освобождение выполняет GC
-([cloud/api/files_delete.php:6](../cloud/api/files_delete.php#L6)).
+([cloud/api/files_delete.php](../cloud/api/files_delete.php)).
 
 **Квоты и retention.**
 
 - `MAX_FILE_SIZE` — максимум на файл, `USER_QUOTA` — суммарная квота
   пользователя; проверяются при подготовке и приёме чанков
-  ([cloud/lib/files.php:609](../cloud/lib/files.php#L609)).
+  ([cloud/lib/files.php](../cloud/lib/files.php)).
 - `FILE_RETENTION_DAYS` — срок жизни файла по `updated_at` (последнее
   использование; повторная загрузка/дедуп продлевает его). Раз в сутки
   `maintenance.php` удаляет истёкшие строки и blob'ы, после чего код может быть
-  выдан другому файлу ([cloud/lib/files.php:278](../cloud/lib/files.php#L278)).
+  выдан другому файлу ([cloud/lib/files.php](../cloud/lib/files.php)).
 - `UPLOAD_TMP_MAX_BYTES` ограничивает общий объём незавершённых загрузок, чтобы
   оборванные сессии не заняли диск.
 - `short_code_generate` перебирает свободные коды; если свободных нет,
@@ -366,28 +370,28 @@ API", charset="UTF-8"` ([cloud/lib/auth.php:140](../cloud/lib/auth.php#L140)).
 - Пароли пользователей хранятся только как bcrypt-хеши; панель не показывает
   существующий пароль.
 - Сессия истекает после 30 минут бездействия; cookie `HttpOnly`, `SameSite=Lax`,
-  `Secure` при HTTPS ([cloud/panel/layout.php:49](../cloud/panel/layout.php#L49)).
+  `Secure` при HTTPS ([cloud/panel/layout.php](../cloud/panel/layout.php)).
 - Администратор определяется флагом `users.is_admin`; обычный пользователь не
   попадает в раздел пользователей.
 - Скачивание из панели отличается от API: авторизация — сессия, а не Basic;
   отдаются только файлы текущего пользователя; удалённые файлы недоступны
-  ([cloud/panel/download.php:6](../cloud/panel/download.php#L6)).
+  ([cloud/panel/download.php](../cloud/panel/download.php)).
 - Кабинет считает активные и выполненные задачи, количество заметок и файлов,
   ревизию и дату последней активности
-  ([cloud/panel/index.php:36](../cloud/panel/index.php#L36)).
+  ([cloud/panel/index.php](../cloud/panel/index.php)).
 
 ## Безопасность
 
 - **Закрытые каталоги.** `.htaccess` запрещает листинг, прямой доступ к
   `config.php`, `schema.sql`, `*.sql`, `*.part`, `*.log`, отладочным и тестовым
   PHP-файлам; каталоги `lib/`, `files/` и `tools/` целиком отдают 403 снаружи
-  ([cloud/.htaccess:1](../cloud/.htaccess#L1)). На nginx аналогичные правила
+  ([cloud/.htaccess](../cloud/.htaccess)). На nginx аналогичные правила
   настраиваются в конфигурации сервера.
 - **Ошибки PHP.** `display_errors` выключен, подробности пишутся в `error_log`;
   клиенту уходит только код и общее сообщение
-  ([cloud/lib/json.php:6](../cloud/lib/json.php#L6)).
+  ([cloud/lib/json.php](../cloud/lib/json.php)).
 - **Заголовки.** `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`,
-  `Referrer-Policy: same-origin` ([cloud/.htaccess:64](../cloud/.htaccess#L64)).
+  `Referrer-Policy: same-origin` ([cloud/.htaccess](../cloud/.htaccess)).
 - **Basic-авторизация.** Пароль передаётся в заголовке; без HTTPS он
   компрометируется. Пароли в БД — bcrypt; для сравнения времени используется
   фиктивный хеш.
@@ -402,17 +406,23 @@ API", charset="UTF-8"` ([cloud/lib/auth.php:140](../cloud/lib/auth.php#L140)).
 ## Эксплуатация и обслуживание
 
 **`tools/maintenance.php`** запускается по cron и делает следующее
-([cloud/tools/maintenance.php:6](../cloud/tools/maintenance.php#L6)):
+([cloud/tools/maintenance.php](../cloud/tools/maintenance.php)):
 
 1. удаляет брошенные незавершённые загрузки (`files/tmp/*.part`, `*.json`) по
    TTL (по умолчанию 24 часа);
-2. удаляет blob'ы, на которые больше нет ссылок в БД;
-3. применяет retention файлов и надгробий;
-4. может назначить короткие коды старым живым файлам (`--backfill-codes`).
+2. удаляет blob'ы, на которые нет ссылок в БД;
+3. применяет retention файлов и надгробий.
 
-Параметры: `--ttl=SECONDS`, `--limit=N`, `--dry-run`, `--retention-days=N`,
-`--tombstone-days=N`, `--backfill-codes`, `--help`. Для проверки перед
-удалением используйте `--dry-run`. Пример cron:
+Короткие коды файлов обслуживание не трогает и не назначает. Код появляется
+только по ходу API: новый commit получает его напрямую через
+`short_code_generate`; на ветках дедупликации `files_prepare`/`files_commit`
+вызывается `short_code_ensure` (возвращает существующий код, а при `NULL`
+назначает новый с новой ревизией); применённые из sync push файловые записи
+тоже получают код через `short_code_generate`. Отдельной CLI-команды для
+назначения кодов нет. Параметры:
+`--ttl=SECONDS`, `--limit=N`, `--dry-run`, `--retention-days=N`,
+`--tombstone-days=N`, `--help`. Для проверки перед удалением используйте
+`--dry-run`. Пример cron:
 
 ```cron
 17 4 * * * deploy /usr/bin/php /var/www/taskas/cloud/tools/maintenance.php >> /var/log/taskas-maintenance.log 2>&1
@@ -427,9 +437,9 @@ API", charset="UTF-8"` ([cloud/lib/auth.php:140](../cloud/lib/auth.php#L140)).
 - Проверять свободное место: незавершённые загрузки и blob'ы занимают диск.
 
 **Обновление схемы.** `schema.sql` использует `CREATE TABLE IF NOT EXISTS`, но
-изменения существующих таблиц (новые колонки) нужно применять отдельными
-миграциями; в репозитории отдельных миграций для Taskas нет, поэтому при
-обновлении сверяйте схему вручную.
+изменения существующих таблиц (новые колонки) скрипт не применяет: отдельных
+скриптов обновления схемы в репозитории нет, поэтому при обновлении сверяйте
+схему вручную.
 
 ## Ограничения
 

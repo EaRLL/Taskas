@@ -26,7 +26,7 @@ function applyThemeCss(css: string|undefined): boolean {
     return true;
 }
 
-// Fallback для старых C++ без поля css: цвета приходят как RRGGBB.
+// Fallback, если SETTINGS без поля css: цвета приходят как RRGGBB.
 function applyColors(colors: CssVarColors) {
     const root=document.documentElement;
     for(const [cssVar,hex] of Object.entries(colors)) {

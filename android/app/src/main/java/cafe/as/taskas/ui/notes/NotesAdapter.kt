@@ -39,7 +39,7 @@ class NotesAdapter(
 
         fun bind(note: Note) {
             tvTitle.text = note.title.ifEmpty { "Без названия" }
-            // v3: текст приходит прямо в notes.json.
+            // Текст заметки приходит вместе с метаданными из SQLite.
             val text = note.text
             tvPreview.text = text.take(120).replace('\n', ' ')
             tvPreview.visibility = if (text.isBlank()) View.GONE else View.VISIBLE

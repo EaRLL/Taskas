@@ -68,7 +68,7 @@ function reducer(state: TasksState,action: Action): TasksState {
 // ---- Нормализация задач из IPC ----
 // Guard'ы isTASKS проверяют только Array.isArray(tasks): после синхронизации
 // с сервера Taskas в text/extra* теоретически может прийти не-строка, а данные
-// с диска (tasks_local.json) вообще не валидируются. Без нормализации
+// из локального хранилища вообще не валидируются. Без нормализации
 // такой объект роняет рендер всего дерева (нет ErrorBoundary — пустое окно).
 function asString(v: unknown): string {
     return typeof v==='string'? v:(v===null||v===undefined? '':String(v));

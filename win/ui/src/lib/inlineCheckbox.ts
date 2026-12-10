@@ -1,12 +1,11 @@
-// inlineCheckbox.ts — порт ParseInlineCheckboxAt и ToggleInlineCheckbox
-// из C++ TaskRowRenderer.cpp.
+// inlineCheckbox.ts — inline-чекбоксы в тексте задачи: разбор и переключение.
 
 export interface ParsedInlineCheckbox {
     checked: boolean;
     prefixLen: number; // 4: "[ ] " или "[X] "
 }
 
-// Space-like символы (порт IsSpaceLike):
+// Space-like символы:
 //  ' ', '\t', неразрывный, тонкий, em-space и т.п.
 function isSpaceLike(c: string): boolean {
     switch(c) {

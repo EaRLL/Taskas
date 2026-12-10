@@ -1,4 +1,4 @@
-// calendar.ts — утилиты календаря, порт CalendarViews.cpp / CalendarPanel.cpp.
+// calendar.ts — утилиты календаря: дни в месяце и день недели.
 // month: 1..12, day: 1..31, year: >= 1900.
 
 export interface YMD {
@@ -16,14 +16,14 @@ export function isLeapYear(y: number): boolean {
     return (y%4===0&&y%100!==0)||y%400===0;
 }
 
-// Порт DaysInMonth из CalendarViews.cpp.
+// Дни в месяце с учётом високосного года.
 export function daysInMonth(m: number,y: number): number {
     const days=[31,28,31,30,31,30,31,31,30,31,30,31];
     if(m===2&&isLeapYear(y)) return 29;
     return days[m-1]??31;
 }
 
-// Порт DayOfWeek: 0 = Пн, 6 = Вс (Зеллер).
+// День недели: 0 = Пн, 6 = Вс (формула Зеллера).
 export function dayOfWeek(d: number,m: number,y: number): number {
     const t=[0,3,2,5,0,3,5,1,4,6,2,4];
     if(m<3) y-=1;

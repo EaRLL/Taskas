@@ -45,7 +45,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * Обмен файлами — только через собственный сервер Taskas, **всегда по
- * 4-значному коду** (внешнее облако удалено).
+ * 4-значному коду**.
  *
  * Режим берётся из `settings.system.sync`: `2` — сервер Taskas
  * (prepare → чанки по 4 МиБ → commit, QR = 4-значный код + MD5; скачивание

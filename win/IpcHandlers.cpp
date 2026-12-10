@@ -816,7 +816,7 @@ namespace Ipc {
         j["payload"]["ok"] = ok;
         // opId — историческое имя поля, значение — 4-значный код файла.
         j["payload"]["opId"] = W2U8(opId);
-        // md5 — хеш строки имени (имя файла на Диске), НЕ содержимого.
+        // md5 — хеш строки имени (имя файла на сервере), НЕ содержимого.
         j["payload"]["md5"] = W2U8(md5);
         // contentMd5 — контрольная сумма содержимого (для QR/проверки).
         j["payload"]["contentMd5"] = W2U8(contentMd5);
@@ -1091,8 +1091,8 @@ namespace Ipc {
             }
             if (incoming.text.size() > 65536) incoming.text = incoming.text.substr(0, 65536);
             // Отметка времени изменения: нужна для per-item слияния задач.
-            // NotesStore_MakeId даёт миллисекунды — точнее, чем время файла
-            // с секундным разрешением.
+            // NotesStore_MakeId даёт миллисекунды — точнее, чем секундное
+            // разрешение, и одинаково на всех устройствах.
             incoming.modified = NotesStore_MakeId();
             bool found = false;
             for (auto& t : g_tasks) {
@@ -1115,7 +1115,7 @@ namespace Ipc {
             std::wstring id = U82W(j["payload"].value("id", std::string{}));
             if (id.empty()) { ReplyError("DELETE_TASK: empty id"); return; }
             // Ставим надгробие, чтобы удаление доехало до других устройств
-            // и задача не «воскресла» из старой копии в облаке.
+            // и задача не «воскресла» из старой копии на сервере.
             bool removed = MarkTaskDeleted(id);
             if (removed) {
                 SortTasks();
@@ -1621,7 +1621,7 @@ namespace Ipc {
                 return;
             }
             // Принимаем ТОЛЬКО 4-значный код (с нормализацией ведущих
-            // нулей: "427" -> "0427"); 32-hex ID больше не поддерживается.
+            // нулей: "427" -> "0427"); 32-hex ID не используется.
             {
                 const std::wstring code = ServerFiles::NormalizeFileCode(opId);
                 if (code.empty()) {

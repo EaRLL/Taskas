@@ -63,7 +63,7 @@ bool NotesStore_SaveLocalRaw(const std::vector<Note>& notes,
     const std::vector<Tombstone>& deletedFolders,
     const std::wstring& ts);
 
-// Текст заметки хранится в памяти (g_notes), отдельного файлового I/O нет.
+// Текст заметки хранится в памяти (g_notes) и уходит в БД через SaveNotes.
 // Get — вернуть text из g_notes (true, если заметка найдена);
 // Set — обновить text и modified в g_notes.
 bool NotesStore_GetLocalText(const std::wstring& id, std::wstring& outText);

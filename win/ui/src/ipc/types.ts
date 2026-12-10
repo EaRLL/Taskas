@@ -78,13 +78,12 @@ export interface SettingsPayload {
         JsFiles: string;
         /**
          * Явное разрешение исполнять пользовательский JS из файлов.
-         * Приходит из настроек (C++); до появления поля в сборке C++
-         * считаем false — скрипты не исполняются.
+         * Приходит из настроек (C++); если поля нет — считаем false,
+         * скрипты не исполняются.
          */
         JsEnabled?: boolean;
     };
-    // Собственный сервер Taskas. Секция необязательна — совместимость со
-    // старыми сборками C++, где её ещё нет.
+    // Собственный сервер Taskas. Секция необязательна.
     server?: {url: string; login: string; password: string};
     themes: {current: string; names: string[]};
     colors: ThemeColors;
@@ -112,10 +111,10 @@ export interface UploadDonePayload {
     ok: boolean; opId: string; md5: string; remoteName: string;
     originalName: string; error: string;
     /**
-     * MD5 СОДЕРЖИМОГО файла (C++ ComputeMd5). Пишется в <opId>.json и
-     * проверяется при скачивании. Может отсутствовать, если C++ не смог
-     * посчитать сумму (тогда проверка целостности пропускается).
-     * Поле `md5` — хеш ИМЕНИ файла на Диске, не содержимого.
+     * MD5 СОДЕРЖИМОГО файла (C++ ComputeMd5). Приходит вместе с результатом
+     * загрузки и используется в QR-коде. Может отсутствовать, если C++ не
+     * смог посчитать сумму (тогда проверка целостности пропускается).
+     * Поле `md5` — хеш ИМЕНИ файла (MD5 от remoteName), не содержимого.
      */
     contentMd5?: string;
     /** Машинный код ошибки сервера (`codes_exhausted`, `quota_exceeded`...). */
@@ -129,7 +128,7 @@ export interface DownloadDonePayload {
     canceled?: boolean;
     /**
      * Подтверждена ли целостность скачанного файла.
-     * undefined — поле ещё не пришло (старый C++): статус «не проверено»,
+     * undefined — поле не пришло: статус «не проверено»,
      * проверку НЕ обещаем.
      */
     checksumVerified?: boolean;

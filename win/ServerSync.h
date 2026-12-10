@@ -5,11 +5,12 @@
 //   потоке → push накопленных dirty-сущностей → применение ответа.
 //
 // ПОТОКИ: Pull/Push — сетевые, вызываются из фонового потока и НЕ трогают
-// g_tasks/g_notes. Dirty-наборы и lastRev защищены мьютексом. Применение
+// g_tasks/g_notes. Dirty-наборы и base_rev защищены мьютексом. Применение
 // локального состояния — только на главном потоке (AppSync.cpp).
 //
 // dirty-наборы дублируются в таблицу outbox (SQLite): пометки переживают
-// перезапуск, поэтому первый синк процесса больше не отправляет всё заново.
+// перезапуск, поэтому первый синк процесса отправляет только накопленные
+// изменения.
 //
 // Форматы времени:
 //   клиент ("YYYY_MM_DD_HH_MM_SS[_mmm]", локальное время)
@@ -107,7 +108,7 @@ namespace ServerSync {
     };
 
     // Отправить изменения (полные объекты по id) и собрать ответ.
-    // outRev — ревизия, до которой клиент теперь синхронизирован.
+    // outRev — ревизия, до которой клиент синхронизирован после push.
     bool Push(const taskas_server::Config& cfg, const DirtySets& dirty,
         const std::vector<Task>& tasks, const std::vector<Tombstone>& delTasks,
         const std::vector<Note>& notes, const std::vector<Tombstone>& delNotes,

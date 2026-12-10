@@ -36,8 +36,7 @@ function app_config(): array
         'DB_NAME' => 'taskas',
         'DB_USER' => 'taskas',
         'DB_PASS' => '',
-        // ADMIN_PASSWORD_HASH больше не используется: вход в /panel/ идёт по
-        // логину/паролю пользователя приложения (users.pass_hash + users.is_admin).
+        // Корневой каталог файлового хранилища: blob'ы и незавершённые загрузки.
         'FILES_DIR' => dirname(__DIR__) . '/files',
         'MAX_FILE_SIZE' => 64 * 1024 * 1024,
         'USER_QUOTA' => 1024 * 1024 * 1024,

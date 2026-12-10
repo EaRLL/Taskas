@@ -233,7 +233,9 @@ class PinActivity : AppCompatActivity() {
                     }
                     clear()
                 }
-                // Тихая проверка: просто ждём следующую цифру.
+                // explicit=false — возможность PinVerifier для проверок без
+                // учёта попытки; экран её не использует (и «✓», и
+                // автоотправка по длине передают explicit=true).
             }
 
             is PinVerifier.Result.Locked -> {

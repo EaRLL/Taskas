@@ -731,7 +731,7 @@ DownloadResult DownloadById(const taskas_server::Config& cfg,
     std::atomic<bool>* cancelFlag)
 {
     DownloadResult r;
-    // Файл адресуется ТОЛЬКО 4-значным кодом (32-hex ID убран).
+    // Файл адресуется ТОЛЬКО 4-значным кодом (32-hex ID не используется).
     const std::wstring key = NormalizeFileCode(code);
     if (key.empty()) {
         r.error = L"Укажите 4-значный код файла (например, 0427)";

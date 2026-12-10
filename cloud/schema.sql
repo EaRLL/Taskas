@@ -115,7 +115,7 @@ CREATE TABLE IF NOT EXISTS note_texts (
 -- ---------- Файлы (метаданные; содержимое — на диске, files/<sha256>) ----------
 -- short_code — короткий 4-значный код файла для UI («Обмен»): уникален среди
 -- ЖИВЫХ (deleted = 0) файлов одного пользователя, ведущие нули значимы.
--- NULL допустим (строки до миграции; код назначается лениво на commit/dedup/sync).
+-- NULL допустим: код назначается лениво при commit/dedup/sync.
 CREATE TABLE IF NOT EXISTS files (
     user_id     INT UNSIGNED    NOT NULL,
     id          VARCHAR(64)     NOT NULL,

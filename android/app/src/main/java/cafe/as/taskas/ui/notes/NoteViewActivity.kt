@@ -2,6 +2,7 @@ package cafe.`as`.taskas.ui.notes
 
 import android.content.Intent
 import android.os.Bundle
+import android.view.WindowManager
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import android.webkit.WebView
@@ -10,8 +11,9 @@ import android.widget.ImageButton
 import android.widget.TextView
 import androidx.appcompat.app.AppCompatActivity
 import cafe.`as`.taskas.R
-import cafe.`as`.taskas.ui.main.Session
+import cafe.`as`.taskas.data.local.LoadResult
 import cafe.`as`.taskas.data.local.NotesStore
+import cafe.`as`.taskas.ui.main.Session
 import com.vladsch.flexmark.ext.footnotes.FootnoteExtension
 import com.vladsch.flexmark.ext.gfm.tasklist.TaskListExtension
 import com.vladsch.flexmark.ext.tables.TablesExtension
@@ -25,9 +27,12 @@ class NoteViewActivity : AppCompatActivity() {
     private var noteTitle: String = ""
     private lateinit var tvTitle: TextView
     private lateinit var webView: WebView
+    private var guardPassed = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // Не показывать текст заметки в Recents/скриншотах.
+        window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         setContentView(R.layout.activity_note_view)
 
         noteId = intent.getStringExtra("note_id") ?: run { finish(); return }
@@ -35,7 +40,6 @@ class NoteViewActivity : AppCompatActivity() {
 
         tvTitle = findViewById(R.id.tvNoteViewTitle)
         webView = findViewById(R.id.webView)
-        tvTitle.text = noteTitle
         findViewById<ImageButton>(R.id.btnNoteViewBack).setOnClickListener { finish() }
         findViewById<TextView>(R.id.btnNoteViewEdit).setOnClickListener {
             startActivity(
@@ -43,17 +47,30 @@ class NoteViewActivity : AppCompatActivity() {
                     .putExtra("note_id", noteId)
             )
         }
+        // Содержимое рендерится только после PIN-guard в onStart/onResume.
+    }
+
+    override fun onStart() {
+        super.onStart()
+        if (!Session.ensureUnlocked(this)) return
+        guardPassed = true
         render()
     }
 
     override fun onResume() {
         super.onResume()
-        // После возврата из редактора показывает свежий текст.
-        render()
+        // После возврата из редактора показывает свежий текст; но только если
+        // PIN-guard уже пройден (иначе onStart уже увёл на PIN).
+        if (guardPassed && Session.isUnlocked()) render()
     }
 
     private fun render() {
-        val note = NotesStore.load(this).notes.firstOrNull { it.id == noteId }
+        val loaded = NotesStore.loadResult(this)
+        if (loaded is LoadResult.Failure) {
+            showStorageError()
+            return
+        }
+        val note = (loaded as LoadResult.Success).value.notes.firstOrNull { it.id == noteId }
         val title = note?.title?.ifBlank { noteTitle } ?: noteTitle
         tvTitle.text = title
         val md = note?.text ?: NotesStore.readText(this, noteId)
@@ -98,9 +115,21 @@ class NoteViewActivity : AppCompatActivity() {
         webView.loadDataWithBaseURL(null, fullHtml, "text/html", "UTF-8", null)
     }
 
-    override fun onStart() {
-        super.onStart()
-        Session.ensureUnlocked(this)
+    /** Ошибка чтения — явное состояние, а не пустая заметка. */
+    private fun showStorageError() {
+        tvTitle.text = "Ошибка чтения заметки"
+        findViewById<TextView>(R.id.btnNoteViewEdit).isEnabled = false
+        webView.settings.javaScriptEnabled = false
+        webView.loadDataWithBaseURL(
+            null,
+            buildHtmlPage(
+                "<p>Не удалось прочитать заметку из локального хранилища.</p>" +
+                    "<p>Данные не изменены; попробуйте открыть заметку ещё раз.</p>"
+            ),
+            "text/html",
+            "UTF-8",
+            null
+        )
     }
 
     override fun onStop() {

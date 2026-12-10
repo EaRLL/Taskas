@@ -36,6 +36,9 @@ json_endpoint('POST', static function (): void {
 
     $meta = upload_meta_read($uploadId);
     upload_require_owner($meta, $userId);
+    // Ошибки чанка (payload/offset и т.п.) не должны удалять загрузку:
+    // снимаем аварийную пометку, поставленную upload_meta_read().
+    upload_abort_guard_keep($uploadId);
 
     // Данные чанка: сначала multipart-файл, иначе raw body.
     $data = null;

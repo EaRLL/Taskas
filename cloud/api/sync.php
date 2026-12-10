@@ -19,6 +19,11 @@ declare(strict_types=1);
  *     (обычно head; меньше head — если ответ порезан окном и has_more=true).
  *
  * Fast-path: changes пустые и base_rev === head → пустой ответ без выборок.
+ * Reset: если base_rev < prune_before (клиент отстал больше срока хранения
+ * надгробий) или base_rev > head (сервер откатился), push НЕ применяется,
+ * ревизии не выделяются; ответ содержит reset_required=true, и клиент
+ * перезагружает данные целиком. Pull-окно при этом отдаётся как обычно
+ * (has_more), поэтому полная загрузка с base_rev=0 работает и после reset.
  * Конфликты: если серверная updated_at строго новее присланной — элемент
  * не применяется и попадает в conflicts с причиной server_newer.
  * Вся работа — в одной короткой транзакции; счётчик блокируется FOR UPDATE.
@@ -159,6 +164,14 @@ function sync_run(PDO $pdo, int $userId, int $baseRev, array $push): array
     // сообщаем reset_required, чтобы он перезагрузил данные, а не «воскресил» их.
     $pruneBefore = rev_prune_before($pdo, $userId);
 
+    // Reset-проверка ДО обработки push: если клиент отстал ниже водяного знака
+    // (в локальном состоянии есть уже физически удалённое) или его base_rev
+    // впереди сервера (откат БД), push применять нельзя — изменения не пишем и
+    // ревизии не выделяем. Pull при этом отдаём как обычно: по флагу
+    // reset_required клиент сбрасывает состояние и перезагружается с
+    // base_rev=0, а страницы полной загрузки (has_more) продолжают работать.
+    $resetRequired = $baseRev < $pruneBefore || $baseRev > $headBefore;
+
     $pushEmpty = true;
     foreach ($push as $items) {
         if ($items !== []) {
@@ -167,15 +180,15 @@ function sync_run(PDO $pdo, int $userId, int $baseRev, array $push): array
         }
     }
 
-    // Fast-path: делать нечего — ни выгрузки, ни записи.
-    if ($pushEmpty && $baseRev === $headBefore) {
+    // Fast-path: делать нечего — ни выгрузки, ни записи (и reset не требуется).
+    if (!$resetRequired && $pushEmpty && $baseRev === $headBefore) {
         return [
             'rev' => $headBefore,
             'up_to_date' => true,
             'changes' => new stdClass(),
             'conflicts' => [],
             'has_more' => false,
-            'reset_required' => $baseRev < $pruneBefore,
+            'reset_required' => false,
             'applied' => [
                 'tasks' => 0, 'note_folders' => 0, 'notes' => 0,
                 'note_texts' => 0, 'files' => 0,
@@ -185,15 +198,24 @@ function sync_run(PDO $pdo, int $userId, int $baseRev, array $push): array
     }
 
     // 1. Проверка push-элементов и разрешение конфликтов (без записи).
+    // При reset push не проверяем и не применяем: клиент сбросит состояние,
+    // поэтому коды не выдаются и конфликты по присланным элементам не считаются.
     $conflicts = [];
     $issuedCodes = []; // Коды, выданные в этом запросе (ещё не видны в БД)
-    $toApply = [
-        'tasks' => sync_check_tasks($pdo, $userId, $push['tasks'], $conflicts),
-        'note_folders' => sync_check_note_folders($pdo, $userId, $push['note_folders'], $conflicts),
-        'notes' => sync_check_notes($pdo, $userId, $push['notes'], $conflicts),
-        'note_texts' => sync_check_note_texts($pdo, $userId, $push['note_texts'], $conflicts),
-        'files' => sync_check_files($pdo, $userId, $push['files'], $conflicts, $issuedCodes),
-    ];
+    if ($resetRequired) {
+        $toApply = [
+            'tasks' => [], 'note_folders' => [], 'notes' => [],
+            'note_texts' => [], 'files' => [],
+        ];
+    } else {
+        $toApply = [
+            'tasks' => sync_check_tasks($pdo, $userId, $push['tasks'], $conflicts),
+            'note_folders' => sync_check_note_folders($pdo, $userId, $push['note_folders'], $conflicts),
+            'notes' => sync_check_notes($pdo, $userId, $push['notes'], $conflicts),
+            'note_texts' => sync_check_note_texts($pdo, $userId, $push['note_texts'], $conflicts),
+            'files' => sync_check_files($pdo, $userId, $push['files'], $conflicts, $issuedCodes),
+        ];
+    }
 
     $total = 0;
     foreach ($toApply as $items) {
@@ -738,9 +760,30 @@ function sync_check_note_texts(PDO $pdo, int $userId, array $items, array &$conf
 }
 
 /**
+ * Владеет ли пользователь содержимым blob'а.
+ *
+ * Подтверждением служит своя строка `files` с тем же sha256/size: она могла
+ * быть создана только через files_commit (включая dedup-ветку) либо более
+ * ранним sync этого же пользователя. Строка-надгробие тоже считается
+ * подтверждением: содержимое когда-то было получено пользователем.
+ */
+function sync_user_owns_blob(PDO $pdo, int $userId, string $sha256, int $size): bool
+{
+    if (!is_valid_sha256($sha256)) {
+        return false;
+    }
+    $stmt = $pdo->prepare(
+        'SELECT 1 FROM files WHERE user_id = ? AND sha256 = ? AND size = ? LIMIT 1'
+    );
+    $stmt->execute([$userId, $sha256, $size]);
+    return $stmt->fetchColumn() !== false;
+}
+
+/**
  * Файлы: содержимое неизменяемо, поэтому по sync можно менять только
- * name/mime/deleted. Новый file_id принимается, только если blob уже
- * лежит на диске (т.е. был загружен через files_commit).
+ * name/mime/deleted. Новый file_id принимается только при подтверждённом
+ * владении содержимым (своя строка files с тем же sha256/size, см.
+ * sync_user_owns_blob) и наличии blob на диске (был загружен через commit).
  *
  * @return list<array{existing:bool,data:array<string,mixed>}>
  */
@@ -791,6 +834,13 @@ function sync_check_files(PDO $pdo, int $userId, array $items, array &$conflicts
                     continue;
                 }
             } else {
+                // Новый id: принять строку можно, только если пользователь уже
+                // владеет этим содержимым. Проверка идёт до blob_exists, поэтому
+                // ответ не раскрывает существование blob'а чужому пользователю.
+                if (!sync_user_owns_blob($pdo, $userId, $sha, $size)) {
+                    sync_add_conflict($conflicts, 'files', $id, 'blob_not_owned');
+                    continue;
+                }
                 if (!blob_exists($sha)) {
                     sync_add_conflict($conflicts, 'files', $id, 'missing_blob');
                     continue;

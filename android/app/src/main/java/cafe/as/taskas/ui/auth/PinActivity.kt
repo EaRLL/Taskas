@@ -17,6 +17,8 @@ import androidx.biometric.BiometricPrompt
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.lifecycleScope
 import cafe.`as`.taskas.R
+import cafe.`as`.taskas.data.local.LoadResult
+import cafe.`as`.taskas.data.local.PinStorageError
 import cafe.`as`.taskas.data.local.PinStore
 import cafe.`as`.taskas.data.local.PinVerifier
 import cafe.`as`.taskas.data.local.SettingsStore
@@ -60,6 +62,13 @@ class PinActivity : AppCompatActivity() {
     /** Пока идёт проверка, ввод игнорируется, чтобы не запускать лишние вычисления. */
     private var busy = false
 
+    /**
+     * Настройки не читаются: PIN проверить нельзя. Экран блокирует ввод и
+     * закрывает доступ, а не предлагает создать новый PIN.
+     */
+    private var storageBlocked = false
+    private var storageErrorShown = false
+
     private val pinStore by lazy { PinStore(this) }
 
     private val deviceCredentialLauncher =
@@ -84,14 +93,27 @@ class PinActivity : AppCompatActivity() {
         gridKeys = findViewById(R.id.gridKeys)
         llDots = findViewById(R.id.llDots)
 
-        isCreateMode = !pinStore.hasPin()
+        when (val hasPin = pinStore.hasPinResult()) {
+            is LoadResult.Success -> isCreateMode = !hasPin.value
+            is LoadResult.Failure -> {
+                // Ошибка чтения — не «PIN не задан»: не предлагаем создание.
+                isCreateMode = false
+                storageBlocked = true
+            }
+        }
         autoBiometricAttempted = savedInstanceState?.getBoolean(KEY_BIOMETRIC_ATTEMPTED) ?: false
         tvTitle.text = getString(if (isCreateMode) R.string.pin_create_title else R.string.pin_enter_title)
 
         buildKeyboard()
         updateDots()
 
-        tvForgot.setOnClickListener { showForgotDialog() }
+        if (storageBlocked) {
+            tvForgot.visibility = View.GONE
+            btnBiometric.visibility = View.GONE
+            showStorageError()
+        } else {
+            tvForgot.setOnClickListener { showForgotDialog() }
+        }
 
         // «Назад» не должен возвращать к экрану с данными: замок сработал,
         // значит приложение закрывается, а не показывает задачи «за» PIN-ом.
@@ -104,7 +126,27 @@ class PinActivity : AppCompatActivity() {
             }
         )
 
-        if (!isCreateMode) setupBiometric()
+        if (!isCreateMode && !storageBlocked) setupBiometric()
+    }
+
+    /**
+     * Закрытый доступ при ошибке чтения настроек: повторять проверку бессмысленно,
+     * пока хранилище не восстановится. Не даём создать новый PIN «поверх» старого.
+     */
+    private fun showStorageError() {
+        if (storageErrorShown) return
+        storageErrorShown = true
+        storageBlocked = true
+        if (isFinishing || isDestroyed) return
+        AlertDialog.Builder(this)
+            .setTitle("Настройки недоступны")
+            .setMessage(
+                "Не удалось прочитать настройки приложения. Вход по PIN временно " +
+                    "невозможен, доступ к данным закрыт. Откройте Taskas ещё раз."
+            )
+            .setPositiveButton(android.R.string.ok) { _, _ -> finishAffinity() }
+            .setCancelable(false)
+            .show()
     }
 
     // ---------------------------------------------------------------------
@@ -170,7 +212,7 @@ class PinActivity : AppCompatActivity() {
     // ---------------------------------------------------------------------
 
     private fun onKeyPressed(key: String) {
-        if (busy) return
+        if (busy || storageBlocked) return
         when (key) {
             KEY_BACKSPACE -> {
                 if (entered.isNotEmpty()) {
@@ -185,7 +227,14 @@ class PinActivity : AppCompatActivity() {
                 updateDots()
                 // Проверяем ТОЛЬКО когда длина точно совпадает с ожидаемой.
                 // Если ожидаемая длина неизвестна, ждём явного «✓».
-                val expected = PinVerifier.expectedLength(SettingsStore.load(this).system)
+                val expectedSettings = SettingsStore.loadResult(this)
+                if (expectedSettings is LoadResult.Failure) {
+                    showStorageError()
+                    return
+                }
+                val expected = PinVerifier.expectedLength(
+                    (expectedSettings as LoadResult.Success).value.system
+                )
                 if (expected != null && entered.length == expected) {
                     submit(explicit = true)
                 }
@@ -198,6 +247,10 @@ class PinActivity : AppCompatActivity() {
      *   показывается пользователю.
      */
     private fun submit(explicit: Boolean) {
+        if (storageBlocked) {
+            showStorageError()
+            return
+        }
         if (isCreateMode) {
             if (explicit) completeCreateEntry()
             return
@@ -257,6 +310,11 @@ class PinActivity : AppCompatActivity() {
                 tvTitle.text = getString(R.string.pin_create_title)
                 clear()
             }
+
+            is PinStorageError -> {
+                // Настройки не читаются: это не «PIN не задан», доступ закрыт.
+                showStorageError()
+            }
         }
     }
 
@@ -289,6 +347,10 @@ class PinActivity : AppCompatActivity() {
 
         if (pinStore.setPin(pin)) {
             goToMain()
+        } else if (SettingsStore.loadResult(this) is LoadResult.Failure) {
+            // PIN не записан из-за недоступного хранилища — не оставляем экран
+            // в режиме создания с неясным состоянием.
+            showStorageError()
         } else {
             Toast.makeText(this, R.string.pin_save_failed, Toast.LENGTH_LONG).show()
         }
@@ -406,7 +468,14 @@ class PinActivity : AppCompatActivity() {
     }
 
     private fun resetPinWithoutConfirmation() {
-        val settings = SettingsStore.load(this)
+        val settings = when (val loaded = SettingsStore.loadResult(this)) {
+            is LoadResult.Success -> loaded.value
+            is LoadResult.Failure -> {
+                // Не затираем настройки дефолтами: состояние PIN неизвестно.
+                showStorageError()
+                return
+            }
+        }
         settings.system.pinHash = ""
         settings.system.pinSalt = ""
         settings.system.pinIterations = PinCrypto.DEFAULT_ITERATIONS

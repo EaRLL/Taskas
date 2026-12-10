@@ -47,6 +47,14 @@ class FakeServer(
     /** Вызывается перед применением push (для теста «сервер успел обновиться»). */
     var beforePush: (() -> Unit)? = null
 
+    /** Сколько ближайших push-запросов сервер отклонит с reset_required. */
+    private var resetPushRequests = 0
+
+    @Synchronized
+    fun rejectNextPushesWithReset(count: Int = 1) {
+        resetPushRequests = count.coerceAtLeast(1)
+    }
+
     /** Для теста проверки контрольной суммы: подменить ETag. */
     var etagOverride: String? = null
 
@@ -240,7 +248,12 @@ class FakeServer(
             it()
         }
 
-        if (changes != null) {
+        // t44: сервер проверяет reset ДО применения push и не пишет отклонённый push.
+        val forceReset = hasChanges && resetPushRequests > 0
+        if (forceReset) resetPushRequests--
+        val reset = forceReset || baseRev > head
+
+        if (!reset && changes != null) {
             pushSection(changes.getAsJsonArray("tasks"), tasks, conflicts, applied, "tasks", ::storedTaskFromJson)
             pushSection(
                 changes.getAsJsonArray("note_folders"), folders, conflicts, applied,
@@ -251,7 +264,6 @@ class FakeServer(
             // files через sync не поддерживаем (Android их не пушит)
         }
 
-        val reset = baseRev > head
         val windowEnd = minOf(head, baseRev + revWindow)
         val changesJson = JsonObject()
         val pulledTasks = ArrayList<JsonObject>()

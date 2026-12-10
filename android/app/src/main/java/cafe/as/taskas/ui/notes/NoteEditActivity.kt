@@ -4,6 +4,7 @@ import android.app.AlertDialog
 import android.os.Bundle
 import android.text.Editable
 import android.text.TextWatcher
+import android.view.WindowManager
 import android.widget.EditText
 import android.widget.ImageButton
 import android.widget.TextView
@@ -11,9 +12,28 @@ import android.widget.Toast
 import androidx.activity.OnBackPressedCallback
 import androidx.appcompat.app.AppCompatActivity
 import cafe.`as`.taskas.R
+import cafe.`as`.taskas.data.local.LoadResult
 import cafe.`as`.taskas.data.local.NotesStore
 import cafe.`as`.taskas.data.model.Note
+import cafe.`as`.taskas.data.model.NotesFile
+import cafe.`as`.taskas.ui.main.Session
 import cafe.`as`.taskas.util.DateUtils
+
+/**
+ * Чистые решения редактора, отделённые от Android Activity, чтобы JVM-тест
+ * мог проверить fail-closed поведение без Robolectric/эмулятора.
+ */
+internal object NoteEditStoragePolicy {
+    fun canPersist(load: LoadResult<NotesFile>): Boolean = load is LoadResult.Success
+
+    /** null — хранилище не прочитано; создавать заметку и id нельзя. */
+    fun newId(load: LoadResult<NotesFile>, existingIds: Set<String>): String? =
+        if (load is LoadResult.Success) DateUtils.newTaskId(existingIds) else null
+
+    /** Вызвать upsert можно только после успешного чтения. */
+    fun persist(load: LoadResult<NotesFile>, write: () -> Boolean): Boolean =
+        if (canPersist(load)) write() else false
+}
 
 /**
  * Редактор заметки.
@@ -31,9 +51,13 @@ class NoteEditActivity : AppCompatActivity() {
     private var noteId: String? = null
     private var dirty = false
     private var loading = true
+    private var contentLoaded = false
     private var lastSavedHash: Int = 0
     private var lastSavedTitle: String = ""
     private var lastSavedText: String = ""
+    /** Ошибка чтения БД: редактировать/создавать/сохранять нельзя. */
+    private var storageBlocked = false
+    private var storageErrorShown = false
     /** Папка заметки: UI её не показывает, но при правке нельзя терять. */
     private var existingFolderId: String = ""
     /** Ревизия строки сервера (справочно для локальной БД). */
@@ -50,6 +74,8 @@ class NoteEditActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // Не показывать текст заметки в Recents/скриншотах до и после PIN.
+        window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         setContentView(R.layout.activity_note_edit)
 
         etTitle = findViewById(R.id.etNoteEditTitle)
@@ -57,23 +83,10 @@ class NoteEditActivity : AppCompatActivity() {
         tvSave = findViewById(R.id.btnNoteEditSave)
 
         noteId = intent.getStringExtra("note_id")?.takeIf { NotesStore.isValidId(it) }
-        val existing = noteId?.let { id ->
-            NotesStore.load(this).notes.firstOrNull { it.id == id }
-        }
-        if (existing != null) {
-            etTitle.setText(existing.title)
-            etText.setText(existing.text)
-            lastSavedTitle = existing.title
-            lastSavedText = existing.text
-            existingFolderId = existing.folderId
-            existingRev = existing.rev
-        } else {
-            lastSavedTitle = ""
-            lastSavedText = ""
-        }
-        lastSavedHash = hashText()
-        loading = false
 
+        // Текст заметки читается только после проверки PIN в onStart:
+        // при восстановлении процесса или возврате из фона редактор не должен
+        // успеть показать содержимое до разблокировки.
         etTitle.addTextChangedListener(watcher)
         etText.addTextChangedListener(watcher)
 
@@ -83,6 +96,66 @@ class NoteEditActivity : AppCompatActivity() {
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() = confirmClose()
         })
+    }
+
+    override fun onStart() {
+        super.onStart()
+        if (!Session.ensureUnlocked(this)) return
+        if (!contentLoaded) {
+            contentLoaded = true
+            loadNoteContent()
+        }
+    }
+
+    override fun onStop() {
+        super.onStop()
+        Session.onBackground()
+    }
+
+    private fun loadNoteContent() {
+        when (val loaded = NotesStore.loadResult(this)) {
+            is LoadResult.Success -> {
+                val existing = noteId?.let { id ->
+                    loaded.value.notes.firstOrNull { it.id == id }
+                }
+                if (existing != null) {
+                    etTitle.setText(existing.title)
+                    etText.setText(existing.text)
+                    lastSavedTitle = existing.title
+                    lastSavedText = existing.text
+                    existingFolderId = existing.folderId
+                    existingRev = existing.rev
+                } else {
+                    lastSavedTitle = ""
+                    lastSavedText = ""
+                }
+                lastSavedHash = hashText()
+                loading = false
+            }
+            is LoadResult.Failure -> {
+                // Не выдаём ошибку за «новую/пустую заметку»: иначе пустой
+                // редактор перезапишет существующую заметку при Save.
+                blockStorage()
+            }
+        }
+    }
+
+    private fun blockStorage() {
+        storageBlocked = true
+        loading = false
+        etTitle.isEnabled = false
+        etText.isEnabled = false
+        tvSave.isEnabled = false
+        if (storageErrorShown || isFinishing || isDestroyed) return
+        storageErrorShown = true
+        AlertDialog.Builder(this)
+            .setTitle("Ошибка хранилища")
+            .setMessage(
+                "Не удалось прочитать заметку. Редактор закрыт, данные не изменены."
+            )
+            .setPositiveButton(android.R.string.ok) { _, _ -> finish() }
+            .setCancelable(false)
+            .show()
     }
 
     private fun contentChanged(): Boolean =
@@ -99,6 +172,17 @@ class NoteEditActivity : AppCompatActivity() {
 
     /** Сохранить локально. Возвращает true при успехе. */
     private fun saveLocal(showToast: Boolean): Boolean {
+        if (storageBlocked) {
+            blockStorage()
+            return false
+        }
+        // Повторно проверяем хранилище непосредственно перед записью: если
+        // чтение сломалось после открытия редактора, upsert не вызываем.
+        val loaded = NotesStore.loadResult(this)
+        if (loaded is LoadResult.Failure) {
+            blockStorage()
+            return false
+        }
         val title = etTitle.text.toString().trim()
         val text = etText.text.toString()
         val currentHash = (title + "\n" + text).hashCode()
@@ -106,7 +190,11 @@ class NoteEditActivity : AppCompatActivity() {
             if (showToast) toast(getString(R.string.notes_saved))
             return true
         }
-        val id = noteId ?: newId()
+        val id = noteId ?: newId(loaded)
+        if (id == null) {
+            blockStorage()
+            return false
+        }
         val note = Note(
             id = id,
             title = title,
@@ -115,7 +203,9 @@ class NoteEditActivity : AppCompatActivity() {
             folderId = existingFolderId,
             rev = existingRev
         )
-        val saved = NotesStore.upsert(this, note)
+        val saved = NoteEditStoragePolicy.persist(loaded) {
+            NotesStore.upsert(this, note)
+        }
         if (!saved) {
             toast(getString(R.string.notes_save_failed))
             return false
@@ -129,12 +219,19 @@ class NoteEditActivity : AppCompatActivity() {
         return true
     }
 
-    private fun newId(): String {
-        val ids = NotesStore.load(this).notes.map { it.id }.toHashSet()
-        return DateUtils.newTaskId(ids)
+    /** null — чтение БД не удалось/создавать id нельзя. */
+    private fun newId(load: LoadResult<NotesFile>): String? {
+        val existingIds = (load as? LoadResult.Success)?.value?.notes
+            ?.mapTo(HashSet()) { it.id }
+            ?: emptySet()
+        return NoteEditStoragePolicy.newId(load, existingIds)
     }
 
     private fun confirmClose() {
+        if (storageBlocked) {
+            finish()
+            return
+        }
         if (!dirty) {
             finish()
             return

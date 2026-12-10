@@ -1,6 +1,8 @@
 package cafe.`as`.taskas.ui.main
 
 import cafe.`as`.taskas.data.local.LocalWriteTracker
+import cafe.`as`.taskas.data.local.LoadResult
+import cafe.`as`.taskas.data.local.SnapshotSavePolicy
 import android.app.DatePickerDialog
 import android.content.pm.PackageManager
 import android.os.Build
@@ -70,6 +72,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var navAssistant: TextView
 
     private var allTasks: List<Task> = emptyList()
+    private var taskLoadErrorShown = false
     private var activeFilter: Filter = Filter.ALL
     private var showCompleted = true
     private var syncAnimator: android.animation.ObjectAnimator? = null
@@ -195,8 +198,8 @@ class MainActivity : AppCompatActivity() {
                 btnClearSearch.visibility = if (searchQuery.isEmpty()) View.GONE else View.VISIBLE
                 if (searchQuery.isEmpty()) {
                     // Поиск завершён — возвращаем исходное состояние «скрыть выполненные»
-                    val settings = SettingsStore.load(this@MainActivity)
-                    showCompleted = !settings.system.hideCompleted
+                    val settings = loadSettingsOrNull()
+                    if (settings != null) showCompleted = !settings.system.hideCompleted
                 }
                 applyFilter()
             }
@@ -218,8 +221,7 @@ class MainActivity : AppCompatActivity() {
         findViewById<ImageButton>(R.id.btnMenu).setOnClickListener { anchor ->
             val popup = androidx.appcompat.widget.PopupMenu(this, anchor)
             popup.menu.add(0, 1, 0, "Хештеги и метки")
-            val settings = SettingsStore.load(this)
-            if (settings.system.assistantEnabled) {
+            if (loadSettingsOrNull()?.system?.assistantEnabled == true) {
                 popup.menu.add(0, 2, 1, getString(R.string.assistant_section_title))
             }
             popup.menu.add(0, 3, 2, "Настройки")
@@ -266,7 +268,11 @@ class MainActivity : AppCompatActivity() {
 
         btnSync = findViewById(R.id.btnSync)
         btnSync.setOnClickListener {
-            val settings = SettingsStore.load(this)
+            val settings = loadSettingsOrNull()
+            if (settings == null) {
+                showSettingsReadError()
+                return@setOnClickListener
+            }
             if (settings.system.sync == 0) {
                 Toast.makeText(this, "Оффлайн режим. Синхронизация отключена.", Toast.LENGTH_SHORT).show()
                 return@setOnClickListener
@@ -291,7 +297,11 @@ class MainActivity : AppCompatActivity() {
             when (event.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
                     view.animate().scaleX(0.9f).scaleY(0.9f).setDuration(80L).start()
-                    val settings = SettingsStore.load(this)
+                    val settings = loadSettingsOrNull()
+                    if (settings == null) {
+                        showSettingsReadError()
+                        return@setOnTouchListener true
+                    }
                     if (!settings.system.assistantEnabled) {
                         return@setOnTouchListener true
                     }
@@ -352,8 +362,8 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
-        val initialSettings = SettingsStore.load(this)
-        showCompleted = !initialSettings.system.hideCompleted
+        val initialSettings = loadSettingsOrNull()
+        if (initialSettings != null) showCompleted = !initialSettings.system.hideCompleted
 
         findViewById<TextView>(R.id.navNotes).setOnClickListener {
             drawerLayout.closeDrawer(GravityCompat.START)
@@ -539,7 +549,7 @@ class MainActivity : AppCompatActivity() {
         if (Session.consumeOpenToday()) showTodayFilterFromNotification()
         Session.consumeShareText()?.let { showTaskDialog(prefillText = it) }
         maybeAutoSyncOnOpen()
-        if (SettingsStore.load(this).system.notificationsEnabled) {
+        if (loadSettingsOrNull()?.system?.notificationsEnabled == true) {
             requestNotificationPermissionIfNeeded()
         }
     }
@@ -630,7 +640,7 @@ class MainActivity : AppCompatActivity() {
      */
     private fun maybeAutoSyncOnOpen() {
         if (autoSyncAttemptedProcess) return
-        val settings = SettingsStore.load(this)
+        val settings = loadSettingsOrNull() ?: return
         if (!settings.system.autoSyncOnStart) return
         autoSyncAttemptedProcess = true
         val configured = settings.system.sync == 2 &&
@@ -669,7 +679,7 @@ class MainActivity : AppCompatActivity() {
 
     /** Показывать ли кнопку микрофона и вкладку «ИИ-Помощник». */
     private fun applyAssistantAvailability() {
-        val enabled = SettingsStore.load(this).system.assistantEnabled
+        val enabled = loadSettingsOrNull()?.system?.assistantEnabled == true
         if (::fabVoice.isInitialized) {
             fabVoice.visibility = if (enabled) View.VISIBLE else View.GONE
         }
@@ -750,11 +760,47 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    /**
+     * Настройки с явным различением ошибки. `null` — прочитать не удалось;
+     * вызывающий не должен подставлять дефолты для записи или решений о PIN.
+     */
+    private fun loadSettingsOrNull(): AppSettings? =
+        when (val loaded = SettingsStore.loadResult(this)) {
+            is LoadResult.Success -> loaded.value
+            is LoadResult.Failure -> {
+                android.util.Log.e("MainActivity", "Не удалось прочитать настройки", loaded.error)
+                null
+            }
+        }
+
+    private fun showSettingsReadError() {
+        Toast.makeText(
+            this,
+            "Не удалось прочитать настройки приложения. Изменения не сохранены.",
+            Toast.LENGTH_LONG
+        ).show()
+    }
+
     private fun loadTasks() {
-        val tasksFile = TasksStore.load(this)
-        allTasks = tasksFile.tasks
-        applyFilter()
-        buildCalendar()
+        when (val loaded = TasksStore.loadResult(this)) {
+            is LoadResult.Success -> {
+                taskLoadErrorShown = false
+                allTasks = loaded.value.tasks
+                applyFilter()
+                buildCalendar()
+            }
+            is LoadResult.Failure -> {
+                android.util.Log.e("MainActivity", "Не удалось прочитать задачи", loaded.error)
+                if (!taskLoadErrorShown) {
+                    taskLoadErrorShown = true
+                    Toast.makeText(
+                        this,
+                        "Не удалось прочитать задачи. Показаны последние загруженные данные; изменения заблокированы.",
+                        Toast.LENGTH_LONG
+                    ).show()
+                }
+            }
+        }
     }
 
     private fun showTaskContextMenu(task: Task, anchor: View) {
@@ -772,12 +818,29 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun commitTask(change: (TasksFile) -> TasksFile?): Boolean {
+        var loadFailed = false
         val saved = LocalWriteTracker.withLock {
-            val next = change(TasksStore.load(this)) ?: return@withLock false
-            // Outbox-пометка ставится внутри транзакции TasksStore по diff.
-            TasksStore.saveWithDeleted(this, next.tasks, next.deleted)
+            val loaded = TasksStore.loadResult(this)
+            if (!SnapshotSavePolicy.mayReplaceSnapshot(loaded, replaceAllRequested = true)) {
+                loadFailed = true
+                return@withLock false
+            }
+            val current = (loaded as LoadResult.Success).value
+            val next = change(current) ?: return@withLock false
+            // Outbox-пометка ставится внутри транзакции TasksStore по diff;
+            // replaceAll разрешён только для подтверждённого снимка.
+            TasksStore.saveWithDeleted(this, next.tasks, next.deleted, replaceAll = true)
         }
-        if (saved) loadTasks() else Toast.makeText(this, R.string.task_save_failed, Toast.LENGTH_LONG).show()
+        if (loadFailed) {
+            Toast.makeText(
+                this,
+                "Не удалось прочитать задачи. Изменение не сохранено.",
+                Toast.LENGTH_LONG
+            ).show()
+        } else if (!saved) {
+            Toast.makeText(this, R.string.task_save_failed, Toast.LENGTH_LONG).show()
+        }
+        if (saved) loadTasks()
         return saved
     }
 
@@ -912,9 +975,9 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
-        val settings = SettingsStore.load(this)
+        val hideCompleted = loadSettingsOrNull()?.system?.hideCompleted == true
         val effectiveShowCompleted = showCompleted || searchQuery.isNotEmpty()
-        if (settings.system.hideCompleted && !effectiveShowCompleted) {
+        if (hideCompleted && !effectiveShowCompleted) {
             val completedCount = filtered.count { it.state == TaskState.DONE }
             if (completedCount > 0) {
                 val marker = Task(
@@ -1108,7 +1171,12 @@ class MainActivity : AppCompatActivity() {
         if (!silent) {
             Toast.makeText(this, "Начинаю синхронизацию...", Toast.LENGTH_SHORT).show()
         }
-        val settings = SettingsStore.load(this)
+        val settings = loadSettingsOrNull()
+        if (settings == null) {
+            showSettingsReadError()
+            stopSyncAnimation()
+            return
+        }
         when (settings.system.sync) {
             0 -> {
                 if (!silent) {
@@ -1586,7 +1654,11 @@ class MainActivity : AppCompatActivity() {
         val view = layoutInflater.inflate(R.layout.dialog_settings, null)
         bottomSheetDialog.setContentView(view)
 
-        val settings = SettingsStore.load(this)
+        val settings = loadSettingsOrNull()
+        if (settings == null) {
+            showSettingsReadError()
+            return
+        }
 
         val spinnerSyncMode = view.findViewById<android.widget.Spinner>(R.id.spinnerSyncMode)
         val syncModes = arrayOf(
@@ -1709,7 +1781,11 @@ class MainActivity : AppCompatActivity() {
 
         btnCancel.setOnClickListener { bottomSheetDialog.dismiss() }
         btnSave.setOnClickListener {
-            val settings = SettingsStore.load(this)
+            val settings = loadSettingsOrNull()
+            if (settings == null) {
+                showSettingsReadError()
+                return@setOnClickListener
+            }
             val originalServerUrl = settings.server.url
             val originalServerLogin = settings.server.login
 

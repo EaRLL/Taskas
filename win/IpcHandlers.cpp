@@ -24,6 +24,10 @@
 #include <string>
 #include <vector>
 #include <algorithm>
+#include <memory>
+#include <mutex>
+#include <new>
+#include <cwctype>
 #include <map>
 #include <thread>
 #include <atomic>
@@ -192,22 +196,11 @@ namespace Ipc {
     }
 
     // ---- Task ----
-    // id задачи из IPC. По духу совпадает с серверной IsValidEntityId:
-    // ≤64 символов и без символов, опасных в имени файла/пути. Без проверки
-    // такие id сохранялись локально, но молча отбрасывались при push.
+    // id задачи из IPC. Ровно серверный контракт [A-Za-z0-9_-]{1,64}
+    // (ServerSync::IsValidEntityId): иначе задача сохранялась бы локально, но
+    // push молча её пропускал — правка терялась бы без предупреждения.
     static bool IsValidClientEntityId(const std::wstring& id) {
-        if (id.empty() || id.size() > 64) return false;
-        if (id.find(L"..") != std::wstring::npos) return false;
-        for (wchar_t c : id) {
-            if (c < 0x20) return false;
-            switch (c) {
-            case L'\\': case L'/': case L':': case L'*': case L'?':
-            case L'"': case L'<': case L'>': case L'|':
-                return false;
-            default: break;
-            }
-        }
-        return true;
+        return ServerSync::IsValidEntityId(id);
     }
 
     static json TaskToJson(const Task& t) {
@@ -393,6 +386,10 @@ namespace Ipc {
         payload["haveLastSync"] = g_haveLastSync;
         payload["stageCur"] = g_stageCurrent;
         payload["stageTotal"] = g_stageTotal;
+        // Сколько изменений не подтверждено сервером (отклонено или локально
+        // не отправлено). Пока >0, UI не должен показывать «Синхронизировано»:
+        // stage при этом Error(8), а errorText содержит причину.
+        payload["unsentCount"] = g_unsentChanges;
 
         if (g_haveLastSync) {
             // g_lastSyncTime хранится в ЛОКАЛЬНОМ времени (App_NowTime
@@ -459,11 +456,13 @@ namespace Ipc {
         md["JsEnabled"] = g_markdownJsEnabled;
         s["markdown"] = md;
 
-        // Сервер Taskas: пароль отдаём как есть — решение владельца.
+        // Сервер Taskas. Пароль НЕ пересекает границу native/WebView: UI
+        // получает только признак «пароль задан», а новый пароль присылает
+        // в SAVE_SETTINGS. Так секрет не читается через IPC или user-JS.
         json srv;
         srv["url"] = W2U8(g_serverUrl);
         srv["login"] = W2U8(g_serverLogin);
-        srv["password"] = W2U8(g_serverPassword);
+        srv["passwordSet"] = !g_serverPassword.empty();
         s["server"] = srv;
 
         // Hot-reload тем: при каждом GET_SETTINGS перечитываем папку и
@@ -515,7 +514,49 @@ namespace Ipc {
             suffix.c_str(), (int)suffix.size(), TRUE) == CSTR_EQUAL;
     }
 
+    // Фактический (канонический) путь открытого handle: раскрывает короткие
+    // имена и reparse points в пути. Используется для проверки вложенности.
+    static bool FinalPathOfHandle(HANDLE h, std::wstring& out) {
+        out.clear();
+        if (!h || h == INVALID_HANDLE_VALUE) return false;
+        std::wstring buf(32768, L'\0');
+        const DWORD n = GetFinalPathNameByHandleW(h, &buf[0],
+            (DWORD)buf.size(), FILE_NAME_NORMALIZED | VOLUME_NAME_DOS);
+        if (n == 0 || n >= buf.size()) return false;
+        buf.resize(n);
+        out = std::move(buf);
+        return true;
+    }
+
+    // Канонический путь каталога — по handle каталога (тот же формат
+    // \\?\..., что и у FinalPathOfHandle), с завершающим '\'.
+    static bool CanonicalDirPath(const std::wstring& dir, std::wstring& out) {
+        out.clear();
+        if (dir.empty()) return false;
+        HANDLE h = CreateFileW(dir.c_str(), FILE_READ_ATTRIBUTES,
+            FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
+            OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, nullptr);
+        if (h == INVALID_HANDLE_VALUE) return false;
+        std::wstring path;
+        const bool ok = FinalPathOfHandle(h, path);
+        CloseHandle(h);
+        if (!ok) return false;
+        if (path.empty() || path.back() != L'\\') path += L'\\';
+        out = std::move(path);
+        return true;
+    }
+
     // Читает текстовый файл (UTF-8) с ограничением размера.
+    //
+    // Безопасность: имя уже проверено (ResolveAssetPath — простое имя внутри
+    // ExeDir), но между проверкой пути и открытием файл могли подменить на
+    // symlink/junction. Поэтому проверяется САМ ОТКРЫТЫЙ handle, и данные
+    // читаются из него же:
+    //   * FILE_FLAG_OPEN_REPARSE_POINT — не переходим по ссылке;
+    //   * объект обязан быть обычным дисковым файлом (не reparse point,
+    //     не каталог, не устройство);
+    //   * фактический путь handle (GetFinalPathNameByHandleW) обязан лежать
+    //     в каноническом пути каталога приложения.
     static bool ReadAssetText(const std::wstring& path, std::string& out,
         std::wstring& outError)
     {
@@ -523,11 +564,45 @@ namespace Ipc {
         outError.clear();
         HANDLE h = CreateFileW(path.c_str(), GENERIC_READ,
             FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr,
-            OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+            OPEN_EXISTING,
+            FILE_ATTRIBUTE_NORMAL | FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
         if (h == INVALID_HANDLE_VALUE) {
             outError = L"файл не найден";
             return false;
         }
+
+        BY_HANDLE_FILE_INFORMATION info{};
+        if (!GetFileInformationByHandle(h, &info)) {
+            CloseHandle(h);
+            outError = L"не удалось проверить файл";
+            return false;
+        }
+        if ((info.dwFileAttributes &
+            (FILE_ATTRIBUTE_REPARSE_POINT | FILE_ATTRIBUTE_DIRECTORY)) != 0) {
+            CloseHandle(h);
+            outError = L"недопустимый объект: символическая ссылка или каталог";
+            return false;
+        }
+        if (GetFileType(h) != FILE_TYPE_DISK) {
+            CloseHandle(h);
+            outError = L"недопустимый объект: не обычный файл";
+            return false;
+        }
+        {
+            std::wstring dir, actual;
+            const bool contained =
+                CanonicalDirPath(AppPaths::ExeDir(), dir) &&
+                FinalPathOfHandle(h, actual) &&
+                actual.size() > dir.size() &&
+                CompareStringOrdinal(actual.c_str(), (int)dir.size(),
+                    dir.c_str(), (int)dir.size(), TRUE) == CSTR_EQUAL;
+            if (!contained) {
+                CloseHandle(h);
+                outError = L"файл вне каталога приложения";
+                return false;
+            }
+        }
+
         LARGE_INTEGER li{};
         const uint64_t kMaxBytes = 512 * 1024;
         if (!GetFileSizeEx(h, &li) || li.QuadPart < 0 ||
@@ -556,13 +631,78 @@ namespace Ipc {
         return true;
     }
 
+    // Простое имя файла для markdown.CssFiles/JsFiles: разрешено только имя
+    // внутри каталога .exe — без каталогов, абсолютных путей, альтернативных
+    // потоков (":") и «..». Завершающие точки/пробелы Win32 молча срезает,
+    // поэтому они тоже запрещены (иначе "secret.txt." открыл бы secret.txt).
+    static bool IsSimpleAssetName(const std::wstring& name) {
+        if (name.empty() || name.size() > 255) return false;
+        if (name == L"." || name == L"..") return false;
+        if (name.back() == L'.' || name.back() == L' ') return false;
+        for (wchar_t c : name) {
+            if (c < 0x20) return false;
+            switch (c) {
+            case L'\\': case L'/': case L':': case L'*': case L'?':
+            case L'"': case L'<': case L'>': case L'|':
+                return false;
+            default: break;
+            }
+        }
+        // Зарезервированные имена устройств (CON, NUL, COM1…) — не файлы.
+        std::wstring stem = name.substr(0, name.find(L'.'));
+        for (wchar_t& c : stem) c = (wchar_t)towlower(c);
+        static const wchar_t* kReserved[] = {
+            L"con", L"prn", L"aux", L"nul",
+            L"com1", L"com2", L"com3", L"com4", L"com5",
+            L"com6", L"com7", L"com8", L"com9",
+            L"lpt1", L"lpt2", L"lpt3", L"lpt4", L"lpt5",
+            L"lpt6", L"lpt7", L"lpt8", L"lpt9",
+        };
+        for (const wchar_t* r : kReserved) {
+            if (stem == r) return false;
+        }
+        return true;
+    }
+
+    // Полный канонический путь к ассету рядом с .exe. false — имя недопустимо
+    // либо после канонизации путь оказался вне каталога приложения.
+    static bool ResolveAssetPath(const std::wstring& name, std::wstring& outFull) {
+        outFull.clear();
+        if (!IsSimpleAssetName(name)) return false;
+        const std::wstring exeDir = AppPaths::ExeDir();
+        if (exeDir.empty()) return false;
+        const std::wstring joined = exeDir +
+            (exeDir.back() == L'\\' ? L"" : L"\\") + name;
+
+        wchar_t dirBuf[MAX_PATH] = {};
+        const DWORD dirLen = GetFullPathNameW(exeDir.c_str(), MAX_PATH,
+            dirBuf, nullptr);
+        if (dirLen == 0 || dirLen >= MAX_PATH) return false;
+        wchar_t pathBuf[MAX_PATH] = {};
+        const DWORD pathLen = GetFullPathNameW(joined.c_str(), MAX_PATH,
+            pathBuf, nullptr);
+        if (pathLen == 0 || pathLen >= MAX_PATH) return false;
+
+        std::wstring dir(dirBuf, dirLen);
+        std::wstring path(pathBuf, pathLen);
+        if (dir.back() != L'\\') dir += L'\\';
+        if (path.size() <= dir.size()) return false;
+        // Префикс каталога проверяем без учёта регистра: окончательный путь
+        // обязан лежать внутри ExeDir.
+        if (CompareStringOrdinal(path.c_str(), (int)dir.size(),
+            dir.c_str(), (int)dir.size(), TRUE) != CSTR_EQUAL) {
+            return false;
+        }
+        outFull = path;
+        return true;
+    }
+
     static json MarkdownAssetList(const std::wstring& names,
         const std::wstring& requiredExt)
     {
         json arr = json::array();
         if (names.empty()) return arr;
 
-        const std::wstring exeDir = AppPaths::ExeDir();
         size_t start = 0;
         while (start <= names.size()) {
             size_t comma = names.find(L',', start);
@@ -580,10 +720,13 @@ namespace Ipc {
                 continue;
             }
 
-            std::filesystem::path p(item);
-            std::wstring full = p.is_absolute()
-                ? item
-                : (exeDir + (exeDir.empty() || exeDir.back() == L'\\' ? L"" : L"\\") + item);
+            std::wstring full;
+            if (!ResolveAssetPath(item, full)) {
+                entry["error"] = "недопустимое имя файла: разрешены только имена "
+                    "файлов в каталоге .exe (без путей и \"..\")";
+                arr.push_back(entry);
+                continue;
+            }
 
             std::string text;
             std::wstring err;
@@ -867,18 +1010,35 @@ namespace Ipc {
     // Рабочий поток не может корректно показать GetSaveFileNameW: на нём нет
     // COM (нужен STA), а owner-HWND принадлежит UI-потоку. Поэтому рабочий
     // поток просит главный показать диалог и ждёт события.
+    //
+    // Запрос живёт в shared_ptr: рабочая нить держит свою ссылку, а главному
+    // потоку в очередь кладётся копия shared_ptr. Поэтому ни таймаут, ни
+    // закрытие окна не дают записи в освобождённую память: обработчик под
+    // мьютексом проверяет, что запрос ещё актуален, и только потом пишет
+    // результат и сигналит событие (тоже под мьютексом).
     struct SavePathRequest {
         std::wstring originalName;
         std::wstring chosenPath;
         bool         canceled = true;
-        HANDLE       done = nullptr;   // auto-reset не нужен: сигналим один раз
+        bool         abandoned = false;   // рабочий поток уже не ждёт ответа
+        HANDLE       done = nullptr;      // закрывается только под mutex
+        std::mutex   mutex;
     };
 
     void HandleDownloadPickPath(LPARAM lParam) {
-        auto* req = reinterpret_cast<SavePathRequest*>(lParam);
+        auto* holder = reinterpret_cast<std::shared_ptr<SavePathRequest>*>(lParam);
+        if (!holder) return;
+        std::shared_ptr<SavePathRequest> req = *holder;
+        delete holder;
         if (!req) return;
+
         wchar_t pathBuf[MAX_PATH] = {};
-        wcsncpy_s(pathBuf, MAX_PATH, req->originalName.c_str(), _TRUNCATE);
+        {
+            std::lock_guard<std::mutex> lk(req->mutex);
+            if (req->abandoned || !req->done) return;   // ждать уже некому
+            wcsncpy_s(pathBuf, MAX_PATH, req->originalName.c_str(), _TRUNCATE);
+        }
+
         OPENFILENAMEW ofn = {};
         ofn.lStructSize = sizeof(ofn);
         ofn.hwndOwner = g_hMainWnd;
@@ -887,14 +1047,20 @@ namespace Ipc {
         ofn.lpstrFilter = L"Все файлы\0*.*\0";
         ofn.Flags = OFN_OVERWRITEPROMPT | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR;
         ofn.lpstrTitle = L"Сохранить файл как";
-        if (GetSaveFileNameW(&ofn)) {
+        const bool picked = GetSaveFileNameW(&ofn) != FALSE;
+
+        std::lock_guard<std::mutex> lk(req->mutex);
+        // Пока показывали диалог, рабочий поток мог сдаться по таймауту или
+        // закрытию окна: тогда handle уже закрыт, сигналить нельзя.
+        if (req->abandoned || !req->done) return;
+        if (picked) {
             req->chosenPath = pathBuf;
             req->canceled = false;
         }
         else {
             req->canceled = true;
         }
-        if (req->done) SetEvent(req->done);
+        SetEvent(req->done);
     }
 
     static bool RequestSavePathOnMainThread(const std::wstring& originalName,
@@ -904,26 +1070,47 @@ namespace Ipc {
         HWND mainWnd = g_hMainWnd;
         if (!mainWnd || !IsWindow(mainWnd)) return false;
 
-        SavePathRequest req;
-        req.originalName = originalName;
-        req.done = CreateEventW(nullptr, TRUE, FALSE, nullptr);
-        if (!req.done) return false;
-        if (!PostMessageW(mainWnd, WM_APP_DOWNLOAD_PICK_PATH, 0, (LPARAM)&req)) {
-            CloseHandle(req.done);
+        auto req = std::make_shared<SavePathRequest>();
+        req->originalName = originalName;
+        req->done = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+        if (!req->done) return false;
+        auto* holder = new (std::nothrow) std::shared_ptr<SavePathRequest>(req);
+        if (!holder) {
+            CloseHandle(req->done);
+            req->done = nullptr;
+            return false;
+        }
+        if (!PostMessageW(mainWnd, WM_APP_DOWNLOAD_PICK_PATH, 0, (LPARAM)holder)) {
+            delete holder;
+            CloseHandle(req->done);
+            req->done = nullptr;
             return false;
         }
         // Ждём ответа главного потока, периодически проверяя, что окно живо
         // (иначе при выходе из приложения поток ждал бы вечно).
         bool answered = false;
         for (int i = 0; i < 600 && !answered; ++i) {   // ~5 минут
-            DWORD w = WaitForSingleObject(req.done, 500);
+            DWORD w = WaitForSingleObject(req->done, 500);
             if (w == WAIT_OBJECT_0) answered = true;
             else if (!IsWindow(mainWnd)) break;
         }
-        CloseHandle(req.done);
-        if (!answered || req.canceled) return false;
-        outPath = req.chosenPath;
-        return !outPath.empty();
+
+        std::lock_guard<std::mutex> lk(req->mutex);
+        bool ok = false;
+        if (answered) {
+            ok = !req->canceled && !req->chosenPath.empty();
+            if (ok) outPath = req->chosenPath;
+        }
+        else {
+            // Таймаут/окно закрыто: обработчик (если ещё не дошёл) увидит флаг
+            // и не станет писать в запрос/сигналить закрытый handle.
+            req->abandoned = true;
+        }
+        if (req->done) {
+            CloseHandle(req->done);
+            req->done = nullptr;
+        }
+        return ok;
     }
 
     static void HandleUploadOnBackground(std::wstring path, std::wstring originalName,
@@ -1172,8 +1359,15 @@ namespace Ipc {
                     g_serverUrl = U82W(srv.value("url", std::string{}));
                 if (srv.contains("login"))
                     g_serverLogin = U82W(srv.value("login", std::string{}));
-                if (srv.contains("password"))
-                    g_serverPassword = U82W(srv.value("password", std::string{}));
+                // Пароль: пустой или отсутствующий означает «не менять».
+                // UI не знает текущий пароль (в SETTINGS уходит только
+                // passwordSet), поэтому иначе он затирался бы при каждом
+                // сохранении настроек.
+                if (srv.contains("password") && srv["password"].is_string()) {
+                    const std::wstring newPassword =
+                        U82W(srv.value("password", std::string{}));
+                    if (!newPassword.empty()) g_serverPassword = newPassword;
+                }
             }
             if (p.contains("themes") && p["themes"].is_object()) {
                 const auto& th = p["themes"];
@@ -1656,8 +1850,13 @@ namespace Ipc {
                     url = TrimWs(U82W(p.value("url", std::string{})));
                 if (p.contains("login") && p["login"].is_string())
                     login = U82W(p.value("login", std::string{}));
-                if (p.contains("password") && p["password"].is_string())
-                    password = U82W(p.value("password", std::string{}));
+                // Пустое поле пароля = «использовать сохранённый»: WebView не
+                // знает текущий пароль (в SETTINGS уходит только passwordSet).
+                if (p.contains("password") && p["password"].is_string()) {
+                    const std::wstring typed =
+                        U82W(p.value("password", std::string{}));
+                    if (!typed.empty()) password = typed;
+                }
             }
 
             auto replyTest = [](bool ok, const std::wstring& msg, int status) {

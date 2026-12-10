@@ -1,6 +1,6 @@
 import React,{useEffect,useRef,useState} from 'react';
 import Modal from './Modal';
-import {SettingsPayload,isSETTINGS,isSERVER_TEST_RESULT} from '../../ipc/types';
+import {SettingsPayload,SettingsSavePayload,isSETTINGS,isSERVER_TEST_RESULT} from '../../ipc/types';
 import {sendMessage,onMessage} from '../../ipc';
 import './dialogs.css';
 
@@ -37,7 +37,9 @@ const SettingsDialog: React.FC<{onClose: () => void}>=({onClose}) => {
     // Сервер Taskas: поля вкладки и результат проверки подключения.
     const [serverUrl,setServerUrl]=useState('');
     const [serverLogin,setServerLogin]=useState('');
+    // Введённый новый пароль. Сохранённый пароль в UI не приходит никогда.
     const [serverPassword,setServerPassword]=useState('');
+    const [serverPasswordSet,setServerPasswordSet]=useState(false);
     const [serverTesting,setServerTesting]=useState(false);
     const [serverTest,setServerTest]=useState<{ok: boolean; message: string}|null>(null);
 
@@ -55,16 +57,23 @@ const SettingsDialog: React.FC<{onClose: () => void}>=({onClose}) => {
     const testSeqRef=useRef(0);
     const cancelTimerRef=useRef<number|null>(null);
 
-    const buildPayload=(): Partial<SettingsPayload> => ({
+    const buildPayload=(): SettingsSavePayload => ({
         system: {autoSaveMinutes: autoSave,saveOnExit,hideCompleted,sync},
         markdown: {CssFiles: cssFiles,JsFiles: jsFiles,JsEnabled: jsEnabled},
-        server: {url: serverUrl,login: serverLogin,password: serverPassword},
+        // Пароль отправляем только на замену. Пустое поле = «не менять»,
+        // иначе C++ затрёт сохранённый пароль пустой строкой.
+        server: {
+            url: serverUrl,
+            login: serverLogin,
+            ...(serverPassword.length>0? {password: serverPassword}: {}),
+        },
         themes: {current: themeCurrent,names: themeNames},
     });
 
     // Та же форма, но из входящего SETTINGS: по ней фиксируем «снимок»
     // загруженных значений (нельзя брать state: обработчик подписки
-    // замыкает значения первого рендера).
+    // замыкает значения первого рендера). Пароля в SETTINGS больше нет —
+    // сравниваем только url/login, а введённый пароль делает форму «грязной».
     const formFromSettings=(p: SettingsPayload) => ({
         system: {
             autoSaveMinutes: p.system.autoSaveMinutes,
@@ -80,7 +89,6 @@ const SettingsDialog: React.FC<{onClose: () => void}>=({onClose}) => {
         server: {
             url: p.server?.url ?? '',
             login: p.server?.login ?? '',
-            password: p.server?.password ?? '',
         },
         themes: {current: p.themes.current,names: p.themes.names},
     });
@@ -100,10 +108,12 @@ const SettingsDialog: React.FC<{onClose: () => void}>=({onClose}) => {
         setJsEnabled(p.markdown.JsEnabled===true);
         setThemeCurrent(p.themes.current);
         setThemeNames(p.themes.names);
-        // Сервер Taskas: секция необязательна.
+        // Сервер Taskas: секция необязательна. Сохранённый пароль native-слой
+        // не отдаёт — только признак passwordSet; поле ввода всегда чистое.
         setServerUrl(p.server?.url ?? '');
         setServerLogin(p.server?.login ?? '');
-        setServerPassword(p.server?.password ?? '');
+        setServerPassword('');
+        setServerPasswordSet(p.server?.passwordSet===true);
         setLoading(false);
     };
 
@@ -189,12 +199,14 @@ const SettingsDialog: React.FC<{onClose: () => void}>=({onClose}) => {
         const seq=++testSeqRef.current;
         setServerTesting(true);
         setServerTest(null);
-        sendMessage('SERVER_TEST',{
+        const payload: {url: string; login: string; password?: string; nonce: number}={
             url: serverUrl,
             login: serverLogin,
-            password: serverPassword,
             nonce: seq,
-        });
+        };
+        // Пустое поле — не отправляем пароль: C++ проверит сохранённый.
+        if(serverPassword.length>0) payload.password=serverPassword;
+        sendMessage('SERVER_TEST',payload);
         testTimerRef.current=window.setTimeout(() => {
             testTimerRef.current=null;
             testSeqRef.current+=1;
@@ -421,7 +433,10 @@ const SettingsDialog: React.FC<{onClose: () => void}>=({onClose}) => {
                                     className="modal-input"
                                     type="password"
                                     value={serverPassword}
-                                    autoComplete="off"
+                                    placeholder={serverPasswordSet
+                                        ? 'Пароль задан — введите новый, чтобы заменить'
+                                        : 'Пароль не задан'}
+                                    autoComplete="new-password"
                                     spellCheck={false}
                                     data-1p-ignore
                                     onChange={(e) => {
@@ -429,6 +444,13 @@ const SettingsDialog: React.FC<{onClose: () => void}>=({onClose}) => {
                                         setServerTest(null);
                                     }}
                                 />
+                                <div className="modal-hint">
+                                    {serverPasswordSet
+                                        ? 'Пароль уже задан. Оставьте поле пустым, чтобы сохранить текущий'
+                                            +' (проверка подключения тоже использует сохранённый),'
+                                            +' или введите новый пароль для замены.'
+                                        : 'Пароль не задан. Введите пароль сервера Taskas.'}
+                                </div>
                             </div>
                             <div className="modal-field">
                                 <button className="modal-btn" onClick={handleTest} disabled={serverTesting} aria-busy={serverTesting}>

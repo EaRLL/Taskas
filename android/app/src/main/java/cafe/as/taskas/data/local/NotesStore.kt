@@ -13,6 +13,12 @@ import cafe.`as`.taskas.util.DateUtils
  *
  * `folder_id` сохраняется и синхронизируется, даже если Android-UI пока не
  * показывает папки. Все изменения — в транзакции вместе с outbox-пометкой.
+ *
+ * [loadResult] отличает пустое хранилище от ошибки чтения; полная замена
+ * (`saveWithDeleted(..., replaceAll = true)` / `saveFromSync`) разрешена только
+ * после подтверждённого чтения. `load`/`loadNotes`/`loadDeleted` сохранены для
+ * совместимости; `loadNotes`/`loadDeleted` при ошибке бросают
+ * [LocalStorageReadException].
  */
 object NotesStore {
 
@@ -31,25 +37,38 @@ object NotesStore {
 
     private fun db(context: Context): TaskasDatabase = TaskasDatabase.get(context)
 
-    fun load(context: Context): NotesFile = try {
-        NoteDao(db(context).readableDatabase).loadSnapshot()
+    /** Прочитать снимок с явным различением пусто/ошибка. */
+    fun loadResult(context: Context): LoadResult<NotesFile> = try {
+        val file = NoteDao(db(context).readableDatabase).loadSnapshot()
+        LoadResult.Success(file, empty = file.notes.isEmpty() && file.deleted.isEmpty())
     } catch (e: Exception) {
         Log.e(TAG, "Не удалось прочитать заметки из SQLite", e)
-        NotesFile()
+        LoadResult.Failure(e)
     }
 
+    /**
+     * Совместимое чтение для read-only UI: при ошибке возвращает пустой снимок.
+     * Для сохранения/удаления использовать [loadResult].
+     */
+    fun load(context: Context): NotesFile = when (val result = loadResult(context)) {
+        is LoadResult.Success -> result.value
+        is LoadResult.Failure -> NotesFile()
+    }
+
+    /** Строгое чтение для sync: ошибка чтения не выглядит как пустой список. */
     fun loadNotes(context: Context): List<Note> = try {
         NoteDao(db(context).readableDatabase).loadNotes()
     } catch (e: Exception) {
         Log.e(TAG, "Не удалось прочитать заметки из SQLite", e)
-        emptyList()
+        throw LocalStorageReadException("Не удалось прочитать заметки из SQLite", e)
     }
 
+    /** Строгое чтение надгробий для sync: ошибка не превращается в пустой список. */
     fun loadDeleted(context: Context): List<Tombstone> = try {
         NoteDao(db(context).readableDatabase).loadTombstones()
     } catch (e: Exception) {
         Log.e(TAG, "Не удалось прочитать надгробия заметок", e)
-        emptyList()
+        throw LocalStorageReadException("Не удалось прочитать надгробия заметок", e)
     }
 
     /** Сохранить заметки, сохранив текущие надгробия. */
@@ -58,19 +77,36 @@ object NotesStore {
             saveWithDeleted(context, notes, loadDeleted(context))
         }
 
-    /** Сохранить заметки вместе с надгробиями. */
+    /**
+     * Сохранить заметки вместе с надгробиями.
+     * Без `replaceAll` отсутствующие в снимке строки не трогаются.
+     */
     fun saveWithDeleted(
         context: Context,
         notes: List<Note>,
         deleted: List<Tombstone>
-    ): Boolean = write(context, notes, deleted, enqueue = true)
+    ): Boolean = saveWithDeleted(context, notes, deleted, replaceAll = false)
 
-    /** Сохранение результата синка: без outbox-пометок. */
+    /**
+     * @param replaceAll `true` — подтверждённый полный снимок; отсутствующие
+     *   строки удаляются/получают надгробие. false — неполный снимок их не трогает.
+     */
+    fun saveWithDeleted(
+        context: Context,
+        notes: List<Note>,
+        deleted: List<Tombstone>,
+        replaceAll: Boolean
+    ): Boolean = write(context, notes, deleted, replaceAll, enqueue = true)
+
+    /**
+     * Сохранение результата синка: без outbox-пометок.
+     * Явный `replaceAll = true`: sync пишет полный снимок после строгого чтения.
+     */
     internal fun saveFromSync(
         context: Context,
         notes: List<Note>,
         deleted: List<Tombstone>
-    ): Boolean = write(context, notes, deleted, enqueue = false)
+    ): Boolean = write(context, notes, deleted, replaceAll = true, enqueue = false)
 
     /** Сохранить заметку (новую или изменённую) и пометить её для sync. */
     fun upsert(context: Context, note: Note): Boolean {
@@ -121,11 +157,12 @@ object NotesStore {
         context: Context,
         notes: List<Note>,
         deleted: List<Tombstone>,
+        replaceAll: Boolean,
         enqueue: Boolean
     ): Boolean = LocalWriteTracker.withLock {
         val ok = try {
             db(context).transaction { database ->
-                NoteDao(database).save(notes, deleted, enqueue)
+                NoteDao(database).save(notes, deleted, enqueue, replaceAll)
             }
         } catch (e: Exception) {
             Log.e(TAG, "Не удалось записать заметки в SQLite", e)

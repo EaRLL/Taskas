@@ -28,8 +28,12 @@ object ServerPushBuilder {
         val sentTasks: Int,
         val sentNotes: Int,
         val sentFolders: Int,
-        /** id, которые не отправлены (лимиты/невалидный id) — их рано снимать. */
-        val skippedKeys: Set<Pair<String, String>> = emptySet()
+        /** id, которые не отправлены (лимиты/невалидный id/нет данных) — их рано снимать. */
+        val skippedKeys: Set<Pair<String, String>> = emptySet(),
+        /** id, для которых реально сформировано изменение (сущность к id). */
+        val sentKeys: Set<Pair<String, String>> = emptySet(),
+        /** id живых заметок, для которых отправлен и note_texts. */
+        val sentNoteTextIds: Set<String> = emptySet()
     ) {
         /** Сколько id пропущено из-за лимитов/невалидного id. */
         val skipped: Int get() = skippedKeys.size
@@ -65,6 +69,8 @@ object ServerPushBuilder {
         val noteTextChanges = ArrayList<ServerNoteTextChange>()
         val folderChanges = ArrayList<ServerNoteFolderChange>()
         val skippedKeys = HashSet<Pair<String, String>>()
+        val sentKeys = HashSet<Pair<String, String>>()
+        val sentNoteTextIds = HashSet<String>()
 
         for (id in snapshot.taskIds) {
             if (!ServerMapper.isValidId(id)) {
@@ -78,10 +84,18 @@ object ServerPushBuilder {
                     continue
                 }
                 taskChanges += ServerMapper.taskChange(live, zone)
+                sentKeys += Outbox.ENTITY_TASKS to id
                 continue
             }
-            val deleted = deletedTaskById[id] ?: continue
+            val deleted = deletedTaskById[id]
+            if (deleted == null) {
+                // Локальная строка исчезла между снимком и сборкой: отправить
+                // нечего, подтверждать нельзя — оставляем метку до повтора.
+                skippedKeys += Outbox.ENTITY_TASKS to id
+                continue
+            }
             taskChanges += ServerMapper.taskTombstoneChange(deleted, zone)
+            sentKeys += Outbox.ENTITY_TASKS to id
         }
 
         for (id in snapshot.noteIds) {
@@ -97,10 +111,17 @@ object ServerPushBuilder {
                 }
                 noteChanges += ServerMapper.noteChange(live, zone)
                 noteTextChanges += ServerMapper.noteTextChange(live, zone)
+                sentKeys += Outbox.ENTITY_NOTES to id
+                sentNoteTextIds += id
                 continue
             }
-            val deleted = deletedNoteById[id] ?: continue
+            val deleted = deletedNoteById[id]
+            if (deleted == null) {
+                skippedKeys += Outbox.ENTITY_NOTES to id
+                continue
+            }
             noteChanges += ServerMapper.noteTombstoneChange(deleted, zone)
+            sentKeys += Outbox.ENTITY_NOTES to id
         }
 
         for (id in snapshot.folderIds) {
@@ -115,10 +136,16 @@ object ServerPushBuilder {
                     continue
                 }
                 folderChanges += ServerMapper.noteFolderChange(live, zone)
+                sentKeys += Outbox.ENTITY_NOTE_FOLDERS to id
                 continue
             }
-            val deleted = deletedFolderById[id] ?: continue
+            val deleted = deletedFolderById[id]
+            if (deleted == null) {
+                skippedKeys += Outbox.ENTITY_NOTE_FOLDERS to id
+                continue
+            }
             folderChanges += ServerMapper.noteFolderTombstoneChange(deleted, zone)
+            sentKeys += Outbox.ENTITY_NOTE_FOLDERS to id
         }
 
         return Built(
@@ -132,7 +159,9 @@ object ServerPushBuilder {
             sentTasks = taskChanges.size,
             sentNotes = noteChanges.size,
             sentFolders = folderChanges.size,
-            skippedKeys = skippedKeys
+            skippedKeys = skippedKeys,
+            sentKeys = sentKeys,
+            sentNoteTextIds = sentNoteTextIds
         )
     }
 

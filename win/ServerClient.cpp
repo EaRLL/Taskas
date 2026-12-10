@@ -632,6 +632,33 @@ bool QueryHeaderString(HINTERNET request, const wchar_t* headerName,
     return !out.empty();
 }
 
+// Числовое значение заголовка как 64-битное. WinHTTP_QUERY_FLAG_NUMBER отдаёт
+// только DWORD, поэтому Content-Length больше 4 ГиБ терял старшие биты;
+// читаем строку и разбираем в uint64_t.
+bool QueryHeaderU64(HINTERNET request, const wchar_t* headerName,
+    unsigned long long& out)
+{
+    out = 0;
+    std::wstring text;
+    if (!QueryHeaderString(request, headerName, text)) return false;
+    const size_t b = text.find_first_not_of(L" \t\r\n");
+    if (b == std::wstring::npos) return false;
+    const size_t e = text.find_last_not_of(L" \t\r\n");
+    const std::wstring value = text.substr(b, e - b + 1);
+    if (value.empty()) return false;
+    for (wchar_t c : value) {
+        if (c < L'0' || c > L'9') return false;
+    }
+    try {
+        out = std::stoull(value);
+    }
+    catch (...) {
+        out = 0;
+        return false;
+    }
+    return true;
+}
+
 // Имя файла из заголовков: разбор и приоритет — в HttpFileName.h
 // (filename*= → X-File-Name → filename="..."; percent-decode UTF-8).
 std::wstring FileNameFromHeaders(const std::wstring& disposition,
@@ -906,13 +933,10 @@ bool Request(const Config& cfg, const std::wstring& method,
 
         // Проверка полноты по Content-Length. Если ответ сжат (nginx), длина в
         // заголовке — это размер сжатых данных, а WinHTTP уже разжал тело,
-        // поэтому в таком случае проверку пропускаем.
-        DWORD declaredLength = 0;
-        DWORD declaredLengthSize = (DWORD)sizeof(declaredLength);
-        const bool hasDeclaredLength = WinHttpQueryHeaders(request.get(),
-            WINHTTP_QUERY_CONTENT_LENGTH | WINHTTP_QUERY_FLAG_NUMBER,
-            WINHTTP_HEADER_NAME_BY_INDEX, &declaredLength,
-            &declaredLengthSize, WINHTTP_NO_HEADER_INDEX) != FALSE;
+        // поэтому в таком случае проверку пропускаем. Длину читаем 64-битно.
+        unsigned long long declaredLength = 0;
+        const bool hasDeclaredLength =
+            QueryHeaderU64(request.get(), L"Content-Length", declaredLength);
 
         wchar_t contentEncoding[64] = {};
         DWORD contentEncodingSize = (DWORD)sizeof(contentEncoding);
@@ -922,12 +946,12 @@ bool Request(const Config& cfg, const std::wstring& method,
             &contentEncodingSize, WINHTTP_NO_HEADER_INDEX) != FALSE;
 
         if (hasDeclaredLength && !hasContentEncoding && declaredLength > 0 &&
-            responseBody.size() != (size_t)declaredLength) {
+            (unsigned long long)responseBody.size() != declaredLength) {
             out.body = std::move(responseBody);
             out.error = L"Ответ сервера получен не полностью (" +
                 std::to_wstring((unsigned long long)responseBody.size()) +
                 L" из " +
-                std::to_wstring((unsigned long long)declaredLength) +
+                std::to_wstring(declaredLength) +
                 L" байт)";
             return false;
         }
@@ -1070,13 +1094,14 @@ bool DownloadFileToPath(const Config& cfg, const std::wstring& path,
         return false;
     }
 
+    // Размер файла читаем 64-битно (Content-Length может быть > 4 ГиБ):
+    // он нужен прогрессу и финальной сверке done == total.
     uint64_t total = 0;
-    DWORD declared = 0, declaredSize = (DWORD)sizeof(declared);
-    if (WinHttpQueryHeaders(request.get(),
-        WINHTTP_QUERY_CONTENT_LENGTH | WINHTTP_QUERY_FLAG_NUMBER,
-        WINHTTP_HEADER_NAME_BY_INDEX, &declared, &declaredSize,
-        WINHTTP_NO_HEADER_INDEX)) {
-        total = (uint64_t)declared;
+    {
+        unsigned long long declared = 0;
+        if (QueryHeaderU64(request.get(), L"Content-Length", declared)) {
+            total = (uint64_t)declared;
+        }
     }
 
     const std::wstring destW = destPath;

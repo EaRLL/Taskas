@@ -37,6 +37,11 @@ namespace ServerSync {
     // url + login + password непусты.
     bool IsConfigured();
 
+    // Контракт идентификатора сущности на сервере: [A-Za-z0-9_-]{1,64}.
+    // Клиент обязан проверять id тем же правилом: иначе сервер такой элемент
+    // не примет, а локальная правка потерялась бы молча (см. Push → skipped).
+    bool IsValidEntityId(const std::wstring& id);
+
     // ---- Ревизия последней синхронизации ----
     // Главный поток задаёт после применения/пуша, фоновый — читает.
     void SetBaseRev(const std::wstring& rev);
@@ -93,6 +98,17 @@ namespace ServerSync {
         PullResult& out);
 
     // ---- Push ----
+    // Элементы, которые локальная сериализация не отправила (невалидный id,
+    // запись отсутствует в снимке, превышен лимит размера заметки). Сервер о
+    // них не узнает, поэтому подтверждать их нельзя: AppSync оставит их
+    // dirty/outbox и покажет пользователю причину.
+    struct SkippedIds {
+        std::vector<std::wstring> taskIds;
+        std::vector<std::wstring> noteIds;
+        std::vector<std::wstring> folderIds;
+        std::wstring reason;   // первая причина — для сообщения пользователю
+    };
+
     struct PushOutcome {
         std::vector<Task>               tasks;         // дельты из ответа
         std::vector<Tombstone>          deletedTasks;
@@ -101,9 +117,14 @@ namespace ServerSync {
         std::vector<NoteFolder>         folders;
         std::vector<Tombstone>          deletedFolders;
         std::vector<ServerConflictInfo> conflicts;
+        SkippedIds                      skipped;       // не отправлено локально
         // Есть конфликт server_newer, но сервер не прислал версию элемента —
         // нужна полная сверка (pull с base_rev = 0) на следующем цикле.
         bool needsFullRepull = false;
+        // true — push был отклонён reset_required; клиент перезагрузил полный
+        // снимок (base_rev=0) и успешно повторил push. Изменения этого цикла
+        // подтверждает обычный путь CommitDirty; если повтор тоже отклонён,
+        // Push вернёт false, а dirty/outbox останутся.
         bool resetRequired = false;
     };
 

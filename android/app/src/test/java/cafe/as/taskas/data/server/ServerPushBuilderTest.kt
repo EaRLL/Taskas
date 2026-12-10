@@ -67,6 +67,13 @@ class ServerPushBuilderTest {
         assertEquals(2, built.changes.tasks.size)
         assertEquals(2, built.sentTasks)
         assertEquals(0, built.skipped)
+        assertEquals(
+            setOf(
+                Outbox.ENTITY_TASKS to "t1",
+                Outbox.ENTITY_TASKS to "t2"
+            ),
+            built.sentKeys
+        )
         val live = built.changes.tasks.first { it.id == "t1" }
         assertEquals(0, live.deleted)
         assertEquals("2026-12-01", live.dueDate)
@@ -145,6 +152,8 @@ class ServerPushBuilderTest {
         assertEquals("n1", built.changes.noteTexts.single().noteId)
         assertEquals("текст", built.changes.noteTexts.single().content)
         assertEquals(1, built.sentNotes)
+        assertEquals(setOf(Outbox.ENTITY_NOTES to "n1"), built.sentKeys)
+        assertEquals(setOf("n1"), built.sentNoteTextIds)
     }
 
     @Test
@@ -161,6 +170,8 @@ class ServerPushBuilderTest {
         assertEquals(1, built.changes.notes.size)
         assertEquals(1, built.changes.notes.single().deleted)
         assertTrue("для надгробия текст не отправляется", built.changes.noteTexts.isEmpty())
+        assertEquals(setOf(Outbox.ENTITY_NOTES to "n1"), built.sentKeys)
+        assertTrue(built.sentNoteTextIds.isEmpty())
     }
 
     @Test
@@ -246,7 +257,7 @@ class ServerPushBuilderTest {
     }
 
     @Test
-    fun `dirty id without entity is ignored`() {
+    fun `dirty ids without entity are skipped and not sent`() {
         val built = ServerPushBuilder.build(
             snapshot = snapshot(listOf("ghost"), listOf("ghost-note")),
             tasks = emptyList(),
@@ -258,7 +269,8 @@ class ServerPushBuilderTest {
 
         assertTrue(built.changes.tasks.isEmpty())
         assertTrue(built.changes.notes.isEmpty())
-        assertEquals(0, built.skipped)
+        assertTrue(built.sentKeys.isEmpty())
+        assertEquals(2, built.skipped)
     }
 
     @Test

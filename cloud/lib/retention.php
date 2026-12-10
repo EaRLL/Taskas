@@ -13,13 +13,18 @@ require_once __DIR__ . '/files.php';
  * Держать их вечно незачем: если запись удалена больше TOMBSTONE_RETENTION_DAYS
  * дней назад, сервер удаляет её физически (hard delete).
  *
- * Защита от «воскрешения»: перед удалением поднимается водяной знак
- * `user_rev.prune_before` (см. rev_set_prune_before). Клиент, который был офлайн
- * дольше срока, получит `reset_required` и перезагрузит данные целиком, вместо
- * того чтобы push'ем вернуть удалённую запись обратно.
+ * Защита от «воскрешения»: удаление строк пользователя и подъём водяного знака
+ * `user_rev.prune_before` выполняются в ОДНОЙ транзакции (см. rev_set_prune_before).
+ * Клиент, который был офлайн дольше срока, получит `reset_required` и
+ * перезагрузит данные целиком, вместо того чтобы push'ем вернуть удалённую запись.
  *
- * Для файлов после удаления строк вызывается gc_blob_if_unreferenced():
- * содержимое исчезает только если на sha256 не осталось ЖИВЫХ ссылок.
+ * Каждая строка удаляется условным DELETE с перепроверкой `deleted = 1`,
+ * `updated_at < cutoff` и `rev`: если sync успел восстановить запись (deleted 1→0),
+ * дедуп/повторная загрузка продлила `updated_at` или ревизия изменилась, строка
+ * не трогается (rowCount = 0) и остаётся до следующего прогона.
+ *
+ * Для файлов после commit вызывается gc_blob_if_unreferenced(): содержимое
+ * исчезает только если на sha256 не осталось ЖИВЫХ ссылок.
  */
 
 /**
@@ -87,144 +92,150 @@ function prune_tombstones(PDO $pdo, int $days, int $limit = 500, bool $dryRun = 
     }
 
     // --- Реальное удаление ---
-    $revByUser = []; // user_id => максимальная ревизия удалённых надгробий
-    $blobShas = [];  // sha256 файлов, для которых нужен GC после commit
-
-    // Задачи.
-    $sel = $pdo->prepare(
+    // Кандидаты выбираются с LIMIT (как раньше), но удаляются и коммитятся
+    // по пользователям: для каждого — одна транзакция «удаления + prune_before».
+    $tasksSel = $pdo->prepare(
         'SELECT user_id, id, rev FROM tasks WHERE deleted = 1 AND updated_at < ? ORDER BY rev ASC LIMIT ?'
     );
-    $sel->bindValue(1, $cutoff, PDO::PARAM_STR);
-    $sel->bindValue(2, $limit, PDO::PARAM_INT);
-    $sel->execute();
-    $rows = $sel->fetchAll();
-    if ($rows !== []) {
-        db_tx(static function (PDO $pdo) use ($rows): void {
-            foreach (array_chunk($rows, 200) as $chunk) {
-                $ph = implode(',', array_fill(0, count($chunk), '(?, ?)'));
-                $params = [];
-                foreach ($chunk as $r) {
-                    $params[] = $r['user_id'];
-                    $params[] = $r['id'];
-                }
-                $pdo->prepare('DELETE FROM tasks WHERE (user_id, id) IN (' . $ph . ')')->execute($params);
-            }
-        });
-        $result['tasks'] = count($rows);
-        foreach ($rows as $r) {
-            $uid = (int) $r['user_id'];
-            $revByUser[$uid] = max($revByUser[$uid] ?? 0, (int) $r['rev']);
-        }
-    }
+    $tasksSel->bindValue(1, $cutoff, PDO::PARAM_STR);
+    $tasksSel->bindValue(2, $limit, PDO::PARAM_INT);
+    $tasksSel->execute();
+    $taskRows = $tasksSel->fetchAll();
 
-    // Папки заметок (сами заметки обрабатываются ниже).
-    $sel = $pdo->prepare(
+    $foldersSel = $pdo->prepare(
         'SELECT user_id, id, rev FROM note_folders WHERE deleted = 1 AND updated_at < ? ORDER BY rev ASC LIMIT ?'
     );
-    $sel->bindValue(1, $cutoff, PDO::PARAM_STR);
-    $sel->bindValue(2, $limit, PDO::PARAM_INT);
-    $sel->execute();
-    $folderRows = $sel->fetchAll();
-    if ($folderRows !== []) {
-        db_tx(static function (PDO $pdo) use ($folderRows): void {
-            foreach (array_chunk($folderRows, 200) as $chunk) {
-                $ph = implode(',', array_fill(0, count($chunk), '(?, ?)'));
-                $params = [];
-                foreach ($chunk as $r) {
-                    $params[] = $r['user_id'];
-                    $params[] = $r['id'];
-                }
-                $pdo->prepare('DELETE FROM note_folders WHERE (user_id, id) IN (' . $ph . ')')->execute($params);
-            }
-        });
-        $result['note_folders'] = count($folderRows);
-        foreach ($folderRows as $r) {
-            $uid = (int) $r['user_id'];
-            $revByUser[$uid] = max($revByUser[$uid] ?? 0, (int) $r['rev']);
-        }
-    }
+    $foldersSel->bindValue(1, $cutoff, PDO::PARAM_STR);
+    $foldersSel->bindValue(2, $limit, PDO::PARAM_INT);
+    $foldersSel->execute();
+    $folderRows = $foldersSel->fetchAll();
 
-    // Заметки + их тексты.
-    $sel = $pdo->prepare(
+    $notesSel = $pdo->prepare(
         'SELECT user_id, id, rev FROM notes WHERE deleted = 1 AND updated_at < ? ORDER BY rev ASC LIMIT ?'
     );
-    $sel->bindValue(1, $cutoff, PDO::PARAM_STR);
-    $sel->bindValue(2, $limit, PDO::PARAM_INT);
-    $sel->execute();
-    $noteRows = $sel->fetchAll();
-    if ($noteRows !== []) {
-        $texts = 0;
-        db_tx(static function (PDO $pdo) use ($noteRows, &$texts): void {
-            foreach (array_chunk($noteRows, 200) as $chunk) {
-                $ph = implode(',', array_fill(0, count($chunk), '(?, ?)'));
-                $params = [];
-                foreach ($chunk as $r) {
-                    $params[] = $r['user_id'];
-                    $params[] = $r['id'];
-                }
-                $del = $pdo->prepare('DELETE FROM note_texts WHERE (user_id, note_id) IN (' . $ph . ')');
-                $del->execute($params);
-                $texts += $del->rowCount();
-                $pdo->prepare('DELETE FROM notes WHERE (user_id, id) IN (' . $ph . ')')->execute($params);
-            }
-        });
-        $result['notes'] = count($noteRows);
-        $result['note_texts'] = $texts;
-        foreach ($noteRows as $r) {
-            $uid = (int) $r['user_id'];
-            $revByUser[$uid] = max($revByUser[$uid] ?? 0, (int) $r['rev']);
-        }
-    }
+    $notesSel->bindValue(1, $cutoff, PDO::PARAM_STR);
+    $notesSel->bindValue(2, $limit, PDO::PARAM_INT);
+    $notesSel->execute();
+    $noteRows = $notesSel->fetchAll();
 
-    // Файлы (строки), содержимое освобождаем после commit.
-    $sel = $pdo->prepare(
+    $filesSel = $pdo->prepare(
         'SELECT user_id, id, rev, sha256 FROM files WHERE deleted = 1 AND updated_at < ? ORDER BY rev ASC LIMIT ?'
     );
-    $sel->bindValue(1, $cutoff, PDO::PARAM_STR);
-    $sel->bindValue(2, $limit, PDO::PARAM_INT);
-    $sel->execute();
-    $fileRows = $sel->fetchAll();
-    if ($fileRows !== []) {
-        db_tx(static function (PDO $pdo) use ($fileRows): void {
-            foreach (array_chunk($fileRows, 200) as $chunk) {
-                $ph = implode(',', array_fill(0, count($chunk), '(?, ?)'));
-                $params = [];
-                foreach ($chunk as $r) {
-                    $params[] = $r['user_id'];
-                    $params[] = $r['id'];
+    $filesSel->bindValue(1, $cutoff, PDO::PARAM_STR);
+    $filesSel->bindValue(2, $limit, PDO::PARAM_INT);
+    $filesSel->execute();
+    $fileRows = $filesSel->fetchAll();
+
+    /** @var array<int,array{tasks:list<array<string,mixed>>,note_folders:list<array<string,mixed>>,notes:list<array<string,mixed>>,files:list<array<string,mixed>>}> $byUser */
+    $byUser = [];
+    foreach ($taskRows as $row) {
+        $byUser[(int) $row['user_id']]['tasks'][] = $row;
+    }
+    foreach ($folderRows as $row) {
+        $byUser[(int) $row['user_id']]['note_folders'][] = $row;
+    }
+    foreach ($noteRows as $row) {
+        $byUser[(int) $row['user_id']]['notes'][] = $row;
+    }
+    foreach ($fileRows as $row) {
+        $byUser[(int) $row['user_id']]['files'][] = $row;
+    }
+
+    foreach ($byUser as $uid => $group) {
+        $userBlobShas = [];
+        $counts = db_tx(static function (PDO $pdo) use ($uid, $group, $cutoff, &$userBlobShas): array {
+            // Порядок блокировок: сначала user_rev, затем строки таблиц —
+            // так retention сериализуется с sync/commit/prepare и не удаляет
+            // строку, которую параллельно восстановили или обновили.
+            rev_lock_next($pdo, $uid);
+
+            $counts = ['tasks' => 0, 'note_folders' => 0, 'notes' => 0, 'note_texts' => 0, 'files' => 0];
+            $maxRev = 0;
+
+            $delTask = $pdo->prepare(
+                'DELETE FROM tasks WHERE user_id = ? AND id = ? AND deleted = 1 AND updated_at < ? AND rev = ?'
+            );
+            foreach ($group['tasks'] ?? [] as $row) {
+                $delTask->execute([$uid, (string) $row['id'], $cutoff, (int) $row['rev']]);
+                if ($delTask->rowCount() === 1) {
+                    $counts['tasks']++;
+                    $maxRev = max($maxRev, (int) $row['rev']);
                 }
-                $pdo->prepare('DELETE FROM files WHERE (user_id, id) IN (' . $ph . ')')->execute($params);
             }
+
+            $delFolder = $pdo->prepare(
+                'DELETE FROM note_folders WHERE user_id = ? AND id = ? AND deleted = 1 AND updated_at < ? AND rev = ?'
+            );
+            foreach ($group['note_folders'] ?? [] as $row) {
+                $delFolder->execute([$uid, (string) $row['id'], $cutoff, (int) $row['rev']]);
+                if ($delFolder->rowCount() === 1) {
+                    $counts['note_folders']++;
+                    $maxRev = max($maxRev, (int) $row['rev']);
+                }
+            }
+
+            // Заметку удаляем только если она всё ещё надгробие; тексты — только
+            // у фактически удалённой заметки.
+            $delNote = $pdo->prepare(
+                'DELETE FROM notes WHERE user_id = ? AND id = ? AND deleted = 1 AND updated_at < ? AND rev = ?'
+            );
+            $delText = $pdo->prepare('DELETE FROM note_texts WHERE user_id = ? AND note_id = ?');
+            foreach ($group['notes'] ?? [] as $row) {
+                $delNote->execute([$uid, (string) $row['id'], $cutoff, (int) $row['rev']]);
+                if ($delNote->rowCount() !== 1) {
+                    continue;
+                }
+                $counts['notes']++;
+                $maxRev = max($maxRev, (int) $row['rev']);
+                $delText->execute([$uid, (string) $row['id']]);
+                $counts['note_texts'] += $delText->rowCount();
+            }
+
+            $delFile = $pdo->prepare(
+                'DELETE FROM files WHERE user_id = ? AND id = ? AND deleted = 1 AND updated_at < ? AND rev = ?'
+            );
+            foreach ($group['files'] ?? [] as $row) {
+                $delFile->execute([$uid, (string) $row['id'], $cutoff, (int) $row['rev']]);
+                if ($delFile->rowCount() !== 1) {
+                    continue;
+                }
+                $counts['files']++;
+                $maxRev = max($maxRev, (int) $row['rev']);
+                $sha = (string) ($row['sha256'] ?? '');
+                if (is_valid_sha256($sha)) {
+                    $userBlobShas[$sha] = true;
+                }
+            }
+
+            if ($maxRev > 0) {
+                // Watermark — в той же транзакции: сбой откатит и удаления,
+                // и подъём prune_before (C3-02).
+                rev_set_prune_before($pdo, $uid, $maxRev);
+            }
+
+            return $counts + ['watermark' => $maxRev > 0 ? 1 : 0];
         });
-        $result['files'] = count($fileRows);
-        foreach ($fileRows as $r) {
-            $sha = (string) $r['sha256'];
-            if (is_valid_sha256($sha)) {
-                $blobShas[$sha] = true;
+
+        $result['tasks'] += $counts['tasks'];
+        $result['note_folders'] += $counts['note_folders'];
+        $result['notes'] += $counts['notes'];
+        $result['note_texts'] += $counts['note_texts'];
+        $result['files'] += $counts['files'];
+        $result['watermark_users'] += $counts['watermark'];
+
+        // GC — строго после commit этого пользователя; gc_blob_if_unreferenced
+        // повторно проверяет живые ссылки под своей транзакцией. Даже если
+        // следующий пользователь упадёт, уже удалённые blob'ы не останутся.
+        foreach (array_keys($userBlobShas) as $sha) {
+            $path = file_blob_path($sha);
+            $sizeBefore = @filesize($path);
+            gc_blob_if_unreferenced($pdo, $sha);
+            if ($sizeBefore !== false && !is_file($path)) {
+                $result['blobs']++;
+                $result['bytes'] += (int) $sizeBefore;
             }
-            $uid = (int) $r['user_id'];
-            $revByUser[$uid] = max($revByUser[$uid] ?? 0, (int) $r['rev']);
         }
     }
-
-    // GC содержимого — только после commit и только если не осталось живых ссылок.
-    foreach (array_keys($blobShas) as $sha) {
-        $path = file_blob_path($sha);
-        $sizeBefore = @filesize($path);
-        gc_blob_if_unreferenced($pdo, $sha);
-        if ($sizeBefore !== false && !is_file($path)) {
-            $result['blobs']++;
-            $result['bytes'] += (int) $sizeBefore;
-        }
-    }
-
-    // Водяной знак компакции — ПО КАЖДОМУ пользователю отдельно
-    // (ревизии нумеруются в пределах пользователя). Клиент с base_rev ниже знака
-    // получит reset_required и перезагрузит данные, а не воскресит удалённое.
-    foreach ($revByUser as $uid => $rev) {
-        rev_set_prune_before($pdo, $uid, $rev);
-    }
-    $result['watermark_users'] = count($revByUser);
 
     return $result;
 }

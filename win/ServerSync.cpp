@@ -11,6 +11,10 @@
 //        * сервер вернул полную версию элемента — отдаём её в outcome;
 //        * только server_newer/server_updated_at — просим полную сверку
 //          (needsFullRepull), т.к. версия может быть старше нашей base_rev.
+//      Если сервер ответил reset_required (base_rev позади prune_before или
+//      впереди head — БД восстановили), push НЕ применяется: изменения не
+//      считаются отправленными (dirty/outbox сохраняются), а Push сам делает
+//      полный pull с base_rev=0 и повторяет push один раз.
 //
 // Форматы: клиент "YYYY_MM_DD_HH_MM_SS[_mmm]" (локальное), сервер
 // "YYYY-MM-DD HH:MM:SS.mmm" (UTC). Сравнение — по строкам (лексикографически
@@ -36,6 +40,19 @@ using json = nlohmann::json;
 
 namespace ServerSync {
 
+// Контракт идентификатора сущности на сервере: [A-Za-z0-9_-]{1,64}.
+// Определён вне анонимного namespace, чтобы клиентский IPC-валидатор
+// пользовался тем же правилом, а не своей копией.
+bool IsValidEntityId(const std::wstring& id) {
+    if (id.empty() || id.size() > 64) return false;
+    for (wchar_t c : id) {
+        bool ok = (c >= L'a' && c <= L'z') || (c >= L'A' && c <= L'Z') ||
+                  (c >= L'0' && c <= L'9') || c == L'_' || c == L'-';
+        if (!ok) return false;
+    }
+    return true;
+}
+
 namespace {
 
 // =============================================================
@@ -47,16 +64,6 @@ std::wstring TrimWs(const std::wstring& s) {
     if (b == std::wstring::npos) return L"";
     size_t e = s.find_last_not_of(L" \t\r\n");
     return s.substr(b, e - b + 1);
-}
-
-bool IsValidEntityId(const std::wstring& id) {
-    if (id.empty() || id.size() > 64) return false;
-    for (wchar_t c : id) {
-        bool ok = (c >= L'a' && c <= L'z') || (c >= L'A' && c <= L'Z') ||
-                  (c >= L'0' && c <= L'9') || c == L'_' || c == L'-';
-        if (!ok) return false;
-    }
-    return true;
 }
 
 // Число из строки: "" / "0" → 0; мусор → false.
@@ -1060,8 +1067,21 @@ bool Push(const taskas_server::Config& cfg, const DirtySets& dirty,
     changes["note_texts"] = json::array();
     changes["files"] = json::array();
 
+    // Локально пропущенные элементы: сервер о них не узнает, поэтому AppSync
+    // не должен подтверждать их (снимать dirty/outbox). Каждая ветка `continue`
+    // ниже обязана сначала записать id сюда.
+    SkippedIds skipped;
+    auto skipId = [&skipped](std::vector<std::wstring>& dst, const std::wstring& id,
+        const wchar_t* why) {
+        dst.push_back(id);
+        if (skipped.reason.empty()) skipped.reason = why;
+        };
+
     for (const auto& id : dirty.taskIds) {
-        if (!IsValidEntityId(id)) continue;
+        if (!IsValidEntityId(id)) {
+            skipId(skipped.taskIds, id, L"недопустимый идентификатор");
+            continue;
+        }
         auto live = taskById.find(id);
         if (live != taskById.end()) {
             changes["tasks"].push_back(TaskToServerJson(*live->second));
@@ -1070,10 +1090,16 @@ bool Push(const taskas_server::Config& cfg, const DirtySets& dirty,
         auto del = delTaskById.find(id);
         if (del != delTaskById.end()) {
             changes["tasks"].push_back(DeletedTaskToServerJson(*del->second));
+            continue;
         }
+        // Ни живой записи, ни надгробия — отправлять нечего.
+        skipId(skipped.taskIds, id, L"запись отсутствует в локальном снимке");
     }
     for (const auto& id : dirty.folderIds) {
-        if (!IsValidEntityId(id)) continue;
+        if (!IsValidEntityId(id)) {
+            skipId(skipped.folderIds, id, L"недопустимый идентификатор");
+            continue;
+        }
         auto live = folderById.find(id);
         if (live != folderById.end()) {
             changes["note_folders"].push_back(NoteFolderToServerJson(*live->second));
@@ -1082,12 +1108,24 @@ bool Push(const taskas_server::Config& cfg, const DirtySets& dirty,
         auto del = delFolderById.find(id);
         if (del != delFolderById.end()) {
             changes["note_folders"].push_back(DeletedNoteFolderToServerJson(*del->second));
+            continue;
         }
+        skipId(skipped.folderIds, id, L"запись отсутствует в локальном снимке");
     }
     for (const auto& id : dirty.noteIds) {
-        if (!IsValidEntityId(id)) continue;
+        if (!IsValidEntityId(id)) {
+            skipId(skipped.noteIds, id, L"недопустимый идентификатор");
+            continue;
+        }
         auto live = noteById.find(id);
         if (live != noteById.end()) {
+            // Сервер отклоняет текст заметки больше 1 МиБ — локально не
+            // отправляем, чтобы не терять её из dirty молча (сравнение по
+            // длине wstring консервативно: не пропускает то, что сервер принял бы).
+            if (live->second->text.size() > kServerMaxNoteTextBytes) {
+                skipId(skipped.noteIds, id, L"превышен лимит размера заметки (1 МиБ)");
+                continue;
+            }
             changes["notes"].push_back(NoteToServerJson(*live->second));
             changes["note_texts"].push_back(NoteTextToServerJson(*live->second));
             continue;
@@ -1095,11 +1133,15 @@ bool Push(const taskas_server::Config& cfg, const DirtySets& dirty,
         auto del = delNoteById.find(id);
         if (del != delNoteById.end()) {
             changes["notes"].push_back(DeletedNoteToServerJson(*del->second));
+            continue;
         }
+        skipId(skipped.noteIds, id, L"запись отсутствует в локальном снимке");
     }
+    if (out) out->skipped = std::move(skipped);
 
     long long baseInt = 0;
     if (!ParseRevLong(TrimWs(GetBaseRev()), baseInt)) baseInt = 0;
+    const std::wstring baseRevBefore = GetBaseRev();
 
     json firstReq;
     firstReq["base_rev"] = baseInt;
@@ -1107,9 +1149,18 @@ bool Push(const taskas_server::Config& cfg, const DirtySets& dirty,
 
     Accumulator acc;
     std::wstring finalRev;
+    // first=true — следующий запрос несёт наши изменения; после первого
+    // принятого сервером ответа — false (дальше только страницы pull).
     bool first = true;
+    bool conflictsCollected = false;
     const int kMaxPages = 10000;
-    bool resetDone = false;
+    // reset_required означает, что сервер НЕ применил push (изменения не
+    // записаны, ревизии не выделены). Разрешаем ровно один цикл
+    // «полный pull с base_rev=0 + повтор push», чтобы не уйти в бесконечный
+    // цикл при повторном reset.
+    const int kMaxResetRetries = 1;
+    int resetRetries = 0;
+    bool resetSeen = false;
 
     for (int page = 0; page < kMaxPages; ++page) {
         std::string requestJson;
@@ -1127,51 +1178,84 @@ bool Push(const taskas_server::Config& cfg, const DirtySets& dirty,
         std::wstring err;
         if (!taskas_server::Sync(cfg, requestJson, body, err)) {
             outError = err.empty() ? L"Ошибка сети при отправке изменений" : err;
+            if (resetSeen) SetBaseRev(baseRevBefore);
             return false;
         }
 
         bool hasMore = false;
         bool reset = false;
-        if (!ParseSyncResponse(body, acc, hasMore, reset, outError)) return false;
+        if (!ParseSyncResponse(body, acc, hasMore, reset, outError)) {
+            if (resetSeen) SetBaseRev(baseRevBefore);
+            return false;
+        }
 
-        if (first && out) CollectConflicts(body, *out);
+        if (reset) {
+            // Push отклонён. dirty/outbox НЕ подтверждаем: их снимает
+            // CommitDirty только после успешного push, а локальные правки
+            // остаются в outbox и уходят повтором ниже. Ответ-отказ в acc
+            // не используем — перечитываем полный снимок сервера.
+            if (resetRetries >= kMaxResetRetries) {
+                SetBaseRev(baseRevBefore);
+                outError = L"Сервер повторно отклонил изменения (reset_required). "
+                    L"Локальные правки сохранены и будут отправлены при следующей "
+                    L"синхронизации";
+                return false;
+            }
+            ++resetRetries;
+            resetSeen = true;
+
+            acc = Accumulator{};
+            PullResult full;
+            if (!PullFrom(cfg, L"0", full)) {
+                SetBaseRev(baseRevBefore);
+                outError = full.error.empty()
+                    ? L"Не удалось перезагрузить данные после reset_required"
+                    : full.error;
+                return false;
+            }
+            for (auto& t : full.tasks) acc.tasks[t.id] = std::move(t);
+            for (auto& t : full.deletedTasks) acc.delTasks[t.id] = std::move(t);
+            for (const auto& d : full.noteDeltas) {
+                if (d.note.title.empty() && !d.hasText) {
+                    Note n;
+                    n.id = d.note.id;
+                    n.modified = d.note.modified;
+                    acc.noteMeta[d.note.id] = std::move(n);
+                }
+                else {
+                    acc.noteMeta[d.note.id] = d.note;
+                }
+                if (d.hasText) {
+                    acc.noteText[d.note.id] = TextRow{ d.note.text, d.textModified };
+                }
+            }
+            for (auto& t : full.deletedNotes) acc.delNotes[t.id] = std::move(t);
+            for (auto& f : full.folders) acc.folders[f.id] = std::move(f);
+            for (auto& t : full.deletedFolders) acc.delFolders[t.id] = std::move(t);
+            finalRev = full.rev;
+            long long pulledRev = 0;
+            if (!ParseRevLong(TrimWs(full.rev), pulledRev)) pulledRev = 0;
+            baseInt = pulledRev;
+            // Повторяем push: та же полезная нагрузка, но base_rev — уже из
+            // полного снимка (иначе сервер снова увидит устаревшую/впереди
+            // head ревизию и опять ответит reset_required).
+            firstReq["base_rev"] = baseInt;
+            first = true;
+            continue;
+        }
+
+        if (!conflictsCollected) {
+            // Конфликты собираем с ответа, который реально применял push
+            // (после возможного повтора), а не с отклонённого reset-ответа.
+            if (out) CollectConflicts(body, *out);
+            conflictsCollected = true;
+        }
         first = false;
 
         long long revInt = 0;
         if (!ParseRevLong(TrimWs(acc.rev), revInt)) revInt = baseInt;
         finalRev = acc.rev;
         baseInt = revInt;
-
-        if (reset) {
-            // Сервер откатил историю: применяем push (он уже применён), а
-            // состояние добираем полной сверкой.
-            resetDone = true;
-            PullResult full;
-            if (PullFrom(cfg, L"0", full)) {
-                acc = Accumulator{};
-                for (auto& t : full.tasks) acc.tasks[t.id] = std::move(t);
-                for (auto& t : full.deletedTasks) acc.delTasks[t.id] = std::move(t);
-                for (const auto& d : full.noteDeltas) {
-                    if (d.note.title.empty() && !d.hasText) {
-                        Note n;
-                        n.id = d.note.id;
-                        n.modified = d.note.modified;
-                        acc.noteMeta[d.note.id] = std::move(n);
-                    }
-                    else {
-                        acc.noteMeta[d.note.id] = d.note;
-                    }
-                    if (d.hasText) {
-                        acc.noteText[d.note.id] = TextRow{ d.note.text, d.textModified };
-                    }
-                }
-                for (auto& t : full.deletedNotes) acc.delNotes[t.id] = std::move(t);
-                for (auto& f : full.folders) acc.folders[f.id] = std::move(f);
-                for (auto& t : full.deletedFolders) acc.delFolders[t.id] = std::move(t);
-                finalRev = full.rev;
-            }
-            break;
-        }
 
         if (!hasMore) break;
     }
@@ -1185,7 +1269,10 @@ bool Push(const taskas_server::Config& cfg, const DirtySets& dirty,
         for (auto& t : materialized.deletedNotes) out->deletedNotes.push_back(std::move(t));
         for (auto& f : materialized.folders) out->folders.push_back(std::move(f));
         for (auto& t : materialized.deletedFolders) out->deletedFolders.push_back(std::move(t));
-        out->resetRequired = resetDone;
+        // true — push был отклонён reset_required, но клиент перезагрузил
+        // полный снимок и повторил push успешно; полный снимок уже вошёл в
+        // дельты выше.
+        out->resetRequired = resetSeen;
 
         // Полная сверка нужна только тем server_newer-конфликтам, чью
         // серверную версию мы не получили в changes этого же ответа

@@ -125,6 +125,10 @@ extern int          g_stageTotal;
 
 extern SYSTEMTIME g_lastSyncTime;
 extern bool       g_haveLastSync;
+// Сколько изменений осталось неподтверждёнными после последнего серверного
+// цикла: сервер их отклонил или локальная сериализация не смогла отправить.
+// 0 — всё подтверждено. Пока >0, статус не должен показывать «Синхронизировано».
+extern int        g_unsentChanges;
 extern std::wstring g_statusBase;
 extern bool         g_statusIsError;
 extern bool g_hideCompleted;
@@ -168,6 +172,12 @@ struct SyncDonePayload {
     std::vector<NoteFolder>        serverFolders;
     std::vector<Tombstone>         serverDeletedFolders;
     std::vector<ServerConflictInfo> serverConflicts;
+    // Локально не отправленные при push элементы (сервер о них не знает):
+    // подтверждать их нельзя — AppSync оставит их dirty и покажет причину.
+    std::vector<std::wstring> serverSkippedTaskIds;
+    std::vector<std::wstring> serverSkippedNoteIds;
+    std::vector<std::wstring> serverSkippedFolderIds;
+    std::wstring serverSkipReason;
     std::wstring serverRev;            // ревизия, до которой клиент синхронизирован
     bool         serverResetRequired = false;
     bool         serverNeedsFullRepull = false; // конфликт server_newer без версии

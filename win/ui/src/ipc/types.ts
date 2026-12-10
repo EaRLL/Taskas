@@ -63,6 +63,12 @@ export interface SyncStatusPayload {
     lastSyncHms?: string;
     stageCur?: number;
     stageTotal?: number;
+    /**
+     * Сколько локальных изменений сервер не подтвердил (отклонены или
+     * не отправлены). Пока >0, «Синхронизировано» показывать нельзя.
+     * Не приходит от старых сборок C++ — считаем 0.
+     */
+    unsentCount?: number;
 }
 
 export interface SettingsPayload {
@@ -84,11 +90,23 @@ export interface SettingsPayload {
         JsEnabled?: boolean;
     };
     // Собственный сервер Taskas. Секция необязательна.
-    server?: {url: string; login: string; password: string};
+    // Пароль из native-слоя не приходит: только признак, что он задан.
+    server?: {url: string; login: string; passwordSet?: boolean};
     themes: {current: string; names: string[]};
     colors: ThemeColors;
     /** CSS активной темы (themes/*.css), вставляется в <style id="taskas-theme">. */
     css?: string;
+}
+
+/**
+ * PAYLOAD SAVE_SETTINGS: пароль уходит в C++ только при замене.
+ * Если поле `password` отсутствует или пустое, native-слой сохраняет текущий.
+ */
+export interface SettingsSavePayload {
+    system: SettingsPayload['system'];
+    markdown: SettingsPayload['markdown'];
+    server: {url: string; login: string; password?: string};
+    themes: SettingsPayload['themes'];
 }
 
 export interface TagCountPayload {

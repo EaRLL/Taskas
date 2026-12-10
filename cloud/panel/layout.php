@@ -23,6 +23,7 @@ if (PHP_SAPI !== 'cli'
 
 const PANEL_SESSION_NAME = 'taskas_panel';
 const PANEL_IDLE_TIMEOUT = 1_800;      // 30 минут бездействия
+const PANEL_ABSOLUTE_TIMEOUT = 43_200; // 12 часов — абсолютный срок жизни сессии
 const PANEL_MAX_FAILURES = 5;          // попыток до блокировки
 const PANEL_LOCK_SECONDS = 900;        // блокировка 15 минут
 const PANEL_FAIL_WINDOW = 900;         // окно подсчёта попыток
@@ -57,24 +58,72 @@ function panel_session_start(): void
     session_start();
 }
 
-/** Текущий вошедший пользователь (или null). Сессия обновляет время активности. */
+/**
+ * Текущий вошедший пользователь (или null).
+ *
+ * Каждый запрос сверяется с БД, чтобы сессия не сохраняла устаревшие права:
+ *   * пользователь удалён → сессия уничтожается;
+ *   * is_admin берётся из users (снятие прав действует сразу);
+ *   * смена/сброс пароля меняет pass_hash → отпечаток в сессии перестаёт
+ *     совпадать, и все старые сессии становятся недействительными;
+ *   * помимо idle-timeout есть абсолютный срок PANEL_ABSOLUTE_TIMEOUT.
+ */
 function panel_user(): ?array
 {
     panel_session_start();
     if (!isset($_SESSION['uid'], $_SESSION['login'])) {
         return null;
     }
+
     $last = (int) ($_SESSION['last'] ?? 0);
     if ($last <= 0 || time() - $last > PANEL_IDLE_TIMEOUT) {
         panel_logout_session();
         return null;
     }
+
+    $started = (int) ($_SESSION['started'] ?? 0);
+    if ($started <= 0) {
+        // Сессия старого формата: абсолютный срок отсчитываем с этой проверки.
+        $started = time();
+        $_SESSION['started'] = $started;
+    }
+    if (time() - $started > PANEL_ABSOLUTE_TIMEOUT) {
+        panel_logout_session();
+        return null;
+    }
+
+    $uid = (int) $_SESSION['uid'];
+    $sessionFp = (string) ($_SESSION['pass_fp'] ?? '');
+
+    try {
+        $pdo = db();
+        $stmt = $pdo->prepare('SELECT login, pass_hash, is_admin FROM users WHERE id = ? LIMIT 1');
+        $stmt->execute([$uid]);
+        $row = $stmt->fetch();
+    } catch (Throwable $e) {
+        // Не можем подтвердить актуальность — считаем сессию недействительной.
+        error_log('[taskas] panel session recheck failed: ' . $e->getMessage());
+        panel_logout_session();
+        return null;
+    }
+
+    if ($row === false || $sessionFp === '') {
+        panel_logout_session();
+        return null;
+    }
+    if (!hash_equals(hash('sha256', (string) $row['pass_hash']), $sessionFp)) {
+        panel_logout_session();
+        return null;
+    }
+
+    $_SESSION['login'] = (string) $row['login'];
+    $_SESSION['is_admin'] = ((int) $row['is_admin'] === 1);
     $_SESSION['last'] = time();
 
     return [
-        'id' => (int) $_SESSION['uid'],
-        'login' => (string) $_SESSION['login'],
-        'is_admin' => ($_SESSION['is_admin'] ?? false) === true,
+        'id' => $uid,
+        'login' => (string) $row['login'],
+        'is_admin' => ((int) $row['is_admin'] === 1),
     ];
 }
 
@@ -109,10 +158,34 @@ function panel_login_session(array $user): void
 {
     panel_session_start();
     session_regenerate_id(true);
+
+    // Данные берём из БД (а не из переданного массива), чтобы в сессии был
+    // актуальный отпечаток pass_hash и текущая роль.
+    $login = (string) $user['login'];
+    $isAdmin = (bool) $user['is_admin'];
+    $passFp = '';
+    try {
+        $pdo = db();
+        $stmt = $pdo->prepare('SELECT login, pass_hash, is_admin FROM users WHERE id = ? LIMIT 1');
+        $stmt->execute([(int) $user['id']]);
+        $row = $stmt->fetch();
+        if ($row !== false) {
+            $login = (string) $row['login'];
+            $isAdmin = ((int) $row['is_admin'] === 1);
+            $passFp = hash('sha256', (string) $row['pass_hash']);
+        }
+    } catch (Throwable $e) {
+        // Пустой отпечаток сделает сессию недействительной при следующей
+        // проверке — это безопаснее, чем пустить с неподтверждённым паролем.
+        error_log('[taskas] panel login session lookup failed: ' . $e->getMessage());
+    }
+
     $_SESSION = [
         'uid' => (int) $user['id'],
-        'login' => (string) $user['login'],
-        'is_admin' => (bool) $user['is_admin'],
+        'login' => $login,
+        'is_admin' => $isAdmin,
+        'pass_fp' => $passFp,
+        'started' => time(),
         'last' => time(),
         'csrf' => bin2hex(random_bytes(32)),
     ];

@@ -444,7 +444,15 @@ static void RegisterBundledFont() {
     std::atexit(UnregisterBundledFont);
 }
 
-int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, PWSTR, int nCmdShow) {    CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, PWSTR, int nCmdShow) {
+    // COM (STA) нужен WebView2-хосту. Деинициализация парная: CoUninitialize
+    // вызывается на каждом пути выхода, но только если CoInitializeEx удался
+    // (RPC_E_CHANGED_MODE и т.п. — инициализировал не наш поток).
+    const HRESULT hrComInit = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+    const bool comInitialized = SUCCEEDED(hrComInit);
+    auto uninitCom = [comInitialized]() {
+        if (comInitialized) CoUninitialize();
+        };
 
     Gdiplus::GdiplusStartupInput gdiplusStartupInput;
     ULONG_PTR gdiplusToken = 0;
@@ -494,7 +502,7 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, PWSTR, int nCmdShow) {    CoInit
         std::wstring newHash;
         if (!PinDialog_Show(hInst, createMode, g_pinHash, newHash)) {
             Gdiplus::GdiplusShutdown(gdiplusToken);
-            OleUninitialize();
+            uninitCom();
             return 0;
         }
         if (createMode) {
@@ -523,7 +531,7 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, PWSTR, int nCmdShow) {    CoInit
     wc.lpszClassName = L"AppMainClass";
     if (!RegisterClassEx(&wc)) {
         Gdiplus::GdiplusShutdown(gdiplusToken);
-        OleUninitialize();
+        uninitCom();
         return 0;
     }
 
@@ -552,6 +560,6 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, PWSTR, int nCmdShow) {    CoInit
     }
     SqlStore::Shutdown();
     Gdiplus::GdiplusShutdown(gdiplusToken);
-    OleUninitialize();
+    uninitCom();
     return 0;
 }

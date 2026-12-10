@@ -27,4 +27,20 @@ class SessionGuardTest {
         guard.onScreenStarted(100); guard.onScreenStopped(200)
         assertTrue(guard.onScreenStarted(100))
     }
+
+    @Test fun unlockResetsBackgroundTimer() {
+        guard.onScreenStarted(0); guard.onScreenStopped(1)
+        guard.unlock()
+        assertTrue("после успешного PIN таймер фона сбрасывается", guard.onScreenStarted(100_000))
+    }
+
+    @Test fun nestedProtectedScreensLockOnlyAfterAllStopped() {
+        assertTrue(guard.onScreenStarted(0))
+        assertTrue(guard.onScreenStarted(1))
+        guard.onScreenStopped(2)
+        assertTrue(guard.onScreenStarted(60_001))
+        guard.onScreenStopped(60_002)
+        guard.onScreenStopped(60_003)
+        assertFalse(guard.onScreenStarted(120_004))
+    }
 }

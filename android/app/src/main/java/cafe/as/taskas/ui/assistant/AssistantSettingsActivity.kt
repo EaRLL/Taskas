@@ -4,6 +4,7 @@ import android.app.AlertDialog
 import android.net.Uri
 import android.os.Bundle
 import android.view.View
+import android.view.WindowManager
 import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.TextView
@@ -15,6 +16,7 @@ import cafe.`as`.taskas.R
 import cafe.`as`.taskas.ai.AssistantBrain
 import cafe.`as`.taskas.ai.CommandBank
 import cafe.`as`.taskas.ai.CommandBankIntent
+import cafe.`as`.taskas.ui.main.Session
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -31,6 +33,7 @@ class AssistantSettingsActivity : ComponentActivity() {
     private lateinit var btnDelete: Button
     private lateinit var tvTemplatesCount: TextView
     private lateinit var llTemplates: LinearLayout
+    private var contentLoaded = false
 
     private val modelPicker = registerForActivityResult(
         ActivityResultContracts.OpenDocument()
@@ -40,6 +43,8 @@ class AssistantSettingsActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // Настройки помощника не должны попадать в Recents/скриншоты.
+        window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         setContentView(R.layout.activity_assistant_settings)
 
         tvModelStatus = findViewById(R.id.tvAssistantModelStatus)
@@ -54,8 +59,23 @@ class AssistantSettingsActivity : ComponentActivity() {
         }
         btnDelete.setOnClickListener { confirmDeleteModel() }
 
-        refreshModel()
-        showTemplates()
+        // Данные (модель/шаблоны) загружаются в onStart после PIN-guard,
+        // чтобы не показать их при восстановлении процесса до разблокировки.
+    }
+
+    override fun onStart() {
+        super.onStart()
+        if (!Session.ensureUnlocked(this)) return
+        if (!contentLoaded) {
+            contentLoaded = true
+            refreshModel()
+            showTemplates()
+        }
+    }
+
+    override fun onStop() {
+        super.onStop()
+        Session.onBackground()
     }
 
     private fun refreshModel() {

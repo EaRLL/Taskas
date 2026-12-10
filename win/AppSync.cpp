@@ -124,6 +124,7 @@ int          g_stageTotal = 0;
 
 SYSTEMTIME g_lastSyncTime{};
 bool       g_haveLastSync = false;
+int        g_unsentChanges = 0;
 
 std::atomic<bool> g_initialSyncPhase{ false };
 
@@ -557,6 +558,7 @@ namespace {
         g_syncRunning = false;
         g_lastSyncTime = App_NowTime();
         g_haveLastSync = true;
+        g_unsentChanges = 0;
         g_serverConflictRetry = false;
         PruneTombstones();
         App_SetSyncStage(SyncStage::Done);
@@ -579,6 +581,7 @@ namespace {
     void FinishServerCycleError(const std::wstring& err) {
         g_syncRunning = false;
         g_initialSyncPhase = false;
+        g_unsentChanges = 0;
         App_SetSyncStage(SyncStage::Error,
             err.empty() ? L"Не удалось синхронизироваться с сервером Taskas" : err);
         // Сообщаем окнам заметок, что синхронизация не удалась
@@ -728,8 +731,16 @@ namespace {
                     payload->serverRev = std::move(rev);
                     payload->serverError = std::move(err);
                     payload->serverNeedsFullRepull = outcome.needsFullRepull;
+                    // reset_required обрабатывается внутри Push: отклонённый
+                    // push не подтверждается, клиент делает полный pull
+                    // (base_rev=0) и повторяет push. Поле — для диагностики;
+                    // при успехе дельты выше уже содержат полный снимок.
                     payload->serverResetRequired = outcome.resetRequired;
                     payload->serverConflicts = std::move(outcome.conflicts);
+                    payload->serverSkippedTaskIds = std::move(outcome.skipped.taskIds);
+                    payload->serverSkippedNoteIds = std::move(outcome.skipped.noteIds);
+                    payload->serverSkippedFolderIds = std::move(outcome.skipped.folderIds);
+                    payload->serverSkipReason = std::move(outcome.skipped.reason);
                     payload->serverTasks = std::move(outcome.tasks);
                     payload->serverDeletedTasks = std::move(outcome.deletedTasks);
                     payload->serverNotes = std::move(outcome.noteDeltas);
@@ -830,6 +841,13 @@ namespace {
         std::vector<Tombstone> delFolders = std::move(payload->serverDeletedFolders);
         std::vector<ServerConflictInfo> conflicts =
             std::move(payload->serverConflicts);
+        std::vector<std::wstring> skippedTaskIds =
+            std::move(payload->serverSkippedTaskIds);
+        std::vector<std::wstring> skippedNoteIds =
+            std::move(payload->serverSkippedNoteIds);
+        std::vector<std::wstring> skippedFolderIds =
+            std::move(payload->serverSkippedFolderIds);
+        std::wstring skipReason = std::move(payload->serverSkipReason);
         delete payload;
 
         // Фаза закончилась: освобождаем флаг (следующая фаза возьмёт заново).
@@ -876,19 +894,31 @@ namespace {
         // сервера (превышен лимит текста, недопустимый id, квота и т.п.).
         // Их нельзя считать «отправленными»: иначе правка потеряется молча.
         // Оставляем такие id dirty (следующий цикл попробует снова) и
-        // показываем предупреждение в статусе/логе.
-        std::vector<std::wstring> rejectedTaskIds;
-        std::vector<std::wstring> rejectedNoteIds;
-        std::vector<std::wstring> rejectedFolderIds;
-        std::wstring rejectReason;
+        // показываем предупреждение в статусе/логе. Сюда же попадают элементы,
+        // которые локальная сериализация вообще не отправила (Push → skipped):
+        // сервер о них не знает, подтверждать их нельзя.
+        std::vector<std::wstring> rejectedTaskIds = std::move(skippedTaskIds);
+        std::vector<std::wstring> rejectedNoteIds = std::move(skippedNoteIds);
+        std::vector<std::wstring> rejectedFolderIds = std::move(skippedFolderIds);
+        std::wstring rejectReason = skipReason;
+        const size_t localSkippedCount = rejectedTaskIds.size() +
+            rejectedNoteIds.size() + rejectedFolderIds.size();
         for (const auto& ci : conflicts) {
             if (ci.reason == L"server_newer") continue;   // решается перечитыванием
             if (ci.entity == L"tasks") rejectedTaskIds.push_back(ci.id);
             else if (ci.entity == L"note_folders") rejectedFolderIds.push_back(ci.id);
             else rejectedNoteIds.push_back(ci.id);        // notes / note_texts
-            if (rejectReason.empty()) rejectReason = ServerConflictReasonText(ci.reason);
+            const std::wstring why = ServerConflictReasonText(ci.reason);
+            if (rejectReason.empty()) rejectReason = why;
+            else if (rejectReason.find(why) == std::wstring::npos)
+                rejectReason += L"; " + why;
             OutputDebugStringW((L"[ServerSync] сервер отклонил: entity=" +
                 ci.entity + L" id=" + ci.id + L" reason=" + ci.reason + L"\n").c_str());
+        }
+        if (localSkippedCount > 0) {
+            OutputDebugStringW((L"[ServerSync] локально не отправлено: " +
+                std::to_wstring(localSkippedCount) + L" (причина: " +
+                skipReason + L")\n").c_str());
         }
 
         // Успешно отправленные id очищаем (только если за время push не
@@ -906,16 +936,24 @@ namespace {
             !rejectedFolderIds.empty()) {
             const size_t rejected = rejectedTaskIds.size() +
                 rejectedNoteIds.size() + rejectedFolderIds.size();
+            if (rejectReason.empty()) rejectReason = L"неизвестная причина";
             const std::wstring warn = L"Не отправлено на сервер: " +
-                std::to_wstring(rejected) + L" (причина: " + rejectReason +
+                std::to_wstring(rejected) + L" изм. (причина: " + rejectReason +
                 L"). Данные сохранены локально, повтор при следующей синхронизации";
-            App_SetStatus(warn, false);
-            App_SetSyncStage(SyncStage::Done, warn);
+            g_unsentChanges = (int)rejected;
+            App_SetStatus(warn, true);
+            // Пока есть неподтверждённые изменения, «Синхронизировано» показывать
+            // нельзя: UI получает в SYNC_STATUS stage=Error и errorText с
+            // количеством и причиной.
+            App_SetSyncStage(SyncStage::Error, warn);
             OutputDebugStringW((L"[ServerSync] " + warn + L"\n").c_str());
         }
-        else if (conflictCount > 0) {
-            App_SetStatus(L"Синхронизировано (конфликтов: " +
-                std::to_wstring(conflictCount) + L")", false);
+        else {
+            g_unsentChanges = 0;
+            if (conflictCount > 0) {
+                App_SetStatus(L"Синхронизировано (конфликтов: " +
+                    std::to_wstring(conflictCount) + L")", false);
+            }
         }
         ServerMaybeRunAgain();
     }

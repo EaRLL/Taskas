@@ -115,6 +115,12 @@ class ServerSyncSessionTest {
             tasks += task
             writeRevision++
         }
+
+        /** Имитация правки существующей задачи во время сети. */
+        fun externalEditTask(id: String, change: (Task) -> Task) {
+            tasks = tasks.map { if (it.id == id) change(it) else it }.toMutableList()
+            writeRevision++
+        }
     }
 
     // ------------------------------------------------------------------
@@ -320,6 +326,190 @@ class ServerSyncSessionTest {
         assertEquals("2026_11_22_11_00_00_000", local.tasks.single().modified)
         assertEquals("серверная", fake.storedTask("t1")!!.get("text").asString)
         assertEquals(fake.currentRev().toString(), local.storedRev)
+        assertTrue(
+            "конфликтный id не подтверждён и остаётся в outbox",
+            outbox.snapshot().entries.any { it.entity == Outbox.ENTITY_TASKS && it.id == "t1" }
+        )
+    }
+
+    @Test
+    fun `partial push confirms accepted ids only`() {
+        val local = MemoryLocal(
+            tasks = listOf(
+                Task(id = "t1", text = "конфликт", modified = "2026_11_22_09_00_00_000"),
+                Task(id = "t2", text = "принята", modified = "2026_11_22_10_00_00_000")
+            )
+        )
+        outbox.markTask("t1")
+        outbox.markTask("t2")
+        fake.beforePush = {
+            fake.seedTask(
+                ServerTaskChange(
+                    id = "t1",
+                    text = "серверная",
+                    updatedAt = "2026-11-22 11:00:00.000"
+                )
+            )
+        }
+
+        val outcome = runSession(local)
+
+        assertTrue(outcome.message, outcome.ok)
+        assertTrue(outcome.conflicts >= 1)
+        assertNotNull("принятый id должен уехать", fake.storedTask("t2"))
+        val ids = outbox.snapshot().entries
+            .filter { it.entity == Outbox.ENTITY_TASKS }
+            .map { it.id }
+            .toSet()
+        assertEquals("в outbox должен остаться только конфликтный id", setOf("t1"), ids)
+    }
+
+    @Test
+    fun `note text conflict keeps note marker for retry`() {
+        val local = MemoryLocal(
+            notes = listOf(
+                Note(
+                    id = "n1",
+                    title = "локальный",
+                    text = "локальный текст",
+                    modified = "2026_11_22_10_00_00_000"
+                )
+            )
+        )
+        outbox.markNote("n1")
+        fake.beforePush = {
+            // Метаданные старше локальных — примутся; текст новее — конфликт.
+            fake.seedNote(
+                ServerNoteChange(
+                    id = "n1",
+                    title = "серверная",
+                    updatedAt = "2026-11-22 09:00:00.000"
+                )
+            )
+            fake.seedNoteText(
+                ServerNoteTextChange(
+                    noteId = "n1",
+                    content = "серверный текст",
+                    updatedAt = "2026-11-22 12:00:00.000"
+                )
+            )
+        }
+
+        val outcome = runSession(local)
+
+        assertTrue(outcome.message, outcome.ok)
+        assertTrue("должен быть конфликт текста", outcome.conflicts >= 1)
+        assertTrue(
+            "метаданные приняты, но note_texts конфликт — метка остаётся",
+            outbox.snapshot().entries.any { it.entity == Outbox.ENTITY_NOTES && it.id == "n1" }
+        )
+    }
+
+    @Test
+    fun `note metadata conflict keeps note marker even when text is accepted`() {
+        val local = MemoryLocal(
+            notes = listOf(
+                Note(
+                    id = "n1",
+                    title = "локальный",
+                    text = "локальный текст",
+                    modified = "2026_11_22_10_00_00_000"
+                )
+            )
+        )
+        outbox.markNote("n1")
+        fake.beforePush = {
+            // Метаданные новее — конфликт; текст старше — примется.
+            fake.seedNote(
+                ServerNoteChange(
+                    id = "n1",
+                    title = "серверная",
+                    updatedAt = "2026-11-22 12:00:00.000"
+                )
+            )
+            fake.seedNoteText(
+                ServerNoteTextChange(
+                    noteId = "n1",
+                    content = "старый серверный текст",
+                    updatedAt = "2026-11-22 09:00:00.000"
+                )
+            )
+        }
+
+        val outcome = runSession(local)
+
+        assertTrue(outcome.message, outcome.ok)
+        assertTrue("должен быть конфликт метаданных", outcome.conflicts >= 1)
+        assertTrue(
+            "текст принят, но метаданные конфликтуют — метка остаётся",
+            outbox.snapshot().entries.any { it.entity == Outbox.ENTITY_NOTES && it.id == "n1" }
+        )
+    }
+
+    @Test
+    fun `dirty id without local entity is not confirmed`() {
+        outbox.markTask("ghost")
+
+        val outcome = runSession(MemoryLocal())
+
+        assertTrue(outcome.message, outcome.ok)
+        assertTrue("несериализованный id должен считаться skipped", outcome.skipped >= 1)
+        assertTrue(
+            "несериализованный id нельзя снимать: данных для отправки не было",
+            outbox.snapshot().entries.any { it.entity == Outbox.ENTITY_TASKS && it.id == "ghost" }
+        )
+    }
+
+    @Test
+    fun `skipped and accepted ids are separated`() {
+        val longTask = Task(
+            id = "t-long",
+            text = "x".repeat(262_144 + 1),
+            modified = "2026_11_22_09_00_00_000"
+        )
+        val okTask = Task(
+            id = "t-ok",
+            text = "ok",
+            modified = "2026_11_22_10_00_00_000"
+        )
+        val local = MemoryLocal(tasks = listOf(longTask, okTask))
+        outbox.markTask(longTask.id)
+        outbox.markTask(okTask.id)
+
+        val outcome = runSession(local)
+
+        assertTrue(outcome.message, outcome.ok)
+        assertTrue("длинная задача должна быть skipped", outcome.skipped >= 1)
+        assertNotNull("принятая задача уехала", fake.storedTask(okTask.id))
+        val ids = outbox.snapshot().entries
+            .filter { it.entity == Outbox.ENTITY_TASKS }
+            .map { it.id }
+            .toSet()
+        assertEquals(setOf(longTask.id), ids)
+    }
+
+    @Test
+    fun `new generation of same id survives confirmation of old generation`() {
+        val local = MemoryLocal(
+            tasks = listOf(Task(id = "t1", text = "старая", modified = "2026_11_22_10_00_00_000"))
+        )
+        outbox.markTask("t1")
+        val api = InjectingApi(delegate = api(), injectOnPull = false) {
+            local.externalEditTask("t1") {
+                it.copy(text = "новая", modified = "2026_11_22_12_00_00_000")
+            }
+            outbox.markTask("t1")
+        }
+
+        val outcome = runBlocking {
+            ServerSyncSession(api = api, local = local, outbox = outbox, zone = utc).run()
+        }
+
+        assertTrue(outcome.message, outcome.ok)
+        assertTrue("должен быть повторный цикл", outcome.retriedConcurrentEdit)
+        assertEquals("новая", fake.storedTask("t1")!!.get("text").asString)
+        assertEquals("новая", local.tasks.single().text)
+        assertFalse("обе генерации подтверждены после повтора", outbox.hasDirty())
     }
 
     @Test
@@ -378,6 +568,167 @@ class ServerSyncSessionTest {
         assertTrue(outcome.resetApplied)
         assertEquals(2, local.tasks.size)
         assertEquals(fake.currentRev().toString(), local.storedRev)
+    }
+
+    @Test
+    fun `push reset is followed by full pull and one retry`() {
+        val local = MemoryLocal(
+            tasks = listOf(Task(id = "t1", text = "локальная", modified = "2026_11_22_10_00_00_000"))
+        )
+        outbox.markTask("t1")
+        fake.rejectNextPushesWithReset()
+        fake.beforePush = {
+            // Появилось уже после первого pull: full pull после reset должен
+            // увидеть эту строку, иначе тест не отличит полный pull от повтора.
+            fake.seedTask(ServerTaskChange(id = "t2", text = "серверная", updatedAt = "2026-11-22 11:00:00.000"))
+        }
+
+        val outcome = runSession(local)
+
+        assertTrue(outcome.message, outcome.ok)
+        assertTrue("reset должен включать полную сверку", outcome.resetApplied)
+        assertTrue("после reset должен быть повторный push", outcome.retriedReset)
+        assertEquals("локальная", fake.storedTask("t1")!!.get("text").asString)
+        assertNotNull("полный pull должен принести t2", local.tasks.firstOrNull { it.id == "t2" })
+        assertFalse("outbox подтверждён после успешного повтора", outbox.hasDirty())
+        assertEquals(fake.currentRev().toString(), local.storedRev)
+    }
+
+    @Test
+    fun `second reset stops with error and keeps dirty outbox`() {
+        val local = MemoryLocal(
+            tasks = listOf(Task(id = "t1", text = "локальная", modified = "2026_11_22_10_00_00_000"))
+        )
+        outbox.markTask("t1")
+        fake.rejectNextPushesWithReset(2)
+
+        val outcome = runSession(local)
+
+        assertFalse("повторный reset должен быть ошибкой", outcome.ok)
+        assertTrue(outcome.message.contains("повторно", ignoreCase = true))
+        assertTrue("outbox должен сохраниться", outbox.hasDirty())
+        assertNull("отклонённый push не должен попасть на сервер", fake.storedTask("t1"))
+        assertEquals("локальная", local.tasks.single().text)
+        assertEquals(
+            "курсор должен хранить маркер незавершённой полной сверки",
+            Long.MAX_VALUE.toString(),
+            local.storedRev
+        )
+    }
+
+    @Test
+    fun `pending full snapshot survives recovery error and is applied next session`() {
+        val local = MemoryLocal(
+            tasks = listOf(
+                Task(id = "t1", text = "чистая, исчезла с сервера", modified = "2026_11_22_09_00_00_000"),
+                Task(id = "t2", text = "локальная dirty", modified = "2026_11_22_10_00_00_000")
+            )
+        )
+        outbox.markTask("t2")
+        fake.rejectNextPushesWithReset()
+
+        val first = runBlocking {
+            ServerSyncSession(
+                api = FailingRecoveryApi(api()),
+                local = local,
+                outbox = outbox,
+                zone = utc
+            ).run()
+        }
+
+        assertFalse("первая сессия должна упасть на recovery pull", first.ok)
+        assertEquals(
+            "маркер recovery должен пережить ошибку",
+            Long.MAX_VALUE.toString(),
+            local.storedRev
+        )
+        assertTrue("чистая строка ещё не заменена", local.tasks.any { it.id == "t1" })
+        assertTrue("dirty должна остаться в outbox", outbox.hasDirty())
+
+        // Новая сессия: сервер уже НЕ присылает reset_required, но маркер
+        // заставляет выполнить pull от 0 и заменить подтверждённый снимок.
+        val second = runSession(local)
+
+        assertTrue(second.message, second.ok)
+        assertTrue("чистая t1 должна исчезнуть после полного снимка", local.tasks.none { it.id == "t1" })
+        assertNotNull("dirty t2 должна уехать", fake.storedTask("t2"))
+        assertFalse("после успешной recovery outbox очищается", outbox.hasDirty())
+    }
+
+    @Test
+    fun `local edit during reset survives and is pushed on retry`() {
+        val local = MemoryLocal(
+            tasks = listOf(Task(id = "t1", text = "старая", modified = "2026_11_22_10_00_00_000"))
+        )
+        outbox.markTask("t1")
+        fake.rejectNextPushesWithReset()
+        val api = InjectingApi(delegate = api(), injectOnPull = false) {
+            local.externalEditTask("t1") {
+                it.copy(text = "новая во время reset", modified = "2026_11_22_12_00_00_000")
+            }
+            outbox.markTask("t1")
+        }
+
+        val outcome = runBlocking {
+            ServerSyncSession(api = api, local = local, outbox = outbox, zone = utc).run()
+        }
+
+        assertTrue(outcome.message, outcome.ok)
+        assertTrue(outcome.retriedReset)
+        assertEquals(
+            "новая во время reset",
+            fake.storedTask("t1")!!.get("text").asString
+        )
+        assertEquals("новая во время reset", local.tasks.single().text)
+        assertFalse(outbox.hasDirty())
+    }
+
+    @Test
+    fun `reset full pull removes clean row absent on server`() {
+        val local = MemoryLocal(
+            tasks = listOf(
+                Task(id = "t1", text = "пропала на сервере", modified = "2026_11_22_09_00_00_000"),
+                Task(id = "t2", text = "локальная", modified = "2026_11_22_10_00_00_000")
+            )
+        )
+        outbox.markTask("t2")
+        fake.rejectNextPushesWithReset()
+
+        val outcome = runSession(local)
+
+        assertTrue(outcome.message, outcome.ok)
+        assertTrue("подтверждённая строка без серверной версии удаляется", local.tasks.none { it.id == "t1" })
+        assertNull("удалённая строка не должна воскреснуть на сервере", fake.storedTask("t1"))
+        assertNotNull("dirty t2 должна уехать после повтора", fake.storedTask("t2"))
+        assertFalse(outbox.hasDirty())
+    }
+
+    @Test
+    fun `reset full pull removes clean row deleted on server`() {
+        val local = MemoryLocal(
+            tasks = listOf(
+                Task(id = "t1", text = "удалена на сервере", modified = "2026_11_22_09_00_00_000"),
+                Task(id = "t2", text = "локальная", modified = "2026_11_22_10_00_00_000")
+            )
+        )
+        outbox.markTask("t2")
+        fake.rejectNextPushesWithReset()
+        fake.beforePush = {
+            fake.seedTask(
+                ServerTaskChange(
+                    id = "t1",
+                    deleted = 1,
+                    updatedAt = "2026-11-22 11:00:00.000"
+                )
+            )
+        }
+
+        val outcome = runSession(local)
+
+        assertTrue(outcome.message, outcome.ok)
+        assertTrue("t1 не должна воскреснуть", local.tasks.none { it.id == "t1" })
+        assertEquals(1, fake.storedTask("t1")!!.get("deleted").asInt)
+        assertNotNull("t2 должна уехать после повтора", fake.storedTask("t2"))
     }
 
     @Test
@@ -487,6 +838,23 @@ class ServerSyncSessionTest {
         assertTrue(outcome.message, outcome.ok)
         assertNotNull("правка из pull-фазы должна уехать в push", fake.storedTask("race-pull"))
         assertEquals("правка во время pull", local.tasks.first { it.id == "race-pull" }.text)
+    }
+
+    /** Делегат, который после reset-ответа push роняет следующий pull. */
+    private class FailingRecoveryApi(
+        private val delegate: ServerApi
+    ) : ServerApi by delegate {
+        private var failNextPull = false
+
+        override suspend fun sync(baseRev: Long, changes: SyncChanges): SyncResponse {
+            if (failNextPull && changes.isEmpty()) {
+                failNextPull = false
+                throw ServerException(ServerErrorKind.NETWORK, "recovery pull failed")
+            }
+            val response = delegate.sync(baseRev, changes)
+            if (response.resetRequired && !changes.isEmpty()) failNextPull = true
+            return response
+        }
     }
 
     /** Делегат с инъекцией локальной правки ровно один раз (эмуляция UI во время сети). */

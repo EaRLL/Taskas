@@ -65,11 +65,15 @@ internal class NoteDao(private val db: SQLiteDatabase) {
     /**
      * Полная синхронизация таблиц снимком. Вызывающий держит транзакцию.
      * [enqueue] = false для сохранения результата синка (не локальная правка).
+     * [replaceAll] = true — снимок подтверждён как полный: отсутствующие строки
+     * удаляются/получают надгробие. false — неполный снимок не трогает
+     * отсутствующие строки (после ошибки чтения удаления не создаются).
      */
     fun save(
         notes: List<Note>,
         tombstones: List<Tombstone>,
-        enqueue: Boolean
+        enqueue: Boolean,
+        replaceAll: Boolean
     ): Boolean {
         val current = loadRows().associateBy { it.id }
         val texts = loadTexts()
@@ -102,6 +106,7 @@ internal class NoteDao(private val db: SQLiteDatabase) {
 
         for ((id, row) in current) {
             if (id in aliveIds || id in tombIds) continue
+            if (!replaceAll) continue
             if (row.deleted != 0) {
                 db.delete("notes", "id = ?", arrayOf(id))
                 db.delete("note_texts", "note_id = ?", arrayOf(id))

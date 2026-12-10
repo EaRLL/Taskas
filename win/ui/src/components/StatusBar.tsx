@@ -60,7 +60,25 @@ const StatusBar: React.FC=() => {
     let text='';
     let isError=false;
 
-    if(status.offline&&(status.stage===7||status.stage===0)) {
+    // C++ (t40) присылает причину в errorText и число неподтверждённых
+    // изменений в unsentCount. Пока есть одно из них — «Синхронизировано»
+    // показывать нельзя: данные на сервере не совпадают с локальными.
+    const errorText=(status.errorText??'').trim();
+    const unsentCount=typeof status.unsentCount==='number'&&Number.isFinite(status.unsentCount)
+        ? Math.max(0,Math.trunc(status.unsentCount))
+        : 0;
+    const unsentText=unsentCount>0? `Не подтверждено изменений: ${unsentCount}`:'';
+    const syncWarning=errorText||unsentText;
+
+    if(status.stage===8) {
+        text=syncWarning? `⚠ ${syncWarning}`:'⚠ Ошибка синхронизации';
+        isError=true;
+    } else if((status.stage===7||status.stage===0)&&syncWarning) {
+        // stage Done, но остались неподтверждённые изменения/предупреждение:
+        // вместо «Синхронизировано» показываем причину.
+        text=`⚠ ${syncWarning}`;
+        isError=true;
+    } else if(status.offline&&(status.stage===7||status.stage===0)) {
         text='Оффлайн — данные хранятся в локальной базе';
     } else if(status.stage===7||status.stage===0) {
         if(status.haveLastSync&&status.lastSyncHms) {
@@ -88,6 +106,7 @@ const StatusBar: React.FC=() => {
             className={`status-bar${isError? ' error':''}`}
             role="status"
             aria-live="polite"
+            title={text||undefined}
         >
             {text}
         </div>

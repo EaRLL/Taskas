@@ -37,8 +37,10 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
             } else {
                 $pdo->prepare('UPDATE users SET pass_hash = ? WHERE id = ?')
                     ->execute([password_hash($new, PASSWORD_BCRYPT), $user['id']]);
-                // Старые сессии невалидны: выдаём новую.
-                panel_login_session(panel_user() ?? $user);
+                // pass_hash изменился: все старые сессии (включая эту) больше не
+                // проходят проверку отпечатка. Текущую сессию ротируем заново,
+                // остальные устройства разлогинятся при следующем запросе.
+                panel_login_session($user);
                 panel_flash_set('Пароль изменён.');
                 panel_redirect('index.php');
             }

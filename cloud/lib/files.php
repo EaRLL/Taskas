@@ -232,7 +232,7 @@ function purge_expired_files(PDO $pdo, int $days, int $limit = 500, bool $dryRun
     $result['cutoff'] = $cutoff;
 
     $sel = $pdo->prepare(
-        'SELECT user_id, id, sha256, size, deleted FROM files WHERE updated_at < ? '
+        'SELECT user_id, id, sha256, size, deleted, rev, updated_at FROM files WHERE updated_at < ? '
         . 'ORDER BY updated_at ASC, user_id ASC, id ASC LIMIT ?'
     );
     $sel->bindValue(1, $cutoff, PDO::PARAM_STR);
@@ -244,22 +244,22 @@ function purge_expired_files(PDO $pdo, int $days, int $limit = 500, bool $dryRun
         return $result;
     }
 
-    // Уникальные sha256 набора: сколько строк всего и сколько из них ЖИВЫЕ.
-    // Dry-run должен считать blob'ы ровно так же, как реальный GC —
-    // «останется ли хоть одна ЖИВАЯ ссылка», а не «останется ли хоть одна строка».
-    $bySha = [];
-    foreach ($rows as $row) {
-        $sha = (string) $row['sha256'];
-        if (!isset($bySha[$sha])) {
-            $bySha[$sha] = ['rows' => 0, 'live_rows' => 0, 'size' => (int) $row['size']];
-        }
-        $bySha[$sha]['rows']++;
-        if ((int) $row['deleted'] === 0) {
-            $bySha[$sha]['live_rows']++;
-        }
-    }
-
     if ($dryRun) {
+        // Уникальные sha256 набора: сколько строк всего и сколько из них ЖИВЫЕ.
+        // Dry-run должен считать blob'ы ровно так же, как реальный GC —
+        // «останется ли хоть одна ЖИВАЯ ссылка», а не «останется ли хоть одна строка».
+        $bySha = [];
+        foreach ($rows as $row) {
+            $sha = (string) $row['sha256'];
+            if (!isset($bySha[$sha])) {
+                $bySha[$sha] = ['rows' => 0, 'live_rows' => 0, 'size' => (int) $row['size']];
+            }
+            $bySha[$sha]['rows']++;
+            if ((int) $row['deleted'] === 0) {
+                $bySha[$sha]['live_rows']++;
+            }
+        }
+
         $liveCnt = $pdo->prepare('SELECT COUNT(*) FROM files WHERE sha256 = ? AND deleted = 0');
         foreach ($bySha as $sha => $info) {
             $liveCnt->execute([$sha]);
@@ -278,33 +278,56 @@ function purge_expired_files(PDO $pdo, int $days, int $limit = 500, bool $dryRun
         return $result; // rows остаётся 0: ничего не удаляли
     }
 
-    // Удаляем ровно выбранные строки (по PRIMARY KEY), в одной транзакции.
-    $result['rows'] = db_tx(static function (PDO $pdo) use ($rows): int {
-        $deleted = 0;
-        foreach (array_chunk($rows, 200) as $chunk) {
-            $placeholders = implode(',', array_fill(0, count($chunk), '(?, ?)'));
-            $params = [];
-            foreach ($chunk as $row) {
-                $params[] = $row['user_id'];
-                $params[] = $row['id'];
+    // Удаление — по пользователям, в транзакции: сначала user_rev (порядок
+    // user_rev → files), затем условный DELETE с перепроверкой deleted/updated_at/rev.
+    // Строку, которую sync восстановил (deleted 1→0), дедуп/повторная загрузка
+    // продлила updated_at или сменила rev, не трогаем (rowCount = 0).
+    $byUser = [];
+    foreach ($rows as $row) {
+        $byUser[(int) $row['user_id']][] = $row;
+    }
+    $deletedRows = 0;
+    foreach ($byUser as $uid => $userRows) {
+        $userShas = [];
+        $deletedRows += db_tx(static function (PDO $pdo) use ($uid, $userRows, &$userShas): int {
+            rev_lock_next($pdo, $uid);
+            $del = $pdo->prepare(
+                'DELETE FROM files WHERE user_id = ? AND id = ? AND deleted = ? AND updated_at = ? AND rev = ?'
+            );
+            $deleted = 0;
+            foreach ($userRows as $row) {
+                $del->execute([
+                    $uid,
+                    (string) $row['id'],
+                    (int) $row['deleted'],
+                    (string) $row['updated_at'],
+                    (int) $row['rev'],
+                ]);
+                if ($del->rowCount() !== 1) {
+                    continue; // строку изменили (restore/дедуп) — не удаляем
+                }
+                $deleted++;
+                $sha = (string) $row['sha256'];
+                if (is_valid_sha256($sha)) {
+                    $userShas[$sha] = true;
+                }
             }
-            $stmt = $pdo->prepare('DELETE FROM files WHERE (user_id, id) IN (' . $placeholders . ')');
-            $stmt->execute($params);
-            $deleted += $stmt->rowCount();
-        }
-        return $deleted;
-    });
+            return $deleted;
+        });
 
-    // Освобождение содержимого — строго после commit (GC берёт свои блокировки).
-    foreach ($bySha as $sha => $info) {
-        $path = file_blob_path($sha);
-        $sizeBefore = @filesize($path);
-        gc_blob_if_unreferenced($pdo, $sha);
-        if ($sizeBefore !== false && !is_file($path)) {
-            $result['blobs']++;
-            $result['bytes'] += (int) $sizeBefore;
+        // GC — строго после commit этого пользователя; gc_blob_if_unreferenced
+        // повторно проверяет живые ссылки под своей транзакцией.
+        foreach (array_keys($userShas) as $sha) {
+            $path = file_blob_path($sha);
+            $sizeBefore = @filesize($path);
+            gc_blob_if_unreferenced($pdo, $sha);
+            if ($sizeBefore !== false && !is_file($path)) {
+                $result['blobs']++;
+                $result['bytes'] += (int) $sizeBefore;
+            }
         }
     }
+    $result['rows'] = $deletedRows;
 
     return $result;
 }
@@ -414,6 +437,9 @@ function upload_meta_read(string $uploadId): array
     }
 
     /** @var array{upload_id:string,user_id:int,sha256:string,size:int,name:string,mime:string,created_at:int} $meta */
+    // Commit-запрос: если он не завершится успешным upload_delete(), загрузку
+    // удалит shutdown-обработчик (см. upload_abort_guard_*).
+    upload_abort_guard_arm($uploadId);
     return $meta;
 }
 
@@ -421,6 +447,8 @@ function upload_meta_read(string $uploadId): array
 function upload_require_owner(array $meta, int $userId): void
 {
     if ((int) $meta['user_id'] !== $userId) {
+        // Чужую загрузку не трогаем: аварийная уборка не должна её удалить.
+        upload_abort_guard_keep((string) ($meta['upload_id'] ?? ''));
         // Не подтверждаем существование чужой загрузки.
         throw new ApiError('upload_not_found', 'Upload not found', 404);
     }
@@ -432,8 +460,68 @@ function upload_delete(string $uploadId): void
     if (!is_valid_upload_id($uploadId)) {
         return;
     }
+    upload_abort_guard_keep($uploadId);
     @unlink(file_part_path($uploadId));
     @unlink(file_meta_path($uploadId));
+}
+
+/**
+ * Аварийная уборка незавершённых загрузок.
+ *
+ * Commit читает метаданные (upload_meta_read), после чего может упасть на
+ * квоте, БД, install_blob и т.п. Чтобы .part/.json не висели в tmp до TTL и не
+ * обходили UPLOAD_TMP_MAX_BYTES, чтение метаданных «заряжает» уборку: если
+ * запрос завершится без успешного upload_delete(), файлы будут удалены в
+ * shutdown-обработчике. Chunk-запросы и upload_delete() снимают пометку
+ * (upload_abort_guard_keep), поэтому обычные загрузки и повторы не страдают.
+ *
+ * @var array<string,bool>|null
+ */
+$GLOBALS['taskas_upload_abort_guard'] = [];
+$GLOBALS['taskas_upload_abort_guard_registered'] = false;
+
+/** Пометить загрузку как «удалить при аварийном завершении запроса». */
+function upload_abort_guard_arm(string $uploadId): void
+{
+    if (!is_valid_upload_id($uploadId)) {
+        return;
+    }
+    if (($GLOBALS['taskas_upload_abort_guard_registered'] ?? false) !== true) {
+        $GLOBALS['taskas_upload_abort_guard_registered'] = true;
+        register_shutdown_function('upload_abort_guard_shutdown');
+    }
+    $GLOBALS['taskas_upload_abort_guard'][$uploadId] = true;
+}
+
+/** Снять пометку: загрузка продолжает жить (chunk) или уже удалена (commit). */
+function upload_abort_guard_keep(string $uploadId): void
+{
+    if (isset($GLOBALS['taskas_upload_abort_guard'][$uploadId])) {
+        unset($GLOBALS['taskas_upload_abort_guard'][$uploadId]);
+    }
+}
+
+/** Shutdown-обработчик: удаляет загрузки, не подтверждённые upload_delete(). */
+function upload_abort_guard_shutdown(): void
+{
+    $armed = $GLOBALS['taskas_upload_abort_guard'] ?? [];
+    if (!is_array($armed) || $armed === []) {
+        return;
+    }
+    foreach (array_keys($armed) as $uploadId) {
+        $uploadId = (string) $uploadId;
+        if (!is_valid_upload_id($uploadId)) {
+            continue;
+        }
+        try {
+            @unlink(file_part_path($uploadId));
+            @unlink(file_meta_path($uploadId));
+        } catch (Throwable $e) {
+            // Ошибка уборки не должна ронять уже завершившийся запрос.
+            error_log('[taskas] upload abort cleanup failed: ' . $e->getMessage());
+        }
+    }
+    $GLOBALS['taskas_upload_abort_guard'] = [];
 }
 
 /**
@@ -443,6 +531,9 @@ function upload_delete(string $uploadId): void
 function append_chunk(string $uploadId, int $offset, string $data): int
 {
     $meta = upload_meta_read($uploadId);
+    // Chunk-запрос не должен приводить к удалению загрузки при ошибке:
+    // клиент может повторить чанк (offset/size) после исправления.
+    upload_abort_guard_keep($uploadId);
     $part = file_part_path($uploadId);
     if (!is_file($part)) {
         throw new ApiError('upload_not_found', 'Upload not found', 404);
@@ -479,6 +570,10 @@ function append_chunk(string $uploadId, int $offset, string $data): int
         if ($current + $incoming > $declared) {
             throw new ApiError('size_mismatch', 'Chunk exceeds declared file size', 409);
         }
+
+        // Общий бюджет tmp: сумма всех .part + входящий чанк. Проверка идёт до
+        // записи, поэтому при превышении чанк не попадёт на диск (507).
+        check_upload_tmp_capacity($incoming);
 
         if (fseek($handle, 0, SEEK_END) !== 0) {
             throw new RuntimeException('Cannot seek upload file');
@@ -662,15 +757,26 @@ function upload_tmp_bytes(): int
  * Квота пользователя считается только по строкам БД, поэтому .part до commit
  * ничем не ограничены. Здесь — общий (по всему серверу) потолок объёма tmp:
  * атакующий не может «вылить» диск обрывами загрузок, даже имея валидный аккаунт.
+ *
+ * $addBytes — сколько ещё байт будет записано (входящий чанк). Prepare лишь
+ * открывает пустой .part, поэтому проверка нужна на каждом чанке: иначе много
+ * параллельных сессий обходят лимит, пока сумма ещё не превышена.
  */
-function check_upload_tmp_capacity(): void
+function check_upload_tmp_capacity(int $addBytes = 0): void
 {
     $limit = (int) cfg('UPLOAD_TMP_MAX_BYTES', 2 * 1024 * 1024 * 1024);
     if ($limit <= 0) {
         return; // 0/отрицательное — без ограничения
     }
-    if (upload_tmp_bytes() > $limit) {
-        error_log(sprintf('[taskas] upload tmp capacity exceeded (limit %d bytes)', $limit));
+    $incoming = max(0, $addBytes);
+    $current = upload_tmp_bytes();
+    if ($current + $incoming > $limit) {
+        error_log(sprintf(
+            '[taskas] upload tmp capacity exceeded (limit %d, current %d, incoming %d)',
+            $limit,
+            $current,
+            $incoming
+        ));
         throw new ApiError('storage_busy', 'Upload storage is temporarily full', 507);
     }
 }

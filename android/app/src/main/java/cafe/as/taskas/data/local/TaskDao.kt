@@ -76,13 +76,18 @@ internal class TaskDao(private val db: SQLiteDatabase) {
      * @param enqueue писать ли outbox-пометки (UI — да, сохранение результата
      * синхронизации — нет: серверные данные не должны считаться локальной
      * правкой).
+     * @param replaceAll `true` — снимок подтверждён как полный (UI после
+     * успешного чтения или `saveFromSync`): строки, которых нет в снимке,
+     * получают надгробие. `false` — неполный снимок не имеет права удалять
+     * отсутствующие строки; после ошибки чтения надгробия не создаются.
      *
      * Вызывающий обязан открыть транзакцию.
      */
     fun save(
         tasks: List<Task>,
         tombstones: List<Tombstone>,
-        enqueue: Boolean
+        enqueue: Boolean,
+        replaceAll: Boolean
     ): Boolean {
         val current = loadRows().associateBy { it.id }
         val aliveIds = HashSet<String>(tasks.size)
@@ -107,17 +112,20 @@ internal class TaskDao(private val db: SQLiteDatabase) {
         }
 
         // Строки, которых нет ни среди живых, ни среди надгробий.
-        for ((id, row) in current) {
-            if (id in aliveIds || id in tombIds) continue
-            if (row.deleted != 0) {
-                // Надгробие больше не нужно (например, сервер выполнил полную
-                // сверку) — удаляем строку совсем.
-                db.delete("tasks", "id = ?", arrayOf(id))
-            } else {
-                // Защита от «потерянной» записи: без надгробия она воскресла бы
-                // из серверной копии. Фиксируем удаление.
-                writeTombstone(row, Tombstone(id, DateUtils.nowModified()))
-                if (enqueue) OutboxSql.enqueue(db, Outbox.ENTITY_TASKS, id, Outbox.OP_DELETE)
+        // Только подтверждённый полный снимок может их удалить/пометить.
+        if (replaceAll) {
+            for ((id, row) in current) {
+                if (id in aliveIds || id in tombIds) continue
+                if (row.deleted != 0) {
+                    // Надгробие больше не нужно (например, сервер выполнил полную
+                    // сверку) — удаляем строку совсем.
+                    db.delete("tasks", "id = ?", arrayOf(id))
+                } else {
+                    // Защита от «потерянной» записи: без надгробия она воскресла бы
+                    // из серверной копии. Фиксируем удаление.
+                    writeTombstone(row, Tombstone(id, DateUtils.nowModified()))
+                    if (enqueue) OutboxSql.enqueue(db, Outbox.ENTITY_TASKS, id, Outbox.OP_DELETE)
+                }
             }
         }
         return true

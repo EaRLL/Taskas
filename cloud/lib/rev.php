@@ -83,9 +83,18 @@ function rev_prune_before(PDO $pdo, int $userId): int
     return $value === false ? 0 : (int) $value;
 }
 
-/** Поднять водяной знак компакции до $rev (никогда не уменьшается). */
+/**
+ * Поднять водяной знак компакции до $rev (никогда не уменьшается).
+ *
+ * Вызывать ТОЛЬКО внутри транзакции, в которой удаляются надгробия: иначе сбой
+ * между удалением строк и этим UPDATE оставит физически удалённые данные без
+ * знака (C3-02), и офлайн-клиент сможет «воскресить» их повторным push.
+ */
 function rev_set_prune_before(PDO $pdo, int $userId, int $rev): void
 {
+    if (!$pdo->inTransaction()) {
+        throw new LogicException('rev_set_prune_before() must be called inside a transaction');
+    }
     $pdo->prepare('UPDATE user_rev SET prune_before = GREATEST(prune_before, ?) WHERE user_id = ?')
         ->execute([$rev, $userId]);
 }

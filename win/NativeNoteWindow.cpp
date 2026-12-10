@@ -844,8 +844,13 @@ namespace {
                     // при teardown падает. Откладываем на следующий тик.
                     HWND owner = hwnd;
                     st->hwnd = nullptr;
-                    PostMessage(g_hNoteHostWnd ? g_hNoteHostWnd : owner,
-                        WM_APP_NOTE_RELEASE, 0, (LPARAM)new std::shared_ptr<NoteState>(dying));
+                    auto* releasePtr = new std::shared_ptr<NoteState>(dying);
+                    if (!PostMessage(g_hNoteHostWnd ? g_hNoteHostWnd : owner,
+                        WM_APP_NOTE_RELEASE, 0, (LPARAM)releasePtr)) {
+                        // Главное окно уже уничтожено — освобождаем здесь,
+                        // иначе shared_ptr и контроллер WebView2 утекут.
+                        ReleaseNoteState(releasePtr);
+                    }
                 }
             }
             return 0;

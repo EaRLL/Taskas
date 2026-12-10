@@ -23,6 +23,9 @@ object Outbox {
     const val ENTITY_NOTES = "notes"
     const val ENTITY_NOTE_FOLDERS = "note_folders"
 
+    /** Сущность серверного протокола `note_texts` (отдельно от метаданных заметки). */
+    const val ENTITY_NOTE_TEXTS = "note_texts"
+
     const val OP_UPSERT = "upsert"
     const val OP_DELETE = "delete"
 
@@ -50,6 +53,16 @@ object Outbox {
         fun excluding(keys: Set<Pair<String, String>>): Snapshot {
             if (keys.isEmpty()) return this
             return Snapshot(entries.filterNot { (it.entity to it.id) in keys })
+        }
+
+        /**
+         * Снимок только с подтверждёнными (entity, id). Подтверждение
+         * поколения всё равно проверяет [PendingOutbox.commit]: более новая
+         * локальная правка с тем же id не будет снята.
+         */
+        fun accepting(keys: Set<Pair<String, String>>): Snapshot {
+            if (keys.isEmpty()) return Snapshot(emptyList())
+            return Snapshot(entries.filter { (it.entity to it.id) in keys })
         }
     }
 

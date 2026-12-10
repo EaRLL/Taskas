@@ -8,6 +8,15 @@ import cafe.`as`.taskas.data.model.Tombstone
 import java.time.ZoneId
 
 /**
+ * Служебное значение `base_rev`, означающее «нужен полный снимок, recovery не
+ * завершён». Хранится в обычном base_rev (без новой таблицы), чтобы пережить
+ * process death после reset/ошибки pull. Реальные серверные ревизии не бывают
+ * Long.MAX_VALUE; при следующем старте сессия распознаёт маркер и делает pull
+ * от 0 с заменой подтверждённого снимка.
+ */
+private const val RECOVERY_PENDING_REV = Long.MAX_VALUE
+
+/**
  * Один цикл синхронизации с сервером Taskas:
  * **pull → применить дельты → сохранить → push outbox → применить ответ → сохранить**.
  *
@@ -23,6 +32,12 @@ import java.time.ZoneId
  * цикл синхронизации, чтобы она уехала на сервер.
  *
  * Полная сверка (`needsFullRepull`) выполняется не более одного раза за вызов.
+ *
+ * `reset_required` в ответе push означает, что сервер push НЕ применил:
+ * курсор сбрасывается в 0, outbox не подтверждается, выполняется полный pull
+ * (подтверждённые строки заменяются снимком сервера, dirty/outbox сохраняются)
+ * и один повторный push. Повторный reset завершает синхронизацию ошибкой,
+ * оставляя dirty для следующей попытки.
  */
 class ServerSyncSession(
     private val api: ServerApi,
@@ -68,7 +83,9 @@ class ServerSyncSession(
         val skipped: Int = 0,
         val resetApplied: Boolean = false,
         /** Был ли повторный цикл из-за правки, пришедшей во время push. */
-        val retriedConcurrentEdit: Boolean = false
+        val retriedConcurrentEdit: Boolean = false,
+        /** Был ли повторный push после reset_required (сервер отклонил первый). */
+        val retriedReset: Boolean = false
     )
 
     private data class LocalSnapshot(
@@ -104,8 +121,9 @@ class ServerSyncSession(
         var deletedFolders = initial.deletedFolders
         var localRevision = initial.revision
 
-        val storedRev = local.getLastRev()
-        var baseRev = storedRev.trim().toLongOrNull() ?: 0L
+        val storedRev = local.getLastRev().trim()
+        val recoveryPending = storedRev == RECOVERY_PENDING_REV.toString()
+        var baseRev = if (recoveryPending) 0L else storedRev.toLongOrNull() ?: 0L
 
         var receivedTasks = 0
         var receivedNotes = 0
@@ -115,16 +133,26 @@ class ServerSyncSession(
         var pushedTasks = 0
         var pushedNotes = 0
         var pushedFolders = 0
-        var resetApplied = false
+        var resetApplied = recoveryPending
         var fullRepullDone = false
         var concurrentRetryDone = false
         var retriedConcurrentEdit = false
+        var resetRetryUsed = false
+        var retriedReset = false
+        var fullSnapshotPull = recoveryPending
 
         try {
             while (true) {
                 // ---------------- pull ----------------
                 val pull = protocol.pull(baseRev)
-                if (pull.resetApplied) resetApplied = true
+                if (pull.resetApplied) {
+                    resetApplied = true
+                    fullSnapshotPull = true
+                    // Даже если process death случится до сохранения полного
+                    // снимка, следующая сессия не должна принять pull от 0 за
+                    // обычную дельту.
+                    local.setLastRev(RECOVERY_PENDING_REV)
+                }
 
                 val taskApplied = ServerMerge.applyTaskDeltas(
                     tasks, deletedTasks, pull.tasks, pull.deletedTasks
@@ -141,6 +169,42 @@ class ServerSyncSession(
                 deletedNotes = noteApplied.deleted
                 folders = folderApplied.folders
                 deletedFolders = folderApplied.deleted
+
+                if (fullSnapshotPull) {
+                    // Полный снимок сервера (reset): подтверждённые локальные
+                    // строки, которых на сервере больше нет, удаляем, чтобы не
+                    // воскресить их следующей правкой. Dirty/outbox-строки
+                    // сохраняем — их отправит повторный push.
+                    val dirty = outbox.snapshot()
+                    val serverTaskIds = HashSet<String>()
+                    pull.tasks.forEach { serverTaskIds += it.id }
+                    pull.deletedTasks.forEach { serverTaskIds += it.id }
+                    val serverNoteIds = HashSet<String>()
+                    pull.noteDeltas.forEach { serverNoteIds += it.note.id }
+                    pull.deletedNotes.forEach { serverNoteIds += it.id }
+                    val serverFolderIds = HashSet<String>()
+                    pull.folders.forEach { serverFolderIds += it.id }
+                    pull.deletedFolders.forEach { serverFolderIds += it.id }
+                    tasks = tasks.filter {
+                        it.id in serverTaskIds || it.id in dirty.taskIds
+                    }
+                    deletedTasks = deletedTasks.filter {
+                        it.id in serverTaskIds || it.id in dirty.taskIds
+                    }
+                    notes = notes.filter {
+                        it.id in serverNoteIds || it.id in dirty.noteIds
+                    }
+                    deletedNotes = deletedNotes.filter {
+                        it.id in serverNoteIds || it.id in dirty.noteIds
+                    }
+                    folders = folders.filter {
+                        it.id in serverFolderIds || it.id in dirty.folderIds
+                    }
+                    deletedFolders = deletedFolders.filter {
+                        it.id in serverFolderIds || it.id in dirty.folderIds
+                    }
+                }
+
                 receivedTasks += pull.tasks.size + pull.deletedTasks.size
                 receivedNotes += pull.noteDeltas.size + pull.deletedNotes.size
                 receivedFolders += pull.folders.size + pull.deletedFolders.size
@@ -152,17 +216,6 @@ class ServerSyncSession(
                 if (!pullSave.ok) {
                     return Outcome(false, "Не удалось сохранить локальные данные после синхронизации")
                 }
-                // Снимаем метки только когда за время сети/сохранения не было
-                // пользовательской правки. Иначе outbox-строка с новым
-                // поколением должна остаться.
-                if (!pullSave.concurrentMerged) {
-                    unmarkResolved(
-                        pullSave.revision,
-                        taskApplied.resolved,
-                        noteApplied.resolved,
-                        folderApplied.resolved
-                    )
-                }
                 tasks = pullSave.tasks
                 deletedTasks = pullSave.deletedTasks
                 notes = pullSave.notes
@@ -171,6 +224,8 @@ class ServerSyncSession(
                 deletedFolders = pullSave.deletedFolders
                 localRevision = pullSave.revision
                 local.setLastRev(baseRev)
+                // Полный снимок применён и сохранён — маркер recovery снят.
+                fullSnapshotPull = false
 
                 // ---------------- push ----------------
                 val snapshot = outbox.snapshot()
@@ -182,7 +237,8 @@ class ServerSyncSession(
                         pushedTasks = pushedTasks, pushedNotes = pushedNotes,
                         pushedFolders = pushedFolders,
                         skipped = skipped, resetApplied = resetApplied, changed = false,
-                        retriedConcurrentEdit = retriedConcurrentEdit
+                        retriedConcurrentEdit = retriedConcurrentEdit,
+                        retriedReset = retriedReset
                     )
                 }
 
@@ -197,10 +253,9 @@ class ServerSyncSession(
                     zone = zone
                 )
                 skipped += built.skipped
+                // Пропущенные/несериализованные id не снимаем: отправлять было
+                // нечего, подтверждения от сервера по ним нет.
                 if (built.changes.isEmpty()) {
-                    // Пропущенные лимитами id не снимаем — они остаются в outbox
-                    // до следующей попытки (данные не теряются).
-                    outbox.commit(snapshot.excluding(built.skippedKeys))
                     return buildOutcome(
                         ok = true, baseRev = baseRev, conflicts = conflicts,
                         receivedTasks = receivedTasks, receivedNotes = receivedNotes,
@@ -208,11 +263,42 @@ class ServerSyncSession(
                         pushedTasks = pushedTasks, pushedNotes = pushedNotes,
                         pushedFolders = pushedFolders,
                         skipped = skipped, resetApplied = resetApplied, changed = true,
-                        retriedConcurrentEdit = retriedConcurrentEdit
+                        retriedConcurrentEdit = retriedConcurrentEdit,
+                        retriedReset = retriedReset
                     )
                 }
 
                 val push = protocol.push(baseRev, built.changes)
+                if (push.resetRequired) {
+                    // t44: сервер отклонил push и НЕ применил его. Ответ нельзя
+                    // сливать как дельту и нельзя подтверждать outbox. Курсор
+                    // сбрасываем в 0, данные добираем полным pull, затем один
+                    // повторный push. При повторном reset останавливаемся с
+                    // ошибкой, сохраняя dirty/outbox.
+                    resetApplied = true
+                    baseRev = 0
+                    // Сначала фиксируем незавершённую recovery: если pull/retry
+                    // упадёт или процесс умрёт, следующая сессия не потеряет
+                    // признак обязательного полного снимка.
+                    local.setLastRev(RECOVERY_PENDING_REV)
+                    if (resetRetryUsed) {
+                        return Outcome(
+                            ok = false,
+                            message = "Сервер повторно потребовал полную сверку " +
+                                "(reset_required). Локальные изменения сохранены в outbox; " +
+                                "повторите синхронизацию.",
+                            rev = 0,
+                            conflicts = conflicts,
+                            resetApplied = true,
+                            retriedReset = true
+                        )
+                    }
+                    resetRetryUsed = true
+                    retriedReset = true
+                    fullSnapshotPull = true
+                    continue
+                }
+
                 val pushedTaskApplied = ServerMerge.applyTaskDeltas(
                     tasks, deletedTasks, push.tasks, push.deletedTasks
                 )
@@ -236,7 +322,6 @@ class ServerSyncSession(
                 pushedTasks += built.sentTasks
                 pushedNotes += built.sentNotes
                 pushedFolders += built.sentFolders
-                if (push.resetRequired) resetApplied = true
 
                 baseRev = push.rev
                 val pushSave = saveMerged(
@@ -245,16 +330,12 @@ class ServerSyncSession(
                 if (!pushSave.ok) {
                     return Outcome(false, "Не удалось сохранить локальные данные после отправки")
                 }
-                // Метки разрешённых конфликтов снимаем только без конкурентной
-                // правки: иначе новое поколение outbox должно дожить до повтора.
-                if (!pushSave.concurrentMerged) {
-                    unmarkResolved(
-                        pushSave.revision,
-                        pushedTaskApplied.resolved,
-                        pushedNoteApplied.resolved,
-                        pushedFolderApplied.resolved
-                    )
-                }
+                // Подтверждаем только реально принятые сервером id/поколения:
+                // skipped, конфликты и несериализованные id остаются в outbox.
+                // Более новая локальная правка не снимается: commit проверяет
+                // поколение строки.
+                val accepted = acceptedKeys(built, push.conflicts, push.resetRequired)
+                outbox.commit(snapshot.accepting(accepted))
                 tasks = pushSave.tasks
                 deletedTasks = pushSave.deletedTasks
                 notes = pushSave.notes
@@ -263,11 +344,6 @@ class ServerSyncSession(
                 deletedFolders = pushSave.deletedFolders
                 localRevision = pushSave.revision
                 local.setLastRev(baseRev)
-
-                // Отправленные id снимаем (кроме тех, что пометили заново во
-                // время push — у них другое поколение, и кроме пропущенных
-                // лимитами — они ещё не уехали).
-                outbox.commit(snapshot.excluding(built.skippedKeys))
 
                 // Правка пришла после формирования snapshot: push её не отправил.
                 // Один повторный цикл — дочитываем/досылаем.
@@ -279,8 +355,9 @@ class ServerSyncSession(
 
                 if (push.needsFullRepull && !fullRepullDone) {
                     fullRepullDone = true
+                    fullSnapshotPull = true
                     baseRev = 0
-                    local.setLastRev(0)
+                    local.setLastRev(RECOVERY_PENDING_REV)
                     continue
                 }
 
@@ -291,10 +368,17 @@ class ServerSyncSession(
                     pushedTasks = pushedTasks, pushedNotes = pushedNotes,
                     pushedFolders = pushedFolders,
                     skipped = skipped, resetApplied = resetApplied, changed = true,
-                    retriedConcurrentEdit = retriedConcurrentEdit
+                    retriedConcurrentEdit = retriedConcurrentEdit,
+                    retriedReset = retriedReset
                 )
             }
         } catch (e: ServerException) {
+            if (fullSnapshotPull) {
+                // Recovery не завершена: оставляем маркер, а не ложный 0/старый
+                // курсор, чтобы следующая сессия начала с полного снимка.
+                local.setLastRev(RECOVERY_PENDING_REV)
+                return Outcome(false, e.message, rev = 0, conflicts = conflicts, resetApplied = true)
+            }
             local.setLastRev(baseRev)
             return Outcome(false, e.message, rev = baseRev, conflicts = conflicts)
         }
@@ -314,22 +398,44 @@ class ServerSyncSession(
     }
 
     /**
-     * Снять outbox-метки разрешённых сервером элементов, но только если после
-     * сохранения не появилось новой пользовательской правки. Проверка и
-     * снятие — под тем же локом, что и записи UI.
+     * Какие отправленные id можно подтвердить после push.
+     *
+     * Консервативное правило: отправленное минус skipped минус все серверные
+     * конфликты. Для живой заметки изменение считается принятым только если
+     * приняты и метаданные (`notes`), и текст (`note_texts`); конфликт по
+     * любой из частей оставляет outbox-метку. При `reset_required` сервер push
+     * не применял — не подтверждаем ничего. Пустой id в конфликте не позволяет
+     * однозначно сопоставить элемент — также ничего не подтверждаем.
      */
-    private fun unmarkResolved(
-        expectedRevision: Long,
-        taskIds: Set<String>,
-        noteIds: Set<String>,
-        folderIds: Set<String>
-    ) {
-        local.withLocalWriteLock {
-            if (local.localRevision() != expectedRevision) return@withLocalWriteLock
-            taskIds.forEach { outbox.unmark(Outbox.ENTITY_TASKS, it) }
-            noteIds.forEach { outbox.unmark(Outbox.ENTITY_NOTES, it) }
-            folderIds.forEach { outbox.unmark(Outbox.ENTITY_NOTE_FOLDERS, it) }
+    private fun acceptedKeys(
+        built: ServerPushBuilder.Built,
+        conflicts: List<ServerConflict>,
+        resetRequired: Boolean
+    ): Set<Pair<String, String>> {
+        if (resetRequired || conflicts.any { it.id.isEmpty() }) return emptySet()
+
+        val conflictKeys = conflicts.asSequence()
+            .map { it.entity to it.id }
+            .toSet()
+        val noteConflictIds = conflicts.asSequence()
+            .filter { it.entity == Outbox.ENTITY_NOTES || it.entity == Outbox.ENTITY_NOTE_TEXTS }
+            .map { it.id }
+            .toSet()
+
+        val accepted = LinkedHashSet<Pair<String, String>>()
+        for (key in built.sentKeys) {
+            if (key in built.skippedKeys || key in conflictKeys) continue
+            if (key.first == Outbox.ENTITY_NOTES) {
+                if (key.second in noteConflictIds) continue
+                if (key.second in built.sentNoteTextIds &&
+                    (Outbox.ENTITY_NOTE_TEXTS to key.second) in conflictKeys
+                ) {
+                    continue
+                }
+            }
+            accepted += key
         }
+        return accepted
     }
 
     /**
@@ -434,7 +540,8 @@ class ServerSyncSession(
         skipped: Int,
         resetApplied: Boolean,
         changed: Boolean,
-        retriedConcurrentEdit: Boolean
+        retriedConcurrentEdit: Boolean,
+        retriedReset: Boolean
     ): Outcome {
         val parts = ArrayList<String>()
         if (receivedTasks > 0 || receivedNotes > 0 || receivedFolders > 0) {
@@ -457,6 +564,9 @@ class ServerSyncSession(
         if (retriedConcurrentEdit) {
             parts += "повторный цикл после локальной правки во время синка"
         }
+        if (retriedReset) {
+            parts += "повторный push после полного сброса"
+        }
         val message = if (parts.isEmpty()) {
             if (changed) "Синхронизировано (без изменений)" else "Всё актуально"
         } else {
@@ -475,7 +585,8 @@ class ServerSyncSession(
             pushedFolders = pushedFolders,
             skipped = skipped,
             resetApplied = resetApplied,
-            retriedConcurrentEdit = retriedConcurrentEdit
+            retriedConcurrentEdit = retriedConcurrentEdit,
+            retriedReset = retriedReset
         )
     }
 }

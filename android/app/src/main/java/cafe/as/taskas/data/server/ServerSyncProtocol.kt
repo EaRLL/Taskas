@@ -50,6 +50,7 @@ class ServerSyncProtocol(
          * сверка `base_rev = 0`.
          */
         val needsFullRepull: Boolean,
+        /** Сервер отклонил push через `reset_required`; [rev] = 0. */
         val resetRequired: Boolean
     )
 
@@ -109,9 +110,13 @@ class ServerSyncProtocol(
             conflicts += response.conflicts
 
             if (response.resetRequired) {
-                // Push уже применён сервером; состояние добираем полной сверкой.
+                // t44: при reset_required сервер отклоняет push и не применяет
+                // его. Нельзя считать изменения применёнными и нельзя двигать
+                // base на response.rev — курсор обнуляется, данные добираются
+                // полным pull, outbox остаётся для повторного push.
                 resetSeen = true
-                base = response.rev
+                acc.clear()
+                base = 0
                 break
             }
             if (response.hasMore) {

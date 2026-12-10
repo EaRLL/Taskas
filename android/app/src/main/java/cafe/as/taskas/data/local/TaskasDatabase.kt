@@ -14,10 +14,8 @@ import java.io.File
  * Режим — WAL, `synchronous=FULL`, включённые внешние ключи и `busy_timeout`;
  * все изменения сущностей идут в транзакциях вместе с outbox-пометкой.
  *
- * Перед первым открытием вызывается [LegacyMigrator]: если БД ещё нет, а
- * рядом лежат `tasks_local.json`/`notes_local.json`/`settings.json`, данные
- * импортируются одной транзакцией. Только после успешной проверки количества
- * создаётся `taskas.db`.
+ * Singleton создаётся лениво, файл БД и схема — при первом обращении к
+ * [writableDatabase]/[readableDatabase].
  */
 class TaskasDatabase private constructor(context: Context) {
 
@@ -93,16 +91,8 @@ class TaskasDatabase private constructor(context: Context) {
         @Volatile
         private var instance: TaskasDatabase? = null
 
-        @Volatile
-        private var ready = false
-
-        /**
-         * Гарантировать миграцию legacy-JSON и вернуть singleton БД.
-         * Вызывается из stores; в обычном процессе миграция уже выполнена
-         * в `TaskasApp.onCreate`.
-         */
+        /** Вернуть singleton БД, создав его при первом обращении. */
         fun get(context: Context): TaskasDatabase {
-            ensureReady(context)
             instance?.let { return it }
             synchronized(this) {
                 instance?.let { return it }
@@ -111,19 +101,10 @@ class TaskasDatabase private constructor(context: Context) {
                 return db
             }
         }
-
-        fun ensureReady(context: Context) {
-            if (ready) return
-            synchronized(this) {
-                if (ready) return
-                LegacyMigrator.ensure(context.applicationContext)
-                ready = true
-            }
-        }
     }
 }
 
-/** Создать все таблицы и индексы (используется и временной БД миграции). */
+/** Создать все таблицы и индексы. */
 internal fun createTaskasSchema(db: SQLiteDatabase) {
     for (sql in SqliteSchema.CREATE_TABLES) db.execSQL(sql)
     for (sql in SqliteSchema.CREATE_INDEXES) db.execSQL(sql)

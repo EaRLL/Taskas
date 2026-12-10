@@ -265,16 +265,45 @@ namespace {
     const int PIN_MIN = 4;
     const int PIN_MAX = 8;
     const UINT_PTR kFlashTimerId = 0xB70;
+    // Соль PBKDF2 — ровно 16 байт, то есть 32 hex-символа.
+    const size_t kPinSaltHexLen = 32;
 
-    // Хэш введённого PIN: PBKDF2-HMAC-SHA256, если есть соль; иначе
-    // legacy SHA-256 (старый settings.json, апгрейдится при входе).
-    std::string HashPinNow(const std::wstring& entered) {
-        std::string utf8 = W2U8(entered);
-        if (!g_pinSalt.empty()) {
-            unsigned it = g_pinIterations > 0 ? (unsigned)g_pinIterations : 100000u;
-            return Sha256_Pbkdf2Hex(utf8, W2U8(g_pinSalt), it);
+    // Строка состоит только из hex-цифр (пустая строка — тоже "только из hex").
+    bool IsHexDigits(const std::wstring& s) {
+        for (wchar_t c : s) {
+            const bool hex = (c >= L'0' && c <= L'9') ||
+                (c >= L'a' && c <= L'f') || (c >= L'A' && c <= L'F');
+            if (!hex) return false;
         }
-        return Sha256_Hex(utf8);
+        return true;
+    }
+
+    // Проверка формата соли PIN. Соль другой длины или не hex (в т.ч. пустая,
+    // если параметры PIN ещё не созданы) не годится для PBKDF2: такой вход
+    // считается неверным, а не «совпавшим по короткой соли».
+    bool IsValidPinSalt(const std::wstring& salt) {
+        return salt.size() == kPinSaltHexLen && IsHexDigits(salt);
+    }
+
+    // Новая соль в виде 32 hex-символов. Пустая строка — сбой BCryptGenRandom.
+    std::wstring MakePinSalt() {
+        const std::string hex = Sha256_MakeSaltHex();
+        if (hex.size() != kPinSaltHexLen) return L"";
+        return U82W(hex);
+    }
+
+    // Хэш введённого PIN: PBKDF2-HMAC-SHA256 с 16-байтной солью из настроек.
+    // Если соль отсутствует или её формат неверен, возвращаем пустой хэш:
+    // он не совпадёт ни с одним сохранённым, и вход будет отклонён.
+    std::string HashPinNow(const std::wstring& entered) {
+        if (!IsValidPinSalt(g_pinSalt)) {
+            OutputDebugStringW(L"[PinDialog] соль PIN отсутствует или неверного "
+                L"формата — вход отклонён\n");
+            return "";
+        }
+        std::string utf8 = W2U8(entered);
+        unsigned it = g_pinIterations > 0 ? (unsigned)g_pinIterations : 100000u;
+        return Sha256_Pbkdf2Hex(utf8, W2U8(g_pinSalt), it);
     }
 
     // Ожидаемый хэш хранится как ASCII hex в std::wstring.
@@ -380,15 +409,11 @@ namespace {
             InvalidateRect(hwnd, nullptr, FALSE);
             if (!st->expectedHash.empty()) {
                 std::string hash = HashPinNow(st->entered);
-                if (Sha256_ConstEqual(hash, ExpectedHashAscii(st->expectedHash))) {
+                // Пустой хэш = соль PIN неверного формата (или сбой CNG):
+                // такой вход не может считаться успешным.
+                if (!hash.empty() &&
+                    Sha256_ConstEqual(hash, ExpectedHashAscii(st->expectedHash))) {
                     st->confirmed = true;
-                    // Миграция старого SHA-256 на PBKDF2+соль (как в
-                    // WM_PIN_CONFIRM): автоподтверждение не должно её обходить.
-                    if (!st->createMode && g_pinSalt.empty()) {
-                        g_pinSalt = U82W(Sha256_MakeSaltHex());
-                        g_pinHash = U82W(Sha256_Pbkdf2Hex(W2U8(st->entered),
-                            W2U8(g_pinSalt), (unsigned)g_pinIterations));
-                    }
                     PostMessageW(GetParent(hwnd), WM_PIN_MATCHED, 1, 0);
                     return 0;
                 }
@@ -522,19 +547,27 @@ namespace {
             if (!ok) { DestroyWindow(hwnd); return 0; }
             if ((int)st->entered.size() < PIN_MIN) return 0;
             if (st->createMode) {
-                if (g_pinSalt.empty()) g_pinSalt = U82W(Sha256_MakeSaltHex());
+                // Создание PIN всегда фиксирует соль из 16 байт (32 hex-символа):
+                // пустую или повреждённую соль из БД заменяем новой.
+                if (!IsValidPinSalt(g_pinSalt)) g_pinSalt = MakePinSalt();
+                if (g_pinSalt.empty()) {
+                    // BCryptGenRandom недоступен: корректную соль создать нельзя,
+                    // а писать в настройки заведомо неверную — нельзя тем более.
+                    OutputDebugStringW(L"[PinDialog] не удалось создать соль PIN "
+                        L"(BCryptGenRandom)\n");
+                    st->errorShown = true;
+                    InvalidateRect(hwnd, nullptr, FALSE);
+                    return 0;
+                }
                 st->confirmed = true;
                 DestroyWindow(hwnd);
                 return 0;
             }
             std::string hash = HashPinNow(st->entered);
-            if (Sha256_ConstEqual(hash, ExpectedHashAscii(st->expectedHash))) {
-                // Миграция со старого формата: сохраняем PBKDF2+соль.
-                if (g_pinSalt.empty()) {
-                    g_pinSalt = U82W(Sha256_MakeSaltHex());
-                    g_pinHash = U82W(Sha256_Pbkdf2Hex(W2U8(st->entered),
-                        W2U8(g_pinSalt), (unsigned)g_pinIterations));
-                }
+            // Пустой хэш = соль PIN неверного формата (или сбой CNG) — вход
+            // отклоняется: без действующей соли проверить PIN невозможно.
+            if (!hash.empty() &&
+                Sha256_ConstEqual(hash, ExpectedHashAscii(st->expectedHash))) {
                 st->confirmed = true;
                 DestroyWindow(hwnd);
                 return 0;
@@ -543,8 +576,7 @@ namespace {
             st->errorShown = true;
             // PIN — 4-8 цифр, PBKDF2 считается за десятки миллисекунд,
             // поэтому без задержки перебор занимает минуты. После 5 неверных
-            // попыток добавляем нарастающую паузу (2 с → 30 с). Блокировка
-            // учётной записи и миграция legacy-хешей — политика владельца.
+            // попыток добавляем нарастающую паузу (2 с → 30 с).
             ++st->failedAttempts;
             if (st->failedAttempts >= 5) {
                 DWORD delayMs = 2000u * (DWORD)(st->failedAttempts - 4);

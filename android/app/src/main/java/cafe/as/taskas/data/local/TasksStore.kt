@@ -5,7 +5,6 @@ import android.util.Log
 import cafe.`as`.taskas.data.model.Task
 import cafe.`as`.taskas.data.model.TasksFile
 import cafe.`as`.taskas.data.model.Tombstone
-import cafe.`as`.taskas.util.DateUtils
 
 /**
  * Локальное хранилище задач — таблица `tasks` в SQLite (`filesDir/taskas.db`).
@@ -46,36 +45,34 @@ object TasksStore {
     }
 
     /** Сохранить задачи, сохранив текущие надгробия. */
-    fun save(context: Context, tasks: List<Task>, lastModified: String): Boolean =
+    fun save(context: Context, tasks: List<Task>): Boolean =
         LocalWriteTracker.withLock {
-            saveWithDeleted(context, tasks, loadDeleted(context), lastModified)
+            saveWithDeleted(context, tasks, loadDeleted(context))
         }
 
     /** Сохранить задачи вместе с надгробиями (удаление/синхронизация). */
     fun saveWithDeleted(
         context: Context,
         tasks: List<Task>,
-        deleted: List<Tombstone>,
-        lastModified: String
-    ): Boolean = write(context, tasks, deleted, lastModified, enqueue = true)
+        deleted: List<Tombstone>
+    ): Boolean = write(context, tasks, deleted, enqueue = true)
 
     /** Сохранение результата синка: без outbox-пометок. */
     internal fun saveFromSync(
         context: Context,
         tasks: List<Task>,
         deleted: List<Tombstone>
-    ): Boolean = write(context, tasks, deleted, DateUtils.nowTimestamp(), enqueue = false)
+    ): Boolean = write(context, tasks, deleted, enqueue = false)
 
     private fun write(
         context: Context,
         tasks: List<Task>,
         deleted: List<Tombstone>,
-        lastModified: String,
         enqueue: Boolean
     ): Boolean = LocalWriteTracker.withLock {
         val ok = try {
             db(context).transaction { database ->
-                TaskDao(database).save(tasks, deleted, lastModified, enqueue)
+                TaskDao(database).save(tasks, deleted, enqueue)
             }
         } catch (e: Exception) {
             Log.e(TAG, "Не удалось записать задачи в SQLite", e)

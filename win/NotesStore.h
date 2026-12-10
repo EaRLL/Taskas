@@ -34,7 +34,6 @@ struct NoteFolder {
 
 extern std::vector<Note>       g_notes;
 extern std::vector<NoteFolder> g_noteFolders;
-extern std::wstring            g_notesLastModified;
 
 // Идентификатор папки: [A-Za-z0-9_-]{1,64}. Генерируется NotesStore_MakeId().
 bool NotesStore_IsValidFolderId(const std::wstring& id);
@@ -63,14 +62,6 @@ bool NotesStore_SaveLocalRaw(const std::vector<Note>& notes,
     const std::vector<Tombstone>& deleted,
     const std::vector<Tombstone>& deletedFolders,
     const std::wstring& ts);
-
-// false — notes_local.json существовал, но не был разобран при
-// миграции: перезапись заблокирована (рядом сохранена копия .bad-<дата>).
-bool NotesStore_LocalSafeToSave();
-// true — данные заметок не загружены;
-// outMessage — текст для пользователя, outBackupName — имя резервной копии.
-bool NotesStore_NotesLocalLoadFailed(std::wstring& outMessage,
-    std::wstring& outBackupName);
 
 // Текст заметки хранится в памяти (g_notes), отдельного файлового I/O нет.
 // Get — вернуть text из g_notes (true, если заметка найдена);

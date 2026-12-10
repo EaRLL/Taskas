@@ -1,10 +1,8 @@
 // SqlStore.h — локальное хранилище Taskas в SQLite (DataDir()\data\taskas.db).
 //
-// Зачем: раньше задачи/заметки/настройки лежали в JSON-файлах (tasks_local.json,
-// notes_local.json, config\settings.json), а синхронизация — во внешнем облаке.
-// Теперь локальное хранилище — обычная (незашифрованная) база SQLite из
-// Windows SDK (winsqlite3). JSON-файлы читаются ТОЛЬКО один раз при первом
-// запуске новой версии (миграция) и остаются на диске как резервные копии.
+// Всё локальное состояние приложения (настройки, задачи, заметки, метаданные
+// файлов «Обмена») лежит в обычной (незашифрованной) базе SQLite из Windows
+// SDK (winsqlite3).
 //
 // Модель в памяти (g_tasks/g_notes/g_noteFolders + надгробия) сохранена:
 // UI и синхронизация работают как раньше, меняется только слой хранения.
@@ -35,27 +33,22 @@ namespace SqlStore {
     // =============================================================
     // Открытие / инициализация
     // =============================================================
-    // Открывает (создаёт) БД, применяет схему, выполняет разовую миграцию
-    // JSON-файлов. Идемпотентно: повторный вызов ничего не делает.
-    // false — БД недоступна (outError можно получить через LastError()).
+    // Открывает (создаёт) БД и применяет схему. Идемпотентно: повторный
+    // вызов ничего не делает.
+    // false — БД недоступна (причина — в LastError()).
     bool Init();
     void Shutdown();
 
     bool IsReady();
     std::wstring LastError();
 
-    // true — в этом запуске выполнялась миграция JSON→SQLite.
-    // Нужно для одноразового полного push на сервер.
-    bool JustMigrated();
-
     // =============================================================
     // Задачи
     // =============================================================
-    // Загрузка БД в g_tasks/g_deletedTasks. outLastModified — отметка
-    // локальной копии (для статуса), может быть пустой.
-    bool LoadTasksIntoMemory(std::wstring& outLastModified);
+    // Загрузка БД в g_tasks/g_deletedTasks.
+    bool LoadTasksIntoMemory();
+    // Загрузка БД в переданные контейнеры (без обращения к глобалам).
     bool LoadTasks(std::vector<Task>& outTasks,
-        std::wstring& outLastModified,
         std::vector<Tombstone>& outDeleted);
     // Снимок состояния в одной транзакции (живые задачи + надгробия).
     bool SaveTasks(const std::vector<Task>& tasks,
@@ -65,6 +58,7 @@ namespace SqlStore {
     // Заметки, тексты, папки
     // =============================================================
     bool LoadNotesIntoMemory();
+    // outLastModified — самая свежая отметка изменения локальной копии.
     bool LoadNotes(std::vector<Note>& outNotes,
         std::vector<NoteFolder>& outFolders,
         std::vector<Tombstone>& outDeletedNotes,
@@ -107,17 +101,5 @@ namespace SqlStore {
     bool OutboxDeleteIfGeneration(const std::wstring& entity,
         const std::wstring& id, unsigned long long generation);
     bool OutboxLoad(std::vector<SqlOutboxRow>& out);
-
-    // =============================================================
-    // Повреждённый JSON при миграции
-    // =============================================================
-    // true — соответствующий JSON существовал, но не был разобран: файл НЕ
-    // удалён (рядом сохранена копия .bad-<дата>), запись/синхронизация
-    // блокируются до устранения причины.
-    bool TasksLoadFailed(std::wstring& outMessage, std::wstring& outBackupName);
-    bool NotesLoadFailed(std::wstring& outMessage, std::wstring& outBackupName);
-    bool TasksWritable();
-    bool NotesWritable();
-    bool SettingsWritable();
 
 } // namespace SqlStore

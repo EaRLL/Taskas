@@ -43,10 +43,6 @@ export interface NoteSaveResultPayload {
     unchanged?: boolean;
     /** Актуальное поколение заметки после операции. */
     modified?: string;
-    /** notes_local.json не загружен — запись заблокирована. */
-    dataLoadError?: boolean;
-    /** Путь резервной копии, если C++ его передал отдельно. */
-    backupPath?: string;
 }
 
 
@@ -67,36 +63,6 @@ export interface SyncStatusPayload {
     lastSyncHms?: string;
     stageCur?: number;
     stageTotal?: number;
-    /** Флаги незагруженных локальных JSON. */
-    dataLoadError?: DataLoadErrorFlags;
-    /** Готовый текст для статус-бара/баннера. */
-    dataLoadErrorText?: string;
-}
-
-/** Секции локальных данных, которые не удалось прочитать. */
-export interface DataLoadErrorSection {
-    failed?: boolean;
-    message?: string;
-    backupPath?: string;
-}
-
-/** PAYLOAD сообщения DATA_LOAD_ERROR (только фактически битые файлы). */
-export interface DataLoadErrorPayload {
-    tasks?: DataLoadErrorSection;
-    notes?: DataLoadErrorSection;
-}
-
-/**
- * Флаги незагруженных локальных JSON в SETTINGS/SYNC_STATUS. Все поля необязательны: старые
- * сборки C++ их не присылают, и UI должен работать как раньше.
- */
-export interface DataLoadErrorFlags {
-    tasks?: boolean;
-    notes?: boolean;
-    tasksMessage?: string;
-    tasksBackupPath?: string;
-    notesMessage?: string;
-    notesBackupPath?: string;
 }
 
 export interface SettingsPayload {
@@ -119,14 +85,11 @@ export interface SettingsPayload {
     };
     // Собственный сервер Taskas. Секция необязательна — совместимость со
     // старыми сборками C++, где её ещё нет.
-    server?: {url: string; login: string; password: string; lastRev?: string};
+    server?: {url: string; login: string; password: string};
     themes: {current: string; names: string[]};
     colors: ThemeColors;
     /** CSS активной темы (themes/*.css), вставляется в <style id="taskas-theme">. */
     css?: string;
-    /** Флаги незагруженных локальных JSON. */
-    dataLoadError?: DataLoadErrorFlags;
-    dataLoadErrorText?: string;
 }
 
 export interface TagCountPayload {
@@ -141,11 +104,7 @@ export interface NoteTextPayload {
     folderPath?: string;
     /** Поколение заметки (для сверки без передачи текста). */
     modified?: string;
-    /** notes_local.json не загружен — окно только для чтения. */
-    dataLoadError?: boolean;
     error?: string;
-    /** Путь резервной копии, если C++ его передал отдельно. */
-    backupPath?: string;
 }
 export interface PickedFilePayload {ok: boolean; path: string; name: string;}
 export interface ProgressPayload {done: number; total: number;}
@@ -193,13 +152,11 @@ export interface MarkdownAsset {
     error?: string;
 }
 
-/** Список заметок может прийти с причиной блокировки. */
+/** Список заметок. */
 export interface NotesListPayload {
     notes: Note[];
     folders?: NoteFolder[];
-    dataLoadError?: boolean;
     error?: string;
-    backupPath?: string;
 }
 
 // guards
@@ -311,13 +268,6 @@ export function isMARKDOWN_EXTRAS(msg: unknown): msg is {type: 'MARKDOWN_EXTRAS'
 export function isFLUSH_NOTE(msg: unknown): msg is {type: 'FLUSH_NOTE'} {
     return typeof msg==='object'&&msg!==null&&
         (msg as {type?: string}).type==='FLUSH_NOTE';
-}
-
-/** Сообщение о незагруженных локальных данных. */
-export function isDATA_LOAD_ERROR(msg: unknown): msg is {type: 'DATA_LOAD_ERROR'; payload: DataLoadErrorPayload} {
-    if(typeof msg!=='object'||msg===null) return false;
-    const m=msg as {type?: string; payload?: unknown};
-    return m.type==='DATA_LOAD_ERROR'&&typeof m.payload==='object'&&m.payload!==null;
 }
 
 /** Результат «Проверить подключение» к серверу Taskas. */

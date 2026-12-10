@@ -210,55 +210,6 @@
 .note-footer.error .note-status {
     color: var(--taskas-error);
 }
-/* notes_local.json повреждён — окно только для чтения. */
-.note-safe-banner {
-    flex: 0 0 auto;
-    margin: 8px 10px 0;
-    padding: 10px 12px;
-    border: 1px solid var(--taskas-error);
-    border-radius: 8px;
-    background: var(--taskas-row-red);
-    color: var(--taskas-text);
-    font-size: 13px;
-    line-height: 1.45;
-}
-
-.note-safe-banner-hint {
-    margin-top: 4px;
-    font-size: 12px;
-    color: var(--taskas-text-dim);
-}
-
-/* fallback-окно заметки, когда заметка не найдена из-за
-   повреждённого notes_local.json. */
-.note-safe-fallback {
-    height: 100vh;
-    width: 100vw;
-    box-sizing: border-box;
-    display: flex;
-    flex-direction: column;
-    gap: 10px;
-    padding: 16px;
-    background: var(--taskas-bg);
-    color: var(--taskas-text);
-}
-
-    .note-safe-fallback .note-safe-banner {
-        margin: 0;
-    }
-
-.note-safe-status {
-    font-size: 13px;
-    color: var(--taskas-error);
-}
-
-/* Тулбар — fieldset, чтобы read-only отключал все кнопки нативно. */
-fieldset.note-md-toolbar {
-    border: 0;
-    border-bottom: 1px solid var(--taskas-border);
-    margin: 0;
-    min-width: 0;
-}
 
 /* =============================================================
    Панель форматирования Markdown в редакторе заметки

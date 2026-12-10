@@ -17,7 +17,7 @@ class PinStore(private val context: Context) {
         val before = settings.system.copy()
         val result = PinVerifier.verify(settings.system, pin, countFailure)
         if (settings.system != before) {
-            // Сохраняем счётчики и, при переходе с legacy-формата, новый хеш.
+            // Сохраняем счётчики неудач/блокировки и определённую длину PIN.
             SettingsStore.save(context, settings)
         }
         return result

@@ -53,25 +53,24 @@ object NotesStore {
     }
 
     /** Сохранить заметки, сохранив текущие надгробия. */
-    fun save(context: Context, notes: List<Note>, lastModified: String): Boolean =
+    fun save(context: Context, notes: List<Note>): Boolean =
         LocalWriteTracker.withLock {
-            saveWithDeleted(context, notes, loadDeleted(context), lastModified)
+            saveWithDeleted(context, notes, loadDeleted(context))
         }
 
     /** Сохранить заметки вместе с надгробиями. */
     fun saveWithDeleted(
         context: Context,
         notes: List<Note>,
-        deleted: List<Tombstone>,
-        lastModified: String
-    ): Boolean = write(context, notes, deleted, lastModified, enqueue = true)
+        deleted: List<Tombstone>
+    ): Boolean = write(context, notes, deleted, enqueue = true)
 
     /** Сохранение результата синка: без outbox-пометок. */
     internal fun saveFromSync(
         context: Context,
         notes: List<Note>,
         deleted: List<Tombstone>
-    ): Boolean = write(context, notes, deleted, DateUtils.nowTimestamp(), enqueue = false)
+    ): Boolean = write(context, notes, deleted, enqueue = false)
 
     /** Сохранить заметку (новую или изменённую) и пометить её для sync. */
     fun upsert(context: Context, note: Note): Boolean {
@@ -122,12 +121,11 @@ object NotesStore {
         context: Context,
         notes: List<Note>,
         deleted: List<Tombstone>,
-        lastModified: String,
         enqueue: Boolean
     ): Boolean = LocalWriteTracker.withLock {
         val ok = try {
             db(context).transaction { database ->
-                NoteDao(database).save(notes, deleted, lastModified, enqueue)
+                NoteDao(database).save(notes, deleted, enqueue)
             }
         } catch (e: Exception) {
             Log.e(TAG, "Не удалось записать заметки в SQLite", e)

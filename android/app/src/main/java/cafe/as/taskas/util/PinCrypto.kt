@@ -8,16 +8,10 @@ import javax.crypto.spec.PBEKeySpec
 /**
  * Криптография PIN-кода — совместимая с десктопной версией.
  *
- * Десктоп использует PBKDF2-HMAC-SHA256 через Windows CNG (`Sha256.cpp:132-155`):
- * 100 000 итераций по умолчанию, соль 16 байт, результат и соль хранятся
- * как lowercase hex (64 и 32 символа соответственно).
- *
- * Старый формат (одиночный SHA-256 без соли) поддерживается только для чтения:
- * при первом успешном входе PIN автоматически переводится на PBKDF2 —
- * так же поступает десктоп (`PinDialog.cpp:526-530`).
- *
- * Из-за этого PIN, заданный на Android раньше, продолжит работать, а PIN,
- * заданный на десктопе, теперь принимается и здесь.
+ * Формат один: PBKDF2-HMAC-SHA256 через Windows CNG на десктопе
+ * (`Sha256.cpp:132-155`) — 100 000 итераций по умолчанию, соль 16 байт,
+ * результат и соль хранятся как lowercase hex (64 и 32 символа
+ * соответственно). Других форматов PIN приложение не принимает.
  */
 object PinCrypto {
 
@@ -56,10 +50,6 @@ object PinCrypto {
     fun isValidHex(value: String): Boolean =
         value.isNotEmpty() && value.length % 2 == 0 && value.all { Character.digit(it, 16) >= 0 }
 
-    /** Legacy-формат десктопа и прежней версии Android. */
-    fun sha256Hex(input: String): String =
-        MessageDigest.getInstance("SHA-256").digest(input.toByteArray(Charsets.UTF_8)).toHexLower()
-
     fun makeSaltHex(): String =
         ByteArray(SALT_BYTES).also { SecureRandom().nextBytes(it) }.toHexLower()
 
@@ -75,10 +65,6 @@ object PinCrypto {
             spec.clearPassword()
         }
     }
-
-    /** Как `HashPinNow`: пустая соль означает старый формат (одиночный SHA-256). */
-    fun hashPin(pin: String, saltHex: String, iterations: Int): String =
-        if (saltHex.isNotEmpty()) pbkdf2Hex(pin, saltHex, iterations) else sha256Hex(pin)
 
     /** Сравнение за постоянное время (`Sha256_ConstEqual`). */
     fun constEquals(a: String, b: String): Boolean =

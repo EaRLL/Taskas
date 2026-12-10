@@ -8,7 +8,7 @@ import cafe.`as`.taskas.util.PinCrypto
  * чтобы её можно было покрыть обычными JUnit-тестами.
  *
  * Хранит данные в тех же полях, что и десктоп (`pinHash`/`pinSalt`/`pinIterations`),
- * поэтому файл настроек переносим между платформами. Два дополнительных ключа
+ * поэтому настройки переносимы между платформами. Два дополнительных ключа
  * (`pinFailedAttempts`, `pinLockedUntilMs`) десктоп игнорирует — на совместимость
  * они не влияют, но закрывают брутфорс 10 000 вариантов с телефона.
  */
@@ -22,6 +22,12 @@ object PinVerifier {
 
     private const val BASE_LOCK_MS = 30_000L
     private const val MAX_LOCK_MS = 900_000L
+
+    /**
+     * Формат десктопа и [PinCrypto.makeSaltHex]: соль PBKDF2 — 16 байт,
+     * то есть ровно 32 hex-символа в `pinSalt`.
+     */
+    private const val SALT_HEX_LENGTH = 32
 
     sealed interface Result {
         /** PIN ещё не задан. */
@@ -77,22 +83,22 @@ object PinVerifier {
 
         if (!isWellFormed(pin)) return Result.Invalid
 
-        // Битые данные в файле не должны открывать доступ.
+        // Неполные или битые данные PIN не должны открывать доступ: соль не
+        // формата десктопа (16 байт), невалидный hex или повреждённый хеш —
+        // это не «старый формат», а испорченные настройки.
         val salt = settings.pinSalt
+        val saltIsWellFormed = salt.length == SALT_HEX_LENGTH && PinCrypto.isValidHex(salt)
+        if (!saltIsWellFormed || !PinCrypto.isValidHex(settings.pinHash)) {
+            return Result.Wrong(attemptsLeft(settings))
+        }
         val iterations = iterations(settings)
         val actual = try {
-            PinCrypto.hashPin(pin, salt, iterations)
+            PinCrypto.pbkdf2Hex(pin, salt, iterations)
         } catch (e: Exception) {
             return Result.Wrong(attemptsLeft(settings))
         }
 
         if (PinCrypto.constEquals(actual, settings.pinHash)) {
-            // Legacy SHA-256 → PBKDF2: апгрейд при первом успешном входе.
-            if (salt.isEmpty()) {
-                settings.pinSalt = PinCrypto.makeSaltHex()
-                settings.pinIterations = PinCrypto.DEFAULT_ITERATIONS
-                settings.pinHash = PinCrypto.pbkdf2Hex(pin, settings.pinSalt, settings.pinIterations)
-            }
             // После успешного входа запоминаем длину PIN, если она ещё неизвестна.
             if (expectedLength(settings) == null) {
                 settings.pinLength = pin.length

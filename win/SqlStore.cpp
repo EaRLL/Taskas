@@ -1,18 +1,13 @@
 // SqlStore.cpp — локальное хранилище Taskas в SQLite (winsqlite3 из Windows SDK).
 //
 // Схема (без шифрования, как решил владелец):
-//   settings(key,value)          — все настройки приложения (вместо settings.json)
+//   settings(key,value)          — все настройки приложения
 //   tasks(...)                   — задачи; надгробия = deleted=1
 //   notes / note_texts           — метаданные и Markdown-текст заметок
 //   note_folders                 — папки заметок
 //   files                        — ТОЛЬКО метаданные файлов «Обмена»
 //   sync_state(key,value)        — base_rev сервера и служебные флаги
 //   outbox(entity,id,generation) — постоянные пометки локальных изменений
-//
-// Миграция: tasks_local.json / notes_local.json / config\settings.json
-// читаются РОВНО ОДИН РАЗ при первом запуске новой версии. После успешного
-// импорта рядом остаётся резервная копия, а оригиналы не удаляются.
-// Повреждённый JSON не удаляется: копия .bad-<дата> + блокировка записи.
 #define NOMINMAX
 #include "SqlStore.h"
 
@@ -22,18 +17,12 @@
 #include "UtfConv.h"
 
 #include <winsqlite3.h>
-#include <nlohmann/json.hpp>
 
-#include <algorithm>
 #include <cstdio>
-#include <filesystem>
-#include <fstream>
 #include <map>
 #include <mutex>
 
 #pragma comment(lib, "winsqlite3.lib")
-
-using json = nlohmann::json;
 
 namespace {
 
@@ -42,19 +31,12 @@ namespace {
     // =============================================================
     sqlite3* g_db = nullptr;
     // Рекурсивный мьютекс: Init() держит блокировку и вызывает публичные
-    // функции (миграция, настройки) — им нужна возможность взять её снова.
+    // функции (чтение теней строк, настройки) — им нужна возможность взять
+    // её снова.
     std::recursive_mutex g_mutex;
     std::wstring g_lastError;
     std::wstring g_dbPath;
     bool g_ready = false;
-    bool g_justMigrated = false;
-
-    // JSON существовал, но не разобран — запись блокируем.
-    bool g_settingsLoadFailed = false;
-    bool g_tasksLoadFailed = false;
-    std::wstring g_tasksLoadBackup;
-    bool g_notesLoadFailed = false;
-    std::wstring g_notesLoadBackup;
 
     // Локальный счётчик записей строк ( rev ).
     long long g_rowRev = 0;
@@ -142,7 +124,7 @@ namespace {
 
     // Транзакция: BEGIN IMMEDIATE ... COMMIT/ROLLBACK.
     // Вложенные транзакции считаются глубиной: BEGIN/COMMIT выполняются
-    // только на внешнем уровне (нужно для миграции настроек).
+    // только на внешнем уровне (нужно для составных записей).
     int g_txDepth = 0;
 
     class Transaction {
@@ -415,204 +397,6 @@ CREATE INDEX IF NOT EXISTS idx_outbox_entity ON outbox(entity);
     }
 
     // =============================================================
-    // JSON-миграция: файлы и резервные копии
-    // =============================================================
-    bool ReadWholeFile(const std::wstring& path, std::string& out) {
-        std::ifstream f(std::filesystem::path(path), std::ios::binary);
-        if (!f) return false;
-        out.assign((std::istreambuf_iterator<char>(f)),
-            std::istreambuf_iterator<char>());
-        return true;
-    }
-
-    bool FileExists(const std::wstring& path) {
-        return GetFileAttributesW(path.c_str()) != INVALID_FILE_ATTRIBUTES;
-    }
-
-    std::wstring TimeSuffix() {
-        SYSTEMTIME st{};
-        GetLocalTime(&st);
-        wchar_t buf[64];
-        swprintf_s(buf, L"%04d%02d%02d-%02d%02d%02d",
-            st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond);
-        return buf;
-    }
-
-    // Копия перед миграцией: <path>.pre-sqlite-<дата>. Оригинал не трогаем.
-    bool CopyBeforeMigration(const std::wstring& path) {
-        const std::wstring dest = path + L".pre-sqlite-" + TimeSuffix();
-        if (CopyFileW(path.c_str(), dest.c_str(), FALSE)) {
-            OutputDebugStringW((L"[SqlStore] резервная копия: " + dest + L"\n").c_str());
-            return true;
-        }
-        OutputDebugStringW((L"[SqlStore] не удалось скопировать " + path + L"\n").c_str());
-        return false;
-    }
-
-    std::wstring NormalizeFolderColor(const std::wstring& raw) {
-        std::wstring c = raw;
-        if (!c.empty() && c[0] == L'#') c.erase(0, 1);
-        for (auto& ch : c) {
-            if (ch >= L'a' && ch <= L'f') ch = (wchar_t)(ch - L'a' + L'A');
-            else if ((ch >= L'A' && ch <= L'F') || (ch >= L'0' && ch <= L'9')) { /* ok */ }
-            else return L"4F8C75";
-        }
-        return c.size() == 6 ? c : L"4F8C75";
-    }
-
-    // Разбор tasks_local.json (формат v3: tasks + deleted + lastModified).
-    bool ParseTasksJson(const std::string& content,
-        std::vector<TaskRow>& outRows,
-        std::vector<Tombstone>& outDeleted)
-    {
-        outRows.clear();
-        outDeleted.clear();
-        json j;
-        try { j = json::parse(content); }
-        catch (...) { return false; }
-        if (!j.is_object()) return false;
-        if (!j.contains("tasks") || !j["tasks"].is_array()) return false;
-        if (j.value("version", 0) < 3) return false;
-
-        if (j.contains("deleted") && j["deleted"].is_array()) {
-            for (const auto& item : j["deleted"]) {
-                if (!item.is_object()) continue;
-                Tombstone t;
-                t.id = U82W(item.value("id", std::string{}));
-                t.modified = U82W(item.value("modified", std::string{}));
-                if (t.id.empty()) continue;
-                outDeleted.push_back(std::move(t));
-            }
-        }
-
-        int index = 0;
-        for (const auto& item : j["tasks"]) {
-            if (!item.is_object()) continue;
-            Task t{};
-            t.id = U82W(item.value("id", std::string{}));
-            if (t.id.empty()) {
-                SYSTEMTIME st{}; GetLocalTime(&st);
-                wchar_t buf[64];
-                swprintf_s(buf, L"%04d_%02d_%02d_%02d_%02d_%02d_%04d",
-                    st.wYear, st.wMonth, st.wDay,
-                    st.wHour, st.wMinute, st.wSecond, index & 0xFFFF);
-                t.id = buf;
-            }
-            t.text = U82W(item.value("text", std::string{}));
-            int stRaw = item.value("state", 1);
-            if (stRaw < 0 || stRaw > 2) stRaw = 1;
-            t.state = (TaskState)stRaw;
-            t.wasRed = item.value("wasRed", false);
-            t.hasDue = item.value("hasDue", false);
-            if (t.hasDue) {
-                t.due.wYear = (WORD)item.value("due_year", 0);
-                t.due.wMonth = (WORD)item.value("due_month", 0);
-                t.due.wDay = (WORD)item.value("due_day", 0);
-            }
-            int prRaw = item.value("priority", -1);
-            if (prRaw < -1 || prRaw > 4) prRaw = -1;
-            t.priority = (TaskPriority)prRaw;
-            t.extra1 = U82W(item.value("extra1", std::string{}));
-            t.extra2 = U82W(item.value("extra2", std::string{}));
-            t.extra3 = U82W(item.value("extra3", std::string{}));
-            t.extra4 = U82W(item.value("extra4", std::string{}));
-            t.extra5 = U82W(item.value("extra5", std::string{}));
-            t.modified = U82W(item.value("modified", std::string{}));
-            outRows.push_back(MakeTaskRow(t));
-            ++index;
-        }
-        return true;
-    }
-
-    // Разбор notes_local.json (v3 — без папок; v4 — с папками).
-    bool ParseNotesJson(const std::string& content,
-        std::vector<NoteRow>& outNotes,
-        std::vector<TextRow>& outTexts,
-        std::vector<FolderRow>& outFolders,
-        std::vector<Tombstone>& outDeletedNotes,
-        std::vector<Tombstone>& outDeletedFolders)
-    {
-        outNotes.clear();
-        outTexts.clear();
-        outFolders.clear();
-        outDeletedNotes.clear();
-        outDeletedFolders.clear();
-        json j;
-        try { j = json::parse(content); }
-        catch (...) { return false; }
-        if (!j.is_object()) return false;
-        if (!j.contains("notes") || !j["notes"].is_array()) return false;
-        if (j.value("version", 0) < 3) return false;
-
-        if (j.contains("deleted") && j["deleted"].is_array()) {
-            for (const auto& item : j["deleted"]) {
-                if (!item.is_object()) continue;
-                Tombstone t;
-                t.id = U82W(item.value("id", std::string{}));
-                t.modified = U82W(item.value("modified", std::string{}));
-                if (t.id.empty() || !NotesStore_IsValidId(t.id)) continue;
-                outDeletedNotes.push_back(std::move(t));
-            }
-        }
-        if (j.contains("deletedFolders") && j["deletedFolders"].is_array()) {
-            for (const auto& item : j["deletedFolders"]) {
-                if (!item.is_object()) continue;
-                Tombstone t;
-                t.id = U82W(item.value("id", std::string{}));
-                t.modified = U82W(item.value("modified", std::string{}));
-                if (t.id.empty() || !NotesStore_IsValidFolderId(t.id)) continue;
-                outDeletedFolders.push_back(std::move(t));
-            }
-        }
-
-        if (j.contains("folders") && j["folders"].is_array()) {
-            std::vector<std::wstring> ids;
-            for (const auto& item : j["folders"]) {
-                if (!item.is_object()) continue;
-                NoteFolder f;
-                f.id = U82W(item.value("id", std::string{}));
-                if (f.id.empty() || !NotesStore_IsValidFolderId(f.id)) continue;
-                if (std::find(ids.begin(), ids.end(), f.id) != ids.end()) continue;
-                f.parentId = U82W(item.value("parent_id", std::string{}));
-                if (!f.parentId.empty() && !NotesStore_IsValidFolderId(f.parentId)) {
-                    f.parentId.clear();
-                }
-                if (f.parentId == f.id) f.parentId.clear();
-                f.name = U82W(item.value("name", std::string{}));
-                if (f.name.empty()) f.name = f.id;
-                f.color = NormalizeFolderColor(U82W(item.value("color", std::string{})));
-                f.modified = U82W(item.value("modified", std::string{}));
-                if (f.modified.empty()) f.modified = f.id;
-                ids.push_back(f.id);
-                outFolders.push_back(MakeFolderRow(f));
-            }
-        }
-
-        for (const auto& item : j["notes"]) {
-            if (!item.is_object()) continue;
-            Note n;
-            n.id = U82W(item.value("id", std::string{}));
-            if (n.id.empty() || !NotesStore_IsValidId(n.id)) continue;
-            n.title = U82W(item.value("title", std::string{}));
-            if (n.title.empty()) n.title = n.id;
-            n.folderId = U82W(item.value("folder_id", std::string{}));
-            if (!n.folderId.empty() && !NotesStore_IsValidFolderId(n.folderId)) {
-                n.folderId.clear();
-            }
-            n.modified = U82W(item.value("modified", std::string{}));
-            n.text = U82W(item.value("text", std::string{}));
-            NoteRow row = MakeNoteRow(n);
-            TextRow text;
-            text.noteId = n.id;
-            text.content = n.text;
-            text.updated = row.updated;
-            outNotes.push_back(std::move(row));
-            outTexts.push_back(std::move(text));
-        }
-        return true;
-    }
-
-    // =============================================================
     // Запись строк в БД
     // =============================================================
     bool UpsertTaskRow(sqlite3_stmt* st, const TaskRow& r, long long rev) {
@@ -765,359 +549,6 @@ CREATE INDEX IF NOT EXISTS idx_outbox_entity ON outbox(entity);
     }
 
     // =============================================================
-    // Флаги миграции
-    // =============================================================
-    bool MigrationFlagDone(const wchar_t* key) {
-        std::wstring v;
-        if (!SqlStore::SyncStateGet(key, v)) return false;
-        return v == L"done";
-    }
-
-    void SetMigrationFlag(const wchar_t* key) {
-        SqlStore::SyncStateSet(key, L"done");
-    }
-
-    // =============================================================
-    // Миграция задач из JSON
-    // =============================================================
-    bool ImportTasksFromJson() {
-        if (MigrationFlagDone(L"migration.tasks_json")) return true;
-
-        const std::wstring path = AppPaths::DataFile(L"tasks_local.json");
-        if (!FileExists(path)) {
-            SetMigrationFlag(L"migration.tasks_json");
-            return true;
-        }
-
-        std::string content;
-        std::vector<TaskRow> rows;
-        std::vector<Tombstone> deleted;
-        const bool parsed = ReadWholeFile(path, content) &&
-            ParseTasksJson(content, rows, deleted);
-        if (!parsed) {
-            // Повреждённый файл НЕ удаляем: копия .bad-<дата> + блокировка.
-            std::wstring backupName;
-            AppPaths::BackupFileWithDate(path, &backupName);
-            g_tasksLoadFailed = true;
-            g_tasksLoadBackup = backupName;
-            SetError(L"tasks_local.json не разобран — миграция пропущена, "
-                L"запись задач заблокирована");
-            return false;
-        }
-
-        // Данные + пометки outbox — в одной транзакции.
-        Transaction tx;
-        if (!tx.Ok()) return false;
-
-        {
-            Stmt delAll;
-            if (!delAll.Prepare(L"DELETE FROM tasks")) return false;
-            if (sqlite3_step(delAll.get()) != SQLITE_DONE) {
-                SetErrorDb(L"clear tasks");
-                return false;
-            }
-        }
-
-        Stmt up;
-        if (!up.Prepare(L"INSERT OR REPLACE INTO tasks"
-            L"(id,text,state,was_red,has_due,due_date,priority,extra1,extra2,"
-            L"extra3,extra4,extra5,updated_at,deleted,rev) "
-            L"VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15)"))
-            return false;
-
-        // Порядок строк сохраняем как в JSON (живые, затем надгробия):
-        // от него зависит порядок задач/заметок в списке после миграции.
-        std::vector<TaskRow> ordered;
-        std::map<std::wstring, bool> seen;
-        for (const auto& r : rows) {
-            if (r.id.empty() || seen.count(r.id)) continue;
-            seen[r.id] = true;
-            ordered.push_back(r);
-        }
-        for (const auto& t : deleted) {
-            if (t.id.empty() || seen.count(t.id)) continue;   // живую не теряем
-            seen[t.id] = true;
-            ordered.push_back(MakeDeletedTaskRow(t));
-        }
-
-        std::map<std::wstring, std::wstring> shadow;
-        for (auto& r : ordered) {
-            const long long rev = ++g_rowRev;
-            if (!UpsertTaskRow(up.get(), r, rev)) {
-                SetErrorDb(L"migrate tasks");
-                return false;
-            }
-            shadow[r.id] = r.Sig();
-        }
-
-        // Проверка количества: импортировано столько же, сколько прочитано.
-        {
-            Stmt cnt;
-            if (!cnt.Prepare(L"SELECT COUNT(*) FROM tasks")) return false;
-            if (sqlite3_step(cnt.get()) != SQLITE_ROW) return false;
-            const long long dbCount = ColumnLL(cnt.get(), 0);
-            if ((size_t)dbCount != ordered.size()) {
-                SetError(L"миграция задач: количество строк не совпало");
-                return false;
-            }
-        }
-
-        if (!tx.Commit()) return false;
-
-        g_taskShadow = std::move(shadow);
-        CopyBeforeMigration(path);
-        SetMigrationFlag(L"migration.tasks_json");
-        g_justMigrated = true;
-        OutputDebugStringW((L"[SqlStore] tasks_local.json импортирован: " +
-            std::to_wstring((int)ordered.size()) + L" строк\n").c_str());
-        return true;
-    }
-
-    // =============================================================
-    // Миграция заметок из JSON
-    // =============================================================
-    bool ImportNotesFromJson() {
-        if (MigrationFlagDone(L"migration.notes_json")) return true;
-
-        const std::wstring path = AppPaths::DataFile(L"notes_local.json");
-        if (!FileExists(path)) {
-            SetMigrationFlag(L"migration.notes_json");
-            return true;
-        }
-
-        std::string content;
-        std::vector<NoteRow> notes;
-        std::vector<TextRow> texts;
-        std::vector<FolderRow> folders;
-        std::vector<Tombstone> deletedNotes;
-        std::vector<Tombstone> deletedFolders;
-        const bool parsed = ReadWholeFile(path, content) &&
-            ParseNotesJson(content, notes, texts, folders,
-                deletedNotes, deletedFolders);
-        if (!parsed) {
-            std::wstring backupName;
-            AppPaths::BackupFileWithDate(path, &backupName);
-            g_notesLoadFailed = true;
-            g_notesLoadBackup = backupName;
-            SetError(L"notes_local.json не разобран — миграция пропущена, "
-                L"запись заметок заблокирована");
-            return false;
-        }
-
-        Transaction tx;
-        if (!tx.Ok()) return false;
-
-        for (const wchar_t* sql : { L"DELETE FROM notes",
-                                    L"DELETE FROM note_texts",
-                                    L"DELETE FROM note_folders" }) {
-            Stmt st;
-            if (!st.Prepare(sql)) return false;
-            if (sqlite3_step(st.get()) != SQLITE_DONE) {
-                SetErrorDb(L"clear notes");
-                return false;
-            }
-        }
-
-        Stmt upNote;
-        if (!upNote.Prepare(L"INSERT OR REPLACE INTO notes"
-            L"(id,title,folder_id,updated_at,deleted,rev) "
-            L"VALUES(?1,?2,?3,?4,?5,?6)"))
-            return false;
-        Stmt upText;
-        if (!upText.Prepare(L"INSERT OR REPLACE INTO note_texts"
-            L"(note_id,content,updated_at,rev) VALUES(?1,?2,?3,?4)"))
-            return false;
-        Stmt upFolder;
-        if (!upFolder.Prepare(L"INSERT OR REPLACE INTO note_folders"
-            L"(id,parent_id,name,color,updated_at,deleted,rev) "
-            L"VALUES(?1,?2,?3,?4,?5,?6,?7)"))
-            return false;
-
-        // Порядок строк — как в JSON: живые заметки, затем надгробия.
-        std::vector<NoteRow> orderedNotes;
-        std::map<std::wstring, bool> seenNotes;
-        for (const auto& r : notes) {
-            if (r.id.empty() || seenNotes.count(r.id)) continue;
-            seenNotes[r.id] = true;
-            orderedNotes.push_back(r);
-        }
-        for (const auto& t : deletedNotes) {
-            if (t.id.empty() || seenNotes.count(t.id)) continue;
-            seenNotes[t.id] = true;
-            orderedNotes.push_back(MakeDeletedNoteRow(t));
-        }
-        std::vector<TextRow> orderedTexts;
-        std::map<std::wstring, bool> seenTexts;
-        for (const auto& r : texts) {
-            if (r.noteId.empty() || seenTexts.count(r.noteId)) continue;
-            seenTexts[r.noteId] = true;
-            orderedTexts.push_back(r);
-        }
-        std::vector<FolderRow> orderedFolders;
-        std::map<std::wstring, bool> seenFolders;
-        for (const auto& r : folders) {
-            if (r.id.empty() || seenFolders.count(r.id)) continue;
-            seenFolders[r.id] = true;
-            orderedFolders.push_back(r);
-        }
-        for (const auto& t : deletedFolders) {
-            if (t.id.empty() || seenFolders.count(t.id)) continue;
-            seenFolders[t.id] = true;
-            orderedFolders.push_back(MakeDeletedFolderRow(t));
-        }
-
-        std::map<std::wstring, std::wstring> noteShadow;
-        std::map<std::wstring, std::wstring> textShadow;
-        std::map<std::wstring, std::wstring> folderShadow;
-        for (auto& r : orderedNotes) {
-            const long long rev = ++g_rowRev;
-            if (!UpsertNoteRow(upNote.get(), r, rev)) {
-                SetErrorDb(L"migrate notes");
-                return false;
-            }
-            noteShadow[r.id] = r.Sig();
-        }
-        for (auto& r : orderedTexts) {
-            const long long rev = ++g_rowRev;
-            if (!UpsertTextRow(upText.get(), r, rev)) {
-                SetErrorDb(L"migrate note_texts");
-                return false;
-            }
-            textShadow[r.noteId] = r.Sig();
-        }
-        for (auto& r : orderedFolders) {
-            const long long rev = ++g_rowRev;
-            if (!UpsertFolderRow(upFolder.get(), r, rev)) {
-                SetErrorDb(L"migrate note_folders");
-                return false;
-            }
-            folderShadow[r.id] = r.Sig();
-        }
-
-        {
-            Stmt cnt;
-            if (!cnt.Prepare(L"SELECT COUNT(*) FROM notes")) return false;
-            if (sqlite3_step(cnt.get()) != SQLITE_ROW) return false;
-            const long long dbCount = ColumnLL(cnt.get(), 0);
-            if ((size_t)dbCount != orderedNotes.size()) {
-                SetError(L"миграция заметок: количество строк не совпало");
-                return false;
-            }
-        }
-
-        if (!tx.Commit()) return false;
-
-        g_noteShadow = std::move(noteShadow);
-        g_textShadow = std::move(textShadow);
-        g_folderShadow = std::move(folderShadow);
-        CopyBeforeMigration(path);
-        SetMigrationFlag(L"migration.notes_json");
-        g_justMigrated = true;
-        OutputDebugStringW((L"[SqlStore] notes_local.json импортирован: " +
-            std::to_wstring((int)orderedNotes.size()) + L" заметок\n").c_str());
-        return true;
-    }
-
-    // =============================================================
-    // Миграция настроек (settings.json → таблица settings)
-    // =============================================================
-    struct JsonKv {
-        std::vector<std::pair<std::wstring, std::wstring>> items;
-        std::wstring serverLastRev;
-        bool hasLastRev = false;
-    };
-
-    std::wstring JsonScalarToW(const json& v) {
-        if (v.is_string()) return U82W(v.get<std::string>());
-        if (v.is_boolean()) return v.get<bool>() ? L"true" : L"false";
-        if (v.is_number_integer()) return std::to_wstring(v.get<long long>());
-        if (v.is_number_unsigned())
-            return std::to_wstring(v.get<unsigned long long>());
-        if (v.is_number_float()) {
-            char buf[64];
-            snprintf(buf, sizeof(buf), "%.10g", v.get<double>());
-            return U82W(buf);
-        }
-        return L"";
-    }
-
-    void FlattenSettings(const json& node, const std::wstring& prefix, JsonKv& out) {
-        if (!node.is_object()) return;
-        for (auto it = node.begin(); it != node.end(); ++it) {
-            // Переносим только известные секции: служебные/удалённые ключи
-            // (в т.ч. от прежнего облачного режима) не нужны.
-            if (prefix.empty() && it.key() != "system" &&
-                it.key() != "markdown" && it.key() != "server") {
-                continue;
-            }
-            const std::wstring key = prefix.empty()
-                ? U82W(it.key()) : (prefix + L"." + U82W(it.key()));
-            if (it.value().is_object()) {
-                FlattenSettings(it.value(), key, out);
-                continue;
-            }
-            if (!it.value().is_primitive() || it.value().is_null()) continue;
-            const std::wstring value = JsonScalarToW(it.value());
-            if (key == L"server.lastRev") {
-                out.serverLastRev = value;
-                out.hasLastRev = true;
-                continue;
-            }
-            out.items.emplace_back(key, value);
-        }
-    }
-
-    bool ImportSettingsFromJson() {
-        if (MigrationFlagDone(L"migration.settings_json")) return true;
-
-        const std::wstring path = AppPaths::SettingsPath();
-        if (!FileExists(path)) {
-            SetMigrationFlag(L"migration.settings_json");
-            return true;
-        }
-
-        std::string content;
-        json j;
-        bool parsed = false;
-        if (ReadWholeFile(path, content)) {
-            try { j = json::parse(content); parsed = j.is_object(); }
-            catch (...) { parsed = false; }
-        }
-        if (!parsed) {
-            std::wstring backupName;
-            AppPaths::BackupFileWithDate(path, &backupName);
-            g_settingsLoadFailed = true;
-            SetError(L"settings.json не разобран — миграция настроек пропущена "
-                L"(запись настроек заблокирована)");
-            return false;
-        }
-
-        JsonKv kv;
-        FlattenSettings(j, L"", kv);
-        // Старое значение sync=1 (внешнее облако) больше не поддерживается.
-        for (auto& item : kv.items) {
-            if (item.first == L"system.sync") {
-                item.second = (item.second == L"2") ? L"2" : L"0";
-            }
-        }
-
-        Transaction tx;
-        if (!tx.Ok()) return false;
-        if (!SqlStore::SettingsSetMany(kv.items)) return false;
-        if (kv.hasLastRev) {
-            SqlStore::SyncStateSet(L"server.base_rev", kv.serverLastRev);
-        }
-        if (!tx.Commit()) return false;
-
-        CopyBeforeMigration(path);
-        SetMigrationFlag(L"migration.settings_json");
-        g_justMigrated = true;
-        OutputDebugStringW((L"[SqlStore] settings.json импортирован: " +
-            std::to_wstring((int)kv.items.size()) + L" ключей\n").c_str());
-        return true;
-    }
-
-    // =============================================================
     // Тени строк из БД
     // =============================================================
     bool LoadTaskShadow() {
@@ -1234,7 +665,6 @@ namespace SqlStore {
         std::lock_guard<std::recursive_mutex> lk(g_mutex);
         if (g_ready) return true;
         if (g_db) return false;
-        g_justMigrated = false;   // флаг — про текущую инициализацию
 
         std::wstring dir = AppPaths::DataDir();
         if (!dir.empty() && dir.back() != L'\\') dir += L'\\';
@@ -1264,12 +694,6 @@ namespace SqlStore {
         g_ready = true;
         OutputDebugStringW((L"[SqlStore] БД: " + g_dbPath + L"\n").c_str());
 
-        // Разовая миграция JSON. Ошибка отдельного файла не роняет БД:
-        // соответствующий раздел просто блокируется.
-        ImportSettingsFromJson();
-        ImportTasksFromJson();
-        ImportNotesFromJson();
-
         if (!LoadTaskShadow() || !LoadNoteShadows()) {
             g_ready = false;
             sqlite3_close(g_db);
@@ -1297,22 +721,16 @@ namespace SqlStore {
 
     bool IsReady() { return g_ready; }
     std::wstring LastError() { return g_lastError; }
-    bool JustMigrated() { return g_justMigrated; }
-
-    bool SettingsWritable() { return g_ready && !g_settingsLoadFailed; }
-    bool TasksWritable() { return g_ready && !g_tasksLoadFailed; }
-    bool NotesWritable() { return g_ready && !g_notesLoadFailed; }
 
     // =============================================================
     // Задачи
     // =============================================================
-    bool LoadTasks(std::vector<Task>& outTasks, std::wstring& outLastModified,
+    bool LoadTasks(std::vector<Task>& outTasks,
         std::vector<Tombstone>& outDeleted)
     {
         std::lock_guard<std::recursive_mutex> lk(g_mutex);
         outTasks.clear();
         outDeleted.clear();
-        outLastModified.clear();
         if (!g_ready) return false;
 
         Stmt st;
@@ -1351,7 +769,6 @@ namespace SqlStore {
             t.extra4 = ColumnW(st.get(), 10);
             t.extra5 = ColumnW(st.get(), 11);
             t.modified = updated;
-            if (updated > outLastModified) outLastModified = updated;
             outTasks.push_back(std::move(t));
         }
         if (rc != SQLITE_DONE) {
@@ -1361,10 +778,10 @@ namespace SqlStore {
         return true;
     }
 
-    bool LoadTasksIntoMemory(std::wstring& outLastModified) {
+    bool LoadTasksIntoMemory() {
         std::vector<Task> tasks;
         std::vector<Tombstone> deleted;
-        if (!LoadTasks(tasks, outLastModified, deleted)) return false;
+        if (!LoadTasks(tasks, deleted)) return false;
         g_tasks = std::move(tasks);
         g_deletedTasks = std::move(deleted);
         return true;
@@ -1375,10 +792,6 @@ namespace SqlStore {
     {
         std::lock_guard<std::recursive_mutex> lk(g_mutex);
         if (!g_ready) return false;
-        if (!TasksWritable()) {
-            OutputDebugStringW(L"[SqlStore] SaveTasks: запись заблокирована\n");
-            return false;
-        }
 
         std::map<std::wstring, TaskRow> rows;
         for (const auto& t : tasks) {
@@ -1534,7 +947,6 @@ namespace SqlStore {
         g_noteFolders = std::move(folders);
         g_deletedNotes = std::move(deletedNotes);
         g_deletedNoteFolders = std::move(deletedFolders);
-        g_notesLastModified = ts;
         return true;
     }
 
@@ -1547,10 +959,6 @@ namespace SqlStore {
         std::lock_guard<std::recursive_mutex> lk(g_mutex);
         (void)lastModified;
         if (!g_ready) return false;
-        if (!NotesWritable()) {
-            OutputDebugStringW(L"[SqlStore] SaveNotes: запись заблокирована\n");
-            return false;
-        }
 
         std::map<std::wstring, NoteRow> noteRows;
         for (const auto& n : notes) {
@@ -1802,33 +1210,6 @@ namespace SqlStore {
             out.push_back(std::move(r));
         }
         return rc == SQLITE_DONE;
-    }
-
-    // =============================================================
-    // Повреждённый JSON при миграции
-    // =============================================================
-    bool TasksLoadFailed(std::wstring& outMessage, std::wstring& outBackupName) {
-        outMessage.clear();
-        outBackupName.clear();
-        if (!g_tasksLoadFailed) return false;
-        outBackupName = g_tasksLoadBackup;
-        outMessage = outBackupName.empty()
-            ? L"tasks_local.json повреждён — задачи не загружены, запись заблокирована"
-            : L"tasks_local.json повреждён — задачи не загружены, запись заблокирована. "
-              L"Резервная копия: " + outBackupName;
-        return true;
-    }
-
-    bool NotesLoadFailed(std::wstring& outMessage, std::wstring& outBackupName) {
-        outMessage.clear();
-        outBackupName.clear();
-        if (!g_notesLoadFailed) return false;
-        outBackupName = g_notesLoadBackup;
-        outMessage = outBackupName.empty()
-            ? L"notes_local.json повреждён — заметки не загружены, запись заблокирована"
-            : L"notes_local.json повреждён — заметки не загружены, запись заблокирована. "
-              L"Резервная копия: " + outBackupName;
-        return true;
     }
 
 } // namespace SqlStore

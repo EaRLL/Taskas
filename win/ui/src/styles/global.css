@@ -147,24 +147,6 @@ button:focus:not(:focus-visible),
     pointer-events: auto;
 }
 
-/* Постоянный баннер «локальные данные не загружены». */
-.app-alerts-safe {
-    padding-top: 8px;
-}
-
-.app-alert-danger {
-    display: block;
-    padding: 10px 14px;
-    border: 2px solid var(--taskas-error);
-    border-radius: 8px;
-    background: var(--taskas-row-red);
-    color: var(--taskas-text);
-    font-size: 13px;
-    line-height: 1.45;
-    font-weight: 500;
-    pointer-events: none;
-}
-
 .app-alert-close {
     position: absolute;
     top: 4px;

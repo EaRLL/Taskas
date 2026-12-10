@@ -1,6 +1,5 @@
 import React,{useEffect,useState} from 'react';
 import {useSyncStatus} from '../store/syncStatus';
-import {useDataLoad} from '../store/dataLoad';
 import './status-bar.css';
 
 function formatAgo(seconds: number): string {
@@ -31,9 +30,6 @@ function stageText(status: {stage: number; errorText: string; stageCur?: number;
 
 const StatusBar: React.FC=() => {
     const {status}=useSyncStatus();
-    // «Синхронизировано» нельзя показывать, если локальные
-    // данные не загружены — синхронизация заблокирована в C++.
-    const {blocked: dataBlocked,syncText}=useDataLoad();
     const [now,setNow]=useState(Date.now());
     const [syncTime,setSyncTime]=useState<number|null>(null);
 
@@ -59,17 +55,14 @@ const StatusBar: React.FC=() => {
         }
     },[status?.stage,syncTime]);
 
-    if(!status&&!dataBlocked) return <div className="status-bar" role="status" aria-live="polite"/>;
+    if(!status) return <div className="status-bar" role="status" aria-live="polite"/>;
 
     let text='';
     let isError=false;
 
-    if(dataBlocked) {
-        text=syncText||'Синхронизация недоступна: данные не загружены';
-        isError=true;
-    } else if(status?.offline&&(status.stage===7||status.stage===0)) {
+    if(status.offline&&(status.stage===7||status.stage===0)) {
         text='Оффлайн — данные хранятся в локальной базе';
-    } else if(status&&(status.stage===7||status.stage===0)) {
+    } else if(status.stage===7||status.stage===0) {
         if(status.haveLastSync&&status.lastSyncHms) {
             // Отсчёт — от реального времени последней синхронизации
             // (lastSyncMs), а не от момента, когда UI увидел stage Done:
@@ -84,7 +77,7 @@ const StatusBar: React.FC=() => {
                 text=`Синхронизировано в ${status.lastSyncHms} (${formatAgo(elapsedSec)})`;
             }
         }
-    } else if(status) {
+    } else {
         const s=stageText(status);
         text=s.text;
         isError=s.isError;

@@ -9,7 +9,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/** Таблица `settings(key,value)`: полный round-trip и миграции значений. */
+/** Таблица `settings(key,value)`: полный round-trip и нормализация значений. */
 class SettingsCodecTest {
 
     @Test
@@ -25,7 +25,6 @@ class SettingsCodecTest {
             system = SystemSettings(
                 autoSaveMinutes = 25,
                 hideCompleted = true,
-                lanRemoteIp = "192.168.0.5",
                 saveOnExit = false,
                 pinHash = "ab".repeat(32),
                 pinSalt = "cd".repeat(16),
@@ -58,7 +57,7 @@ class SettingsCodecTest {
     }
 
     @Test
-    fun `legacy google sync mode becomes offline`() {
+    fun `unsupported sync modes become offline`() {
         assertEquals(0, SettingsCodec.normalizeSync(1))
         assertEquals(0, SettingsCodec.normalizeSync(0))
         assertEquals(2, SettingsCodec.normalizeSync(2))

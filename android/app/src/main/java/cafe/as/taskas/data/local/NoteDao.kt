@@ -40,8 +40,6 @@ internal class NoteDao(private val db: SQLiteDatabase) {
         val rows = loadRows()
         val texts = loadTexts()
         return NotesFile(
-            version = NotesFile.CURRENT_VERSION,
-            lastModified = rows.maxOfOrNull { it.updatedAt } ?: "",
             notes = rows.filter { it.deleted == 0 }.map { row ->
                 row.toNote(texts[row.id]?.content ?: "")
             },
@@ -71,7 +69,6 @@ internal class NoteDao(private val db: SQLiteDatabase) {
     fun save(
         notes: List<Note>,
         tombstones: List<Tombstone>,
-        lastModified: String,
         enqueue: Boolean
     ): Boolean {
         val current = loadRows().associateBy { it.id }

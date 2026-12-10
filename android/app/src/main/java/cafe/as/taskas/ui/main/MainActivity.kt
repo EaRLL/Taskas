@@ -24,7 +24,6 @@ import androidx.lifecycle.lifecycleScope
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import cafe.`as`.taskas.R
-import cafe.`as`.taskas.data.local.MigrationState
 import cafe.`as`.taskas.data.local.SettingsStore
 import cafe.`as`.taskas.data.local.SyncStateStore
 import cafe.`as`.taskas.data.local.TasksStore
@@ -162,15 +161,6 @@ class MainActivity : AppCompatActivity() {
         androidx.core.view.WindowInsetsControllerCompat(window, window.decorView)
             .isAppearanceLightNavigationBars = true
         setContentView(R.layout.activity_main)
-        // Сообщение одноразовой миграции JSON→SQLite: ошибка важна, успех —
-        // короткое подтверждение (в logcat пишется в любом случае).
-        MigrationState.consume()?.let { message ->
-            Toast.makeText(
-                this,
-                message,
-                if (MigrationState.completed) Toast.LENGTH_SHORT else Toast.LENGTH_LONG
-            ).show()
-        }
         onBackPressedDispatcher.addCallback(this, object : androidx.activity.OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
                 if (assistantOverlay?.isVisible == true) {
@@ -781,13 +771,11 @@ class MainActivity : AppCompatActivity() {
         popup.show()
     }
 
-    private fun commitTask(change: (TasksFile) -> Pair<TasksFile, String>?): Boolean {
+    private fun commitTask(change: (TasksFile) -> TasksFile?): Boolean {
         val saved = LocalWriteTracker.withLock {
-            val (next, _) = change(TasksStore.load(this)) ?: return@withLock false
+            val next = change(TasksStore.load(this)) ?: return@withLock false
             // Outbox-пометка ставится внутри транзакции TasksStore по diff.
-            TasksStore.saveWithDeleted(
-                this, next.tasks, next.deleted, DateUtils.nowTimestamp()
-            )
+            TasksStore.saveWithDeleted(this, next.tasks, next.deleted)
         }
         if (saved) loadTasks() else Toast.makeText(this, R.string.task_save_failed, Toast.LENGTH_LONG).show()
         return saved
@@ -795,7 +783,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun editCurrentTask(id: String, change: (Task) -> Task) = commitTask { current ->
         if (current.tasks.none { it.id == id }) null
-        else current.copy(tasks = current.tasks.map { if (it.id == id) change(it) else it }) to id
+        else current.copy(tasks = current.tasks.map { if (it.id == id) change(it) else it })
     }
 
     private fun toggleTaskState(task: Task) {
@@ -820,7 +808,7 @@ class MainActivity : AppCompatActivity() {
         if (!commitTask { current ->
                 removed = current.tasks.find { it.id == task.id }
                 if (removed == null) null else current.copy(tasks = current.tasks.filterNot { it.id == task.id },
-                    deleted = Tombstones.upsert(current.deleted, task.id, DateUtils.nowModified())) to task.id
+                    deleted = Tombstones.upsert(current.deleted, task.id, DateUtils.nowModified()))
             }) return
         val deletedTask = removed ?: return
         com.google.android.material.snackbar.Snackbar
@@ -833,7 +821,7 @@ class MainActivity : AppCompatActivity() {
             if (current.tasks.any { it.id == task.id }) null else current.copy(
                 tasks = current.tasks + task.copy(modified = DateUtils.nowModified()),
                 deleted = Tombstones.remove(current.deleted, setOf(task.id))
-            ) to task.id
+            )
         }
     }
 
@@ -1233,7 +1221,7 @@ class MainActivity : AppCompatActivity() {
                 val id = DateUtils.newTaskId(
                     (current.tasks.map { it.id } + current.deleted.map { it.id }).toHashSet()
                 )
-                current.copy(tasks = current.tasks + draft.copy(id = id)) to id
+                current.copy(tasks = current.tasks + draft.copy(id = id))
             }
             if (!saved) return@setOnClickListener
             dialog.dismiss()
@@ -1334,7 +1322,7 @@ class MainActivity : AppCompatActivity() {
 
             if (!commitTask { current ->
                     val id = DateUtils.newTaskId((current.tasks.map { it.id } + current.deleted.map { it.id }).toHashSet())
-                    current.copy(tasks = current.tasks + newTask.copy(id = id)) to id
+                    current.copy(tasks = current.tasks + newTask.copy(id = id))
                 }) return@setOnClickListener
             bottomSheetDialog.dismiss()
         }
@@ -1752,7 +1740,7 @@ class MainActivity : AppCompatActivity() {
             val serverIdentityChanged = settings.server.url != originalServerUrl ||
                 settings.server.login != originalServerLogin
             if (serverIdentityChanged) {
-                // base_rev живёт в sync_state (SQLite), а не в settings.json.
+                // base_rev живёт в sync_state (SQLite), а не в таблице settings.
                 SyncStateStore.resetBaseRev(this)
             }
             settings.system.sync = newSyncMode
@@ -1828,7 +1816,7 @@ class MainActivity : AppCompatActivity() {
             val id = DateUtils.newTaskId(
                 (current.tasks.map { it.id } + current.deleted.map { it.id }).toHashSet()
             )
-            current.copy(tasks = current.tasks + draft.copy(id = id)) to id
+            current.copy(tasks = current.tasks + draft.copy(id = id))
         }
     }
 

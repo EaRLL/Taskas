@@ -9,18 +9,15 @@ import cafe.`as`.taskas.data.model.SystemSettings
  * Преобразование [AppSettings] в плоскую таблицу `settings(key, value)` и
  * обратно. Чистый Kotlin — покрыт JVM-тестами.
  *
- * Секция внешнего облака не поддерживается: старые ключи в БД просто
- * игнорируются (миграция их не пишет). `server.lastRev` также не хранится
- * здесь: базовая ревизия лежит в `sync_state.base_rev`.
+ * Ключи, которых нет в таблице, получают значения по умолчанию; лишние ключи
+ * игнорируются. `server.lastRev` здесь не хранится: базовая ревизия лежит в
+ * `sync_state.base_rev`.
  */
 object SettingsCodec {
 
     // ---- ключи таблицы settings ----
-    const val KEY_VERSION = "version"
-
     const val KEY_AUTO_SAVE_MINUTES = "system.autoSaveMinutes"
     const val KEY_HIDE_COMPLETED = "system.hideCompleted"
-    const val KEY_LAN_REMOTE_IP = "system.lanRemoteIp"
     const val KEY_SAVE_ON_EXIT = "system.saveOnExit"
     const val KEY_PIN_HASH = "system.pinHash"
     const val KEY_PIN_SALT = "system.pinSalt"
@@ -45,18 +42,12 @@ object SettingsCodec {
     const val KEY_MARKDOWN_CSS = "markdown.cssFiles"
     const val KEY_MARKDOWN_JS = "markdown.jsFiles"
 
-    /** Единственные допустимые режимы после удаления внешнего облака. */
+    /** Режимы синхронизации: оффлайн и собственный сервер Taskas. */
     const val SYNC_OFFLINE = 0
     const val SYNC_SERVER = 2
 
-    /** Устаревший облачный режим; при чтении приводится к [SYNC_OFFLINE]. */
-    private const val SYNC_LEGACY_CLOUD = 1
-
-    fun normalizeSync(value: Int): Int = when (value) {
-        SYNC_SERVER -> SYNC_SERVER
-        SYNC_LEGACY_CLOUD -> SYNC_OFFLINE
-        else -> SYNC_OFFLINE
-    }
+    /** Привести режим к допустимому: всё, кроме [SYNC_SERVER], — оффлайн. */
+    fun normalizeSync(value: Int): Int = if (value == SYNC_SERVER) SYNC_SERVER else SYNC_OFFLINE
 
     /** Нормализует пользовательский адрес: храним его без крайних пробелов. */
     fun normalizeServerUrl(raw: String): String = raw.trim()
@@ -64,11 +55,9 @@ object SettingsCodec {
     /** Полный снимок настроек для записи в таблицу. */
     fun toMap(settings: AppSettings): LinkedHashMap<String, String> {
         val map = LinkedHashMap<String, String>()
-        map[KEY_VERSION] = AppSettings.CURRENT_VERSION.toString()
         val system = settings.system
         map[KEY_AUTO_SAVE_MINUTES] = system.autoSaveMinutes.toString()
         map[KEY_HIDE_COMPLETED] = bool(system.hideCompleted)
-        map[KEY_LAN_REMOTE_IP] = system.lanRemoteIp
         map[KEY_SAVE_ON_EXIT] = bool(system.saveOnExit)
         map[KEY_PIN_HASH] = system.pinHash
         map[KEY_PIN_SALT] = system.pinSalt
@@ -99,7 +88,6 @@ object SettingsCodec {
         val system = SystemSettings(
             autoSaveMinutes = int(values, KEY_AUTO_SAVE_MINUTES, defaults.system.autoSaveMinutes),
             hideCompleted = bool(values, KEY_HIDE_COMPLETED, defaults.system.hideCompleted),
-            lanRemoteIp = str(values, KEY_LAN_REMOTE_IP, defaults.system.lanRemoteIp),
             saveOnExit = bool(values, KEY_SAVE_ON_EXIT, defaults.system.saveOnExit),
             pinHash = str(values, KEY_PIN_HASH, defaults.system.pinHash),
             pinSalt = str(values, KEY_PIN_SALT, defaults.system.pinSalt),
@@ -128,7 +116,6 @@ object SettingsCodec {
             sync = normalizeSync(int(values, KEY_SYNC, defaults.system.sync))
         )
         return AppSettings(
-            version = int(values, KEY_VERSION, AppSettings.CURRENT_VERSION),
             system = system,
             markdown = MarkdownSettings(
                 cssFiles = str(values, KEY_MARKDOWN_CSS, defaults.markdown.cssFiles),

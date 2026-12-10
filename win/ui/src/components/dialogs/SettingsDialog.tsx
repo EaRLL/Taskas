@@ -38,7 +38,6 @@ const SettingsDialog: React.FC<{onClose: () => void}>=({onClose}) => {
     const [serverUrl,setServerUrl]=useState('');
     const [serverLogin,setServerLogin]=useState('');
     const [serverPassword,setServerPassword]=useState('');
-    const [serverLastRev,setServerLastRev]=useState('');
     const [serverTesting,setServerTesting]=useState(false);
     const [serverTest,setServerTest]=useState<{ok: boolean; message: string}|null>(null);
 
@@ -59,7 +58,7 @@ const SettingsDialog: React.FC<{onClose: () => void}>=({onClose}) => {
     const buildPayload=(): Partial<SettingsPayload> => ({
         system: {autoSaveMinutes: autoSave,saveOnExit,hideCompleted,sync},
         markdown: {CssFiles: cssFiles,JsFiles: jsFiles,JsEnabled: jsEnabled},
-        server: {url: serverUrl,login: serverLogin,password: serverPassword,lastRev: serverLastRev},
+        server: {url: serverUrl,login: serverLogin,password: serverPassword},
         themes: {current: themeCurrent,names: themeNames},
     });
 
@@ -82,7 +81,6 @@ const SettingsDialog: React.FC<{onClose: () => void}>=({onClose}) => {
             url: p.server?.url ?? '',
             login: p.server?.login ?? '',
             password: p.server?.password ?? '',
-            lastRev: p.server?.lastRev ?? '',
         },
         themes: {current: p.themes.current,names: p.themes.names},
     });
@@ -107,7 +105,6 @@ const SettingsDialog: React.FC<{onClose: () => void}>=({onClose}) => {
         setServerUrl(p.server?.url ?? '');
         setServerLogin(p.server?.login ?? '');
         setServerPassword(p.server?.password ?? '');
-        setServerLastRev(p.server?.lastRev ?? '');
         setLoading(false);
     };
 

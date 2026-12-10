@@ -4,8 +4,8 @@ package cafe.`as`.taskas.data.local
  * Схема локальной БД `filesDir/taskas.db`.
  *
  * Только константы/SQL — без `android.database.sqlite`, чтобы схему можно было
- * проверять обычными JVM-тестами. Применяется в `TaskasDatabase` (и во
- * временной БД миграции) через `createTaskasSchema`.
+ * проверять обычными JVM-тестами. Применяется в `TaskasDatabase` через
+ * `createTaskasSchema`.
  *
  * Требования к схеме (совместимость с серверным `sync.php`):
  * - настройки — key/value;

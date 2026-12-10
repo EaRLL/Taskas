@@ -244,7 +244,7 @@ const FolderEditor: React.FC<{
 
 const NotesPanel: React.FC<Props>=({disabled}) => {
     const {
-        notes,folders,loading,error,loadError,
+        notes,folders,loading,error,
         createNote,deleteNote,moveNote,
         createFolder,renameFolder,moveFolder,deleteFolder,
     }=useNotes();
@@ -264,7 +264,7 @@ const NotesPanel: React.FC<Props>=({disabled}) => {
     const pendingCreateRef=useRef<{name: string;parentId: string}|null>(null);
     const splitterDragRef=useRef<{startX: number;startWidth: number}|null>(null);
 
-    const locked=!!disabled||!!loadError;
+    const locked=!!disabled;
 
     const byId=useMemo(() => new Map(folders.map((f) => [f.id,f])),[folders]);
     const childrenByParent=useMemo(() => {
@@ -627,9 +627,9 @@ const NotesPanel: React.FC<Props>=({disabled}) => {
                 />
             </div>
 
-            {(error||actionError||loadError)&&(
+            {(error||actionError)&&(
                 <div className="notes-error-banner" role="alert">
-                    {loadError?.message??actionError??error}
+                    {actionError??error}
                 </div>
             )}
 

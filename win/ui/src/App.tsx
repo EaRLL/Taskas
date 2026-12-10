@@ -6,7 +6,6 @@ import {NotesProvider,useNotes} from './store/notes';
 import {ShareProvider} from './store/share';
 import {ThemeProvider} from './store/theme';
 import {SyncStatusProvider,useSyncStatus} from './store/syncStatus';
-import {DataLoadProvider,useDataLoad,DataLoadSectionError} from './store/dataLoad';
 import TaskList from './components/TaskList';
 import TaskSearchBar from './components/TaskSearchBar';
 import TaskFilterChips,{TaskFilterType} from './components/TaskFilterChips';
@@ -19,63 +18,21 @@ import StatusBar from './components/StatusBar';
 import AddEditTaskDialog from './components/dialogs/AddEditTaskDialog';
 import SettingsDialog from './components/dialogs/SettingsDialog';
 import {TabItem} from './components/Tabs';
-import {Task,isSETTINGS,isWINDOW_STATE,isMARKDOWN_EXTRAS,isNOTE_TEXT,MarkdownAsset} from './ipc/types';
+import {Task,isSETTINGS,isWINDOW_STATE,isMARKDOWN_EXTRAS,MarkdownAsset} from './ipc/types';
 import {YMD} from './lib/calendar';
 
 type Tab='tasks'|'notes'|'calendar'|'tags'|'share';
 
 // Сколько ждём «осмысленной» синхронизации, прежде чем разблокировать UI.
-// Иначе зависший на середине стадии обмен делает приложение read-only
+// Иначе зависший на середине стадии обмен делает интерфейс нередактируемым
 // до перезапуска.
 const SYNC_STUCK_MS=120000;
 
 // ---------- Пользовательские JS-ошибки и баннер ----------
 type ScriptIssue={name: string; message: string};
 
-// Текст постоянного баннера: сообщение C++ + резервная копия +
-// просьба перезапустить приложение. Дубли не добавляем.
-function dataLoadBannerText(err: DataLoadSectionError): string {
-    const parts=[err.message];
-    if(err.backupPath&&!err.message.includes(err.backupPath)) {
-        parts.push(`Резервная копия: ${err.backupPath}.`);
-    }
-    if(!/перезапуст/i.test(err.message)) {
-        parts.push('Устраните причину и перезапустите приложение.');
-    }
-    return parts.join(' ');
-}
-
-// fallback-окно заметки может получить ошибку загрузки
-// ещё до IPC — из window.__taskas_note_load_error (BuildFullHtml).
-interface EmbeddedNoteLoadError {
-    message?: string;
-    backupPath?: string;
-}
-
-function embeddedNoteLoadError(): EmbeddedNoteLoadError|undefined {
-    return (window as unknown as {__taskas_note_load_error?: EmbeddedNoteLoadError}).__taskas_note_load_error;
-}
-
-function noteBlockedText(message?: string, backupPath?: string): string|null {
-    if(!message&&!backupPath) return null;
-    let msg=(message??'').trim();
-    if(!msg) {
-        msg='Данные заметок не загружены: файл повреждён, запись заблокирована.';
-    }
-    if(backupPath&&!msg.includes(backupPath)) {
-        msg+=` Резервная копия: ${backupPath}.`;
-    }
-    if(!/перезапуст/i.test(msg)) {
-        msg+=' Устраните причину и перезапустите приложение.';
-    }
-    return msg;
-}
-
 const StandaloneNoteWindow: React.FC<{noteId: string}>=({noteId}) => {
-    const {notes,loading,loadError}=useNotes();
-    // Если SETTINGS/SYNC_STATUS уже принесли флаг notes, тоже
-    // показываем причину (fallback, если embedded-переменной нет).
-    const {notes: dataLoadNotes}=useDataLoad();
+    const {notes,loading}=useNotes();
     // Если список заметок не пришёл вовсе, не показываем вечное «Загрузка...».
     const [waitedTooLong,setWaitedTooLong]=useState(false);
     useEffect(() => {
@@ -83,62 +40,10 @@ const StandaloneNoteWindow: React.FC<{noteId: string}>=({noteId}) => {
         return () => window.clearTimeout(t);
     },[]);
 
-    const embedded=embeddedNoteLoadError();
-    const blockedMessage=noteBlockedText(
-        embedded?.message??loadError?.message??dataLoadNotes?.message,
-        embedded?.backupPath??loadError?.backupPath??dataLoadNotes?.backupPath
-    );
-
-    // Если заметки нет в списке и флагов нет, уточняем у C++ через
-    // GET_NOTE_TEXT — при повреждённом notes_local.json ответ несёт
-    // dataLoadError/error, а не «заметка удалена».
     const note=notes.find((n) => n.id===noteId);
-    const [probeBlocked,setProbeBlocked]=useState<string|null>(null);
-    const [probeDone,setProbeDone]=useState(false);
-    useEffect(() => {
-        if(note||blockedMessage||loading) return;
-        let cancelled=false;
-        const off=onMessage((msg) => {
-            if(cancelled) return;
-            if(isNOTE_TEXT(msg)&&msg.payload.id===noteId) {
-                const blocked=noteBlockedText(msg.payload.error,msg.payload.backupPath);
-                if(blocked) setProbeBlocked(blocked);
-                setProbeDone(true);
-            }
-        });
-        sendMessage('GET_NOTE_TEXT',{id: noteId});
-        // Старый C++/нет ответа — не держим «Загрузка...» дольше 1.2 с.
-        const t=window.setTimeout(() => { if(!cancelled) setProbeDone(true); },1200);
-        return () => {
-            cancelled=true;
-            off();
-            window.clearTimeout(t);
-        };
-    },[note,blockedMessage,loading,noteId]);
-
-    const effectiveBlocked=blockedMessage??probeBlocked;
-
-    // notes_local.json повреждён — вместо «Заметка не найдена»
-    // постоянный баннер и read-only-состояние (редактора нет вовсе).
-    if(effectiveBlocked) {
-        return (
-            <div className="note-safe-fallback">
-                <div className="note-safe-banner" role="alert">
-                    <div>{effectiveBlocked}</div>
-                    <div className="note-safe-banner-hint">
-                        Запись недоступна: данные заметок не загружены.
-                        Окно можно закрыть — изменения не сохраняются.
-                    </div>
-                </div>
-                <div className="note-safe-status" role="status">
-                    Запись недоступна: данные заметок не загружены
-                </div>
-            </div>
-        );
-    }
 
     if(!note) {
-        if((loading||!probeDone)&&!waitedTooLong) {
+        if(loading&&!waitedTooLong) {
             return <div style={{padding: 20,color: 'var(--taskas-text)'}}>Загрузка...</div>;
         }
         return (
@@ -283,8 +188,6 @@ const AppInner: React.FC=() => {
     const [tab,setTab]=useState<Tab>('tasks');
     const [taskFilter,setTaskFilter]=useState<TaskFilterType>('all');
     const {tasks,setSearchQuery}=useTasks();
-    // Повреждённые локальные JSON блокируют запись.
-    const {tasks: tasksLoadError,notes: notesLoadError,tasksBlocked,notesBlocked}=useDataLoad();
 
     const [showAdd,setShowAdd]=useState(false);
     const [addDate,setAddDate]=useState<YMD|null>(null);
@@ -330,20 +233,17 @@ const AppInner: React.FC=() => {
 
     // Блокируем действия только пока синхронизация «живая».
     const uiLocked=isSyncing&&!syncStuck;
-    // Ошибка загрузки данных блокирует запись даже без синхронизации.
-    const taskWriteLocked=uiLocked||tasksBlocked;
-    const notesWriteLocked=uiLocked||notesBlocked;
-    const taskWriteLockedRef=useRef(false);
-    taskWriteLockedRef.current=taskWriteLocked;
+    const uiLockedRef=useRef(false);
+    uiLockedRef.current=uiLocked;
 
     useEffect(() => {
         const w=window as unknown as {
             __taskas_openEditTask?: (id: string) => void;
         };
         w.__taskas_openEditTask=(id: string) => {
-            // Из календаря/строки нельзя открыть редактор, пока
-            // данные не загружены (запись всё равно заблокирована в C++).
-            if(taskWriteLockedRef.current) return;
+            // Из календаря/строки нельзя открыть редактор,
+            // пока идёт синхронизация.
+            if(uiLockedRef.current) return;
             setEditingTaskId(id);
         };
         return () => {
@@ -359,7 +259,7 @@ const AppInner: React.FC=() => {
     // Стабильные обработчики: иначе React.memo на TaskRow не работает —
     // каждая строка перерисовывается при любом рендере списка.
     const handleEditTask=useCallback((id: string) => {
-        if(taskWriteLockedRef.current) return;
+        if(uiLockedRef.current) return;
         setEditingTaskId(id);
     },[]);
     const handleSelectTagInList=useCallback((tag: string) => {
@@ -468,21 +368,6 @@ const AppInner: React.FC=() => {
                 </div>
             </header>
 
-            {(tasksBlocked||notesBlocked)&&(
-                <div className="app-alerts app-alerts-safe" data-testid="data-load-error">
-                    {tasksBlocked&&tasksLoadError&&(
-                        <div className="app-alert app-alert-danger" role="alert">
-                            {dataLoadBannerText(tasksLoadError)}
-                        </div>
-                    )}
-                    {notesBlocked&&notesLoadError&&(
-                        <div className="app-alert app-alert-danger" role="alert">
-                            {dataLoadBannerText(notesLoadError)}
-                        </div>
-                    )}
-                </div>
-            )}
-
             {(syncStuck)&&(
                 <div className="app-alerts">
                     <div className="app-alert" role="status">
@@ -497,7 +382,7 @@ const AppInner: React.FC=() => {
                         <div className="task-toolbar">
                             <TaskSearchBar
                                 onAdd={() => { setAddDate(null); setShowAdd(true); }}
-                                disabled={taskWriteLocked}
+                                disabled={uiLocked}
                             />
                             <TaskFilterChips activeFilter={taskFilter} onFilterChange={setTaskFilter} />
                         </div>
@@ -505,17 +390,17 @@ const AppInner: React.FC=() => {
                             <TaskList
                                 onEditTask={handleEditTask}
                                 onSelectTag={handleSelectTagInList}
-                                disabled={taskWriteLocked}
+                                disabled={uiLocked}
                                 activeFilter={taskFilter}
                                 onFilterChange={setTaskFilter}
                             />
                         </div>
                     </>
                 )}
-                {tab==='notes'&&<NotesPanel disabled={notesWriteLocked} />}
+                {tab==='notes'&&<NotesPanel disabled={uiLocked} />}
                 {tab==='calendar'&&(
                     <CalendarPanel
-                        disabled={taskWriteLocked}
+                        disabled={uiLocked}
                         onAddTask={(d) => { setAddDate(d); setShowAdd(true); }}
                     />
                 )}
@@ -529,14 +414,12 @@ const AppInner: React.FC=() => {
                 <AddEditTaskDialog
                     initial={null}
                     initialDueDate={addDate}
-                    readOnly={taskWriteLocked}
                     onClose={() => { setShowAdd(false); setAddDate(null); }}
                 />
             )}
             {editingTaskId&&editingTask&&(
                 <AddEditTaskDialog
                     initial={editingTask}
-                    readOnly={taskWriteLocked}
                     onClose={() => setEditingTaskId(null)}
                 />
             )}
@@ -576,16 +459,14 @@ const App: React.FC=() => {
             )}
             <ThemeProvider>
                 <SyncStatusProvider>
-                    <DataLoadProvider>
-                        <TasksProvider>
-                            <NotesProvider>
-                                <ShareProvider>
-                                    <MarkdownExtras onIssue={handleScriptIssue} />
-                                    <AppInner />
-                                </ShareProvider>
-                            </NotesProvider>
-                        </TasksProvider>
-                    </DataLoadProvider>
+                    <TasksProvider>
+                        <NotesProvider>
+                            <ShareProvider>
+                                <MarkdownExtras onIssue={handleScriptIssue} />
+                                <AppInner />
+                            </ShareProvider>
+                        </NotesProvider>
+                    </TasksProvider>
                 </SyncStatusProvider>
             </ThemeProvider>
         </>

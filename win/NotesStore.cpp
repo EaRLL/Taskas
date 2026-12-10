@@ -1,8 +1,6 @@
 // NotesStore.cpp — заметки: идентификаторы, память и слой SQLite.
 //
 // Формат хранения: таблицы notes / note_texts / note_folders (см. SqlStore).
-// Отдельных notes_local.json / <id>.md больше нет; JSON читается только
-// при разовой миграции в SqlStore.cpp.
 #define NOMINMAX
 #include "NotesStore.h"
 #include "AppSettings.h"
@@ -13,7 +11,6 @@
 
 std::vector<Note>       g_notes;
 std::vector<NoteFolder> g_noteFolders;
-std::wstring            g_notesLastModified;
 
 // =============================================================
 // Проверка формата id: "YYYY_MM_DD_HH_MM_SS" или "YYYY_MM_DD_HH_MM_SS_NNN".
@@ -77,7 +74,6 @@ static Note* FindNote(std::vector<Note>& v, const std::wstring& id) {
 bool NotesStore_LoadLocal() {
     g_notes.clear();
     g_noteFolders.clear();
-    g_notesLastModified.clear();
     g_deletedNotes.clear();
     g_deletedNoteFolders.clear();
 
@@ -94,10 +90,8 @@ bool NotesStore_LoadLocal() {
 
 bool NotesStore_SaveLocal() {
     std::wstring now = NotesStore_MakeId();
-    bool ok = SqlStore::SaveNotes(g_notes, g_noteFolders,
+    return SqlStore::SaveNotes(g_notes, g_noteFolders,
         g_deletedNotes, g_deletedNoteFolders, now);
-    if (ok) g_notesLastModified = now;
-    return ok;
 }
 
 // =============================================================
@@ -137,14 +131,6 @@ bool NotesStore_SaveLocalRaw(const std::vector<Note>& notes,
     const std::wstring& ts)
 {
     return SqlStore::SaveNotes(notes, folders, deleted, deletedFolders, ts);
-}
-
-bool NotesStore_LocalSafeToSave() { return SqlStore::NotesWritable(); }
-
-bool NotesStore_NotesLocalLoadFailed(std::wstring& outMessage,
-    std::wstring& outBackupName)
-{
-    return SqlStore::NotesLoadFailed(outMessage, outBackupName);
 }
 
 // =============================================================

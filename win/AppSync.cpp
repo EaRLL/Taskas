@@ -127,10 +127,8 @@ bool       g_haveLastSync = false;
 
 std::atomic<bool> g_initialSyncPhase{ false };
 
-std::wstring g_localLastModified;
 std::wstring g_statusBase;
 bool         g_statusIsError = false;
-bool g_hadLocalCopy = false;
 std::atomic<int> g_activeSyncOps{ 0 };
 
 // Счётчик тиков автосохранения.
@@ -517,11 +515,8 @@ namespace {
     void PersistServerLocalState() {
         SqlStore::SaveTasks(g_tasks, g_deletedTasks);
         const std::wstring ts = NotesStore_MakeId();
-        if (SqlStore::SaveNotes(g_notes, g_noteFolders, g_deletedNotes,
-            g_deletedNoteFolders, ts)) {
-            g_notesLastModified = ts;
-        }
-        g_localLastModified = ts;
+        SqlStore::SaveNotes(g_notes, g_noteFolders, g_deletedNotes,
+            g_deletedNoteFolders, ts);
     }
 
     // Запомнить ревизию сервера в sync_state (не в settings).
@@ -562,7 +557,6 @@ namespace {
         g_syncRunning = false;
         g_lastSyncTime = App_NowTime();
         g_haveLastSync = true;
-        g_hadLocalCopy = true;
         g_serverConflictRetry = false;
         PruneTombstones();
         App_SetSyncStage(SyncStage::Done);
@@ -620,19 +614,6 @@ void App_ServerSyncAsync() {
         FinishServerCycleError(
             L"Сервер Taskas: заполните адрес, логин и пароль в настройках");
         return;
-    }
-    // Серверный цикл тянет и задачи, и заметки. Если при
-    // миграции локальные данные не загрузились — синхронизацию не запускаем,
-    // чтобы не врать статусом «Синхронизировано».
-    {
-        std::wstring tMsg, tBackup, nMsg, nBackup;
-        if (SqlStore::TasksLoadFailed(tMsg, tBackup) ||
-            SqlStore::NotesLoadFailed(nMsg, nBackup)) {
-            FinishServerCycleError(L"Локальные данные повреждены — "
-                L"синхронизация заблокирована. Устраните причину и "
-                L"перезапустите приложение");
-            return;
-        }
     }
     // Снимок base_rev (хранится в sync_state, читается ServerSync).
     const std::wstring baseRev = ServerSync::GetBaseRev();

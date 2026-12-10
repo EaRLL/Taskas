@@ -59,8 +59,6 @@ internal class TaskDao(private val db: SQLiteDatabase) {
     fun loadSnapshot(): TasksFile {
         val rows = loadRows()
         return TasksFile(
-            version = TasksFile.CURRENT_VERSION,
-            lastModified = rows.maxOfOrNull { it.updatedAt } ?: "",
             tasks = rows.filter { it.deleted == 0 }.map { it.toTask() },
             deleted = rows.filter { it.deleted != 0 }
                 .map { Tombstone(id = it.id, modified = it.updatedAt) }
@@ -84,7 +82,6 @@ internal class TaskDao(private val db: SQLiteDatabase) {
     fun save(
         tasks: List<Task>,
         tombstones: List<Tombstone>,
-        lastModified: String,
         enqueue: Boolean
     ): Boolean {
         val current = loadRows().associateBy { it.id }

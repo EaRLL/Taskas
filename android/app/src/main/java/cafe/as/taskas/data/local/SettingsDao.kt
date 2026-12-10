@@ -28,7 +28,7 @@ internal class SettingsDao(private val db: SQLiteDatabase) {
     }
 }
 
-/** SQL-доступ к `sync_state` (base_rev и служебные флаги миграции). */
+/** SQL-доступ к `sync_state` (base_rev и служебные флаги синхронизации). */
 internal class SyncStateDao(private val db: SQLiteDatabase) {
 
     fun get(key: String): String {

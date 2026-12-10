@@ -384,10 +384,8 @@ LRESULT CALLBACK MainWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) 
 
         UiHost::Destroy();
 
-        // Сохраняем только если настройки были прочитаны (иначе запись
-        // дефолтов уничтожила бы pinHash и креды сервера).
-        if (AppSettings_SafeToSave()) AppSettings_Save();
-        else OutputDebugStringW(L"[Main] Настройки не сохранены: файл не был прочитан\n");
+        // Настройки — в SQLite (если БД так и не открылась, Save вернёт false).
+        AppSettings_Save();
 
         // Финальный сброс локального состояния в SQLite.
         try { SqlStore::SaveTasks(g_tasks, g_deletedTasks); }
@@ -478,7 +476,7 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, PWSTR, int nCmdShow) {    CoInit
 
     // Локальная модель: задачи и заметки из SQLite в память.
     NotesStore_LoadLocal();
-    g_hadLocalCopy = SqlStore::LoadTasksIntoMemory(g_localLastModified);
+    SqlStore::LoadTasksIntoMemory();
     // Порядок строк в SQLite не обязан совпадать с сортировкой списка:
     // пересортировываем так же, как после любого изменения в UI.
     SortTasks();
@@ -486,17 +484,11 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, PWSTR, int nCmdShow) {    CoInit
     // Восстановить base_rev и outbox: первый синк процесса отправляет только
     // накопленные изменения, а не всё локальное состояние.
     ServerSync::RestoreFromStore();
-    if (SqlStore::JustMigrated()) {
-        // Разовая миграция JSON→SQLite: допустим один полный push, чтобы
-        // сервер получил данные (дальше — только изменения через outbox).
-        ServerSync::MarkAllDirty();
-        OutputDebugStringW(L"[Main] После миграции JSON→SQLite: полный push\n");
-    }
 
     NativeNoteWindow_Register(hInst);
 
     // Тестовый режим: "system.pinOn" = false — стартуем без PIN.
-    // PIN при этом не трогаем (никакого AppSettings_Save/миграции).
+    // PIN при этом не трогаем.
     if (g_pinOn) {
         bool createMode = g_pinHash.empty();
         std::wstring newHash;
@@ -506,20 +498,12 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, PWSTR, int nCmdShow) {    CoInit
             return 0;
         }
         if (createMode) {
-            // Пустой pinHash мог получиться не из-за «нового владельца»,
-            // а из-за сбоя чтения настроек. В этом случае локальные данные
-            // НЕ стираем: сначала нужно восстановить настройки.
-            if (!AppSettings_SafeToSave()) {
-                OutputDebugStringW(
-                    L"[Main] PIN создаётся, но настройки не прочитаны: "
-                    L"данные сохранены\n");
-            }
+            // Пустой pinHash — это «владельца ещё нет»: PIN создаётся заново.
+            // Локальные данные при этом не стираются.
             g_pinHash = newHash;
         }
-        // Сохраняем только если настройки прочитаны (или их не было):
-        // PinDialog мог мигрировать legacy SHA-256 на PBKDF2+соль.
-        if (AppSettings_SafeToSave()) AppSettings_Save();
-        else OutputDebugStringW(L"[Main] AppSettings_Save пропущен: настройки не прочитаны\n");
+        // pinHash/pinSalt — в SQLite (при недоступной БД Save вернёт false).
+        AppSettings_Save();
     }
 
     WNDCLASSEX wc = {};

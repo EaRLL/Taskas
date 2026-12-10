@@ -125,10 +125,8 @@ extern int          g_stageTotal;
 
 extern SYSTEMTIME g_lastSyncTime;
 extern bool       g_haveLastSync;
-extern std::wstring g_localLastModified;
 extern std::wstring g_statusBase;
 extern bool         g_statusIsError;
-extern bool g_hadLocalCopy;
 extern bool g_hideCompleted;
 
 constexpr UINT WM_APP_SYNC_START = WM_APP + 20;

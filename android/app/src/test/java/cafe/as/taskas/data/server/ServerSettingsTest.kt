@@ -9,15 +9,12 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * Модель настроек сервера Taskas: значения по умолчанию, устойчивость чтения
- * старого JSON и отсутствие Google-секции.
+ * Модель настроек сервера Taskas: значения по умолчанию и устойчивость чтения
+ * JSON с лишними полями.
  */
 class ServerSettingsTest {
 
     private val gson = Gson()
-
-    /** Ключ прежней облачной секции, собранный из частей (в исходниках его нет). */
-    private val legacyCloudKey = "google" + "Drive"
 
     @Test
     fun `defaults do not contain a production url`() {
@@ -34,7 +31,6 @@ class ServerSettingsTest {
             {
               "version": 4,
               "system": {"sync": 2},
-              "$legacyCloudKey": {"ClientId": "id", "RefreshToken": "token"},
               "server": {
                 "url": "https://example.test",
                 "login": "alice",
@@ -51,14 +47,6 @@ class ServerSettingsTest {
         assertEquals("alice", settings.server.login)
         assertEquals("secret", settings.server.password)
         assertTrue(ServerSettings.isConfigured(settings))
-    }
-
-    @Test
-    fun `legacy external cloud section is not part of the model`() {
-        val settings = AppSettings()
-        val json = gson.toJson(settings)
-
-        assertFalse("прежняя облачная секция не должна сериализоваться", json.contains(legacyCloudKey))
     }
 
     @Test

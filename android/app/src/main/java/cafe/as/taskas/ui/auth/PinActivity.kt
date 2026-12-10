@@ -33,7 +33,8 @@ import kotlinx.coroutines.withContext
  * Хеш считается по формату десктопа (PBKDF2-HMAC-SHA256 + соль), поэтому PIN,
  * заданный на ПК, принимается и здесь. Длина — 4..8 цифр; проверка запускается
  * автоматически при совпадении с ожидаемой длиной либо явно по кнопке «✓».
- * Для legacy-PIN неизвестной длины требуется явное подтверждение до первого входа.
+ * Если длина ещё не сохранена (например, настройки пришли с десктопа), вход
+ * подтверждается только кнопкой «✓».
  */
 class PinActivity : AppCompatActivity() {
 
@@ -183,7 +184,7 @@ class PinActivity : AppCompatActivity() {
                 entered.append(key)
                 updateDots()
                 // Проверяем ТОЛЬКО когда длина точно совпадает с ожидаемой.
-                // Если ожидаемая длина неизвестна (legacy-PIN), ждём явного «✓».
+                // Если ожидаемая длина неизвестна, ждём явного «✓».
                 val expected = PinVerifier.expectedLength(SettingsStore.load(this).system)
                 if (expected != null && entered.length == expected) {
                     submit(explicit = true)

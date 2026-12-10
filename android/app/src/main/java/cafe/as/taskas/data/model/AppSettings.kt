@@ -5,43 +5,34 @@ import com.google.gson.annotations.SerializedName
 /**
  * Настройки приложения.
  *
- * После перехода на SQLite это только in-memory представление: значения
- * читаются и пишутся построчно в таблицу `settings` (`key`/`value`), см.
- * `SettingsCodec`/`SettingsStore`. JSON-файла `settings.json` больше нет.
+ * Это in-memory представление: значения читаются и пишутся построчно в
+ * таблицу `settings` (`key`/`value`), см. `SettingsCodec`/`SettingsStore`.
  *
- * Внешнее облако удалено полностью: остались оффлайн-режим (`sync = 0`) и
- * синхронизация с собственным сервером Taskas (`sync = 2`). Устаревшее
- * значение `1` при чтении/миграции переводится в `0`.
+ * Синхронизация: оффлайн-режим (`sync = 0`) или собственный сервер Taskas
+ * (`sync = 2`).
  */
 data class AppSettings(
-    @SerializedName("version") var version: Int = CURRENT_VERSION,
     @SerializedName("system") var system: SystemSettings = SystemSettings(),
     @SerializedName("markdown") var markdown: MarkdownSettings = MarkdownSettings(),
     /**
      * Собственный сервер Taskas (Taskas Server).
      *
-     * `lastRev` здесь больше не хранится: базовая ревизия лежит в таблице
+     * `lastRev` здесь не хранится: базовая ревизия лежит в таблице
      * `sync_state` (`base_rev`). Пароль хранится целиком, как на десктопе
      * (решение владельца); в логи его выводить нельзя.
      */
     @SerializedName("server") var server: ServerSettings = ServerSettings()
-) {
-    companion object {
-        /**
-         * Версия локального формата настроек. 5 — переход с `settings.json`
-         * (v4) на таблицу `settings` в SQLite.
-         */
-        const val CURRENT_VERSION = 5
-    }
-}
+)
 
 data class SystemSettings(
     @SerializedName("autoSaveMinutes") var autoSaveMinutes: Int = 10,
     @SerializedName("hideCompleted") var hideCompleted: Boolean = false,
-    @SerializedName("lanRemoteIp") var lanRemoteIp: String = "",
     @SerializedName("saveOnExit") var saveOnExit: Boolean = true,
     @SerializedName("pinHash") var pinHash: String = "",
-    /** Соль PBKDF2 для PIN, lowercase hex (16 байт = 32 символа). Пусто = legacy SHA-256. */
+    /**
+     * Соль PBKDF2 для PIN, lowercase hex (16 байт = 32 символа).
+     * Пустое или битое значение — неполные данные: вход по такому PIN невозможен.
+     */
     @SerializedName("pinSalt") var pinSalt: String = "",
     /** Число итераций PBKDF2. Десктоп валидирует диапазон 10 000..10 000 000. */
     @SerializedName("pinIterations") var pinIterations: Int = 100_000,
@@ -49,7 +40,7 @@ data class SystemSettings(
     @SerializedName("pinFailedAttempts") var pinFailedAttempts: Int = 0,
     /** Конец блокировки ввода PIN, epoch ms (0 = не заблокировано). Только Android. */
     @SerializedName("pinLockedUntilMs") var pinLockedUntilMs: Long = 0L,
-    /** Ожидаемая длина PIN (4..8); 0 = неизвестна (legacy-режим). Только Android. */
+    /** Ожидаемая длина PIN (4..8); 0 = ещё не сохранена. Только Android. */
     @SerializedName("pinLength") var pinLength: Int = 0,
     /**
      * Напоминания о задачах на сегодня. По умолчанию выключены: на Android 13+
@@ -81,8 +72,7 @@ data class SystemSettings(
      * - `0` — оффлайн (только локальная БД);
      * - `2` — собственный сервер Taskas.
      *
-     * Других значений нет; `1` (прежний облачный режим) при чтении и
-     * миграции приводится к `0`.
+     * Других значений нет; прочие при чтении приводятся к `0`.
      */
     @SerializedName("sync") var sync: Int = 0
 )

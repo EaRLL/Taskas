@@ -12,8 +12,6 @@ interface Props {
     /** Для создания из календаря: сразу выставить этот срок. */
     initialDueDate?: {year: number; month: number; day: number}|null;
     onClose: () => void;
-    /** Данные задач не загружены — только чтение. */
-    readOnly?: boolean;
 }
 
 const PRIORITY_OPTIONS: {value: TaskPriority; color?: string; label?: string}[]=[
@@ -121,7 +119,7 @@ function priorityAriaLabel(v: TaskPriority): string {
     return `Приоритет: ${PRIORITY_LABELS[v]??v}`;
 }
 
-const AddEditTaskDialog: React.FC<Props>=({initial,initialDueDate,onClose,readOnly=false}) => {
+const AddEditTaskDialog: React.FC<Props>=({initial,initialDueDate,onClose}) => {
     const {tasks,saveTask,deleteTask}=useTasks();
     const isEdit=initial!==null;
 
@@ -169,11 +167,6 @@ const AddEditTaskDialog: React.FC<Props>=({initial,initialDueDate,onClose,readOn
     };
 
     const handleSave=() => {
-        // Запись заблокирована, пока локальные данные не загружены.
-        if(readOnly) {
-            setError('Данные задач не загружены — запись заблокирована.');
-            return;
-        }
         const trimmed=text.trim();
         if(!trimmed) {
             setError('Текст задачи пуст.');
@@ -251,7 +244,7 @@ const AddEditTaskDialog: React.FC<Props>=({initial,initialDueDate,onClose,readOn
     },[]);
 
     const handleDelete=() => {
-        if(!initial||readOnly) return;
+        if(!initial) return;
         // window.confirm в WebView2 отключён (AreDefaultScriptDialogsEnabled
         // = false) и всегда возвращает false — поэтому подтверждение своё.
         if(!confirmDelete) {
@@ -272,29 +265,18 @@ const AddEditTaskDialog: React.FC<Props>=({initial,initialDueDate,onClose,readOn
     {
         isEdit&&(
             <button className={`modal-btn danger${confirmDelete? ' confirm':''}`}
-                onClick={handleDelete}
-                disabled={readOnly}
-                title={readOnly? 'Данные задач не загружены — запись заблокирована':undefined}>
+                onClick={handleDelete}>
                 {confirmDelete? 'Точно удалить?':'Удалить'}
                 </button>
                     )}
 <button className="modal-btn" onClick={onClose}>Отмена</button>
-    <button className="modal-btn primary" onClick={handleSave}
-        disabled={readOnly}
-        title={readOnly? 'Данные задач не загружены — запись заблокирована':undefined}>
+    <button className="modal-btn primary" onClick={handleSave}>
     {isEdit? 'Сохранить': 'Добавить'}
         </button>
         </>
             }
         >
-            <fieldset className="dlg-readonly" disabled={readOnly}>
-            {readOnly&&(
-                <div className="modal-error" role="alert">
-                    Данные задач не загружены — добавление и изменение заблокированы.
-                    Устраните причину и перезапустите приложение.
-                </div>
-            )}
-    <div className="modal-field">
+            <div className="modal-field">
         <textarea
                     ref={textareaRef}
 className="modal-textarea"
@@ -414,7 +396,6 @@ placeholder="Например: метка1 метка2"
 </div>
     </div>
             )}
-            </fieldset>
 </Modal>
     );
 };

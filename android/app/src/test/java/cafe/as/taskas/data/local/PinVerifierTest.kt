@@ -3,13 +3,12 @@ package cafe.`as`.taskas.data.local
 import cafe.`as`.taskas.data.model.SystemSettings
 import cafe.`as`.taskas.util.PinCrypto
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * Логика PIN: PBKDF2 в формате десктопа, миграция legacy-хеша,
- * ограничение попыток. Чистые JUnit-тесты, без Android.
+ * Логика PIN: PBKDF2 в формате десктопа, неполные данные, ограничение
+ * попыток. Чистые JUnit-тесты, без Android.
  */
 class PinVerifierTest {
 
@@ -101,28 +100,6 @@ class PinVerifierTest {
     }
 
     @Test
-    fun `legacy sha256 pin is accepted and upgraded to pbkdf2`() {
-        val s = settings()
-        s.pinHash = PinCrypto.sha256Hex("1234")   // так хранил PIN прежний Android
-        s.pinSalt = ""
-
-        assertEquals(
-            PinVerifier.Result.Success,
-            PinVerifier.verify(s, "1234", countFailure = true)
-        )
-        assertTrue("после успешного входа должен появиться salt", s.pinSalt.isNotEmpty())
-        assertNotEquals(
-            "хеш должен быть пересчитан как PBKDF2",
-            PinCrypto.sha256Hex("1234"),
-            s.pinHash
-        )
-        assertEquals(
-            PinVerifier.Result.Success,
-            PinVerifier.verify(s, "1234", countFailure = true)
-        )
-    }
-
-    @Test
     fun `invalid input is rejected without touching counters`() {
         val s = settings()
         PinVerifier.setPin(s, "1234")
@@ -160,6 +137,56 @@ class PinVerifierTest {
     }
 
     @Test
+    fun `empty salt never unlocks and is not upgraded`() {
+        val s = settings()
+        val hash = PinCrypto.pbkdf2Hex(
+            "1234", PinCrypto.makeSaltHex(), PinCrypto.DEFAULT_ITERATIONS
+        )
+        s.pinHash = hash
+        s.pinSalt = ""
+        s.pinLength = 4
+
+        assertEquals(
+            PinVerifier.Result.Wrong(PinVerifier.MAX_FAILED_ATTEMPTS),
+            PinVerifier.verify(s, "1234", countFailure = false)
+        )
+        assertEquals("пустая соль не должна «апгрейдиться»", "", s.pinSalt)
+        assertEquals("хеш не должен меняться", hash, s.pinHash)
+    }
+
+    @Test
+    fun `short salt is rejected without mutation`() {
+        val s = settings()
+        // 4 байта вместо 16: setPin и десктоп такую соль не пишут.
+        s.pinSalt = "73616c74"
+        val hash = PinCrypto.pbkdf2Hex("1234", s.pinSalt, PinCrypto.DEFAULT_ITERATIONS)
+        s.pinHash = hash
+        s.pinLength = 4
+
+        assertEquals(
+            "PBKDF2-хеш для короткой соли не должен пускать",
+            PinVerifier.Result.Wrong(PinVerifier.MAX_FAILED_ATTEMPTS),
+            PinVerifier.verify(s, "1234", countFailure = false)
+        )
+        assertEquals("короткая соль не должна переписываться", "73616c74", s.pinSalt)
+        assertEquals("хеш не должен меняться", hash, s.pinHash)
+        assertEquals("тихая проверка не трогает счётчик", 0, s.pinFailedAttempts)
+    }
+
+    @Test
+    fun `corrupted hash never unlocks and does not crash`() {
+        val s = settings()
+        s.pinSalt = PinCrypto.makeSaltHex()
+        s.pinHash = "not-hex!"
+
+        assertEquals(
+            PinVerifier.Result.Wrong(PinVerifier.MAX_FAILED_ATTEMPTS),
+            PinVerifier.verify(s, "1234", countFailure = false)
+        )
+        assertEquals("not-hex!", s.pinHash)
+    }
+
+    @Test
     fun `setPin stores pinLength`() {
         val s = settings()
         PinVerifier.setPin(s, "1234")
@@ -191,9 +218,8 @@ class PinVerifierTest {
     @Test
     fun `unknown pinLength stays unknown after failures but inferred after success`() {
         val s = settings()
-        // Legacy-режим (SHA-256): хеш задан, соль пуста, pinLength неизвестен (0).
-        s.pinHash = PinCrypto.sha256Hex("1234")
-        s.pinSalt = ""
+        PinVerifier.setPin(s, "1234")
+        // Длина не сохранена (например, настройки пришли с десктопа).
         s.pinLength = 0
 
         // Неудачные попытки не должны выставлять длину.
@@ -201,7 +227,7 @@ class PinVerifierTest {
         PinVerifier.verify(s, "1111", countFailure = true)
         assertEquals("длина остаётся неизвестной после ошибок", 0, s.pinLength)
 
-        // Успешный вход выставляет длину и мигрирует на PBKDF2.
+        // Успешный вход выставляет длину.
         assertEquals(
             PinVerifier.Result.Success,
             PinVerifier.verify(s, "1234", countFailure = true)

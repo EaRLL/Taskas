@@ -19,8 +19,8 @@
 #      (Gson работает через рефлексию — поведение R8 может отличаться).
 
 # --- Gson: модели данных (data.model.**) ---
-# Gson сериализует/десериализует TasksFile/Task/Note/NotesFile/Tombstone/
-# AppSettings через рефлексию: нужны сами классы и все поля.
+# Модели задач/заметок/настроек содержат @SerializedName и описывают общий
+# формат данных Taskas: при включении минификации нужны сами классы и поля.
 -keep class cafe.as.taskas.data.model.** { *; }
 
 # Gson создаёт экземпляры через Unsafe/no-args конструктор и читает
@@ -67,10 +67,7 @@
     <init>();
 }
 
-# --- Общие адаптеры Gson (регистрируются рефлексивно по типу) ---
--keep class cafe.as.taskas.data.model.GsonProvider { *; }
--keep class cafe.as.taskas.data.model.TaskStateAdapter { *; }
--keep class cafe.as.taskas.data.model.TaskPriorityAdapter { *; }
+# --- Gson: общий экземпляр для протокола Taskas Server ---
 -keep class cafe.as.taskas.data.server.ServerGson { *; }
 
 # --- Enum'ы со значением `value`, восстанавливаемые из JSON-числа ---

@@ -192,68 +192,6 @@ function short_code_ensure(PDO $pdo, int $userId, string $fileId, ?string $curre
 }
 
 /**
- * Разово назначить короткие коды всем ЖИВЫМ файлам, у которых code = NULL
- * (строки, созданные до миграции short_code).
- *
- * Работает по пользователям, каждый — в своей транзакции с блокировкой
- * счётчика ревизий: коды не пересекаются и не гоняются с обычной записью.
- * Каждое назначение даёт файлу новую ревизию (чтобы код доехал через sync).
- *
- * @return array{assigned:int,failed:int,candidates:int}
- */
-function backfill_short_codes(PDO $pdo, int $limit = 10_000, bool $dryRun = false): array
-{
-    // Кандидатов считаем ТОЛЬКО среди живых строк без кода; список
-    // перечитывается под блокировкой внутри транзакции (см. ниже), поэтому
-    // параллельное назначение (prepare/commit/sync) не будет перезаписано.
-    $countStmt = $pdo->prepare('SELECT COUNT(*) FROM files WHERE deleted = 0 AND short_code IS NULL');
-    $countStmt->execute();
-    $candidates = (int) $countStmt->fetchColumn();
-
-    if ($dryRun || $candidates === 0) {
-        return ['assigned' => 0, 'failed' => 0, 'candidates' => min($candidates, $limit)];
-    }
-
-    $usersStmt = $pdo->prepare(
-        'SELECT DISTINCT user_id FROM files WHERE deleted = 0 AND short_code IS NULL ORDER BY user_id LIMIT ?'
-    );
-    $usersStmt->bindValue(1, $limit, PDO::PARAM_INT);
-    $usersStmt->execute();
-    $userIds = array_map('intval', $usersStmt->fetchAll(PDO::FETCH_COLUMN));
-
-    $assigned = 0;
-    $failed = 0;
-    foreach ($userIds as $userId) {
-        try {
-            $assigned += db_tx(static function (PDO $pdo) use ($userId): int {
-                rev_lock_next($pdo, $userId); // сериализует выдачу кодов пользователя
-                $sel = $pdo->prepare(
-                    'SELECT id FROM files WHERE user_id = ? AND deleted = 0 AND short_code IS NULL LIMIT 500 FOR UPDATE'
-                );
-                $sel->execute([$userId]);
-                $count = 0;
-                foreach ($sel->fetchAll(PDO::FETCH_COLUMN) as $fileId) {
-                    $code = short_code_generate($pdo, $userId);
-                    $rev = next_rev($pdo, $userId);
-                    $upd = $pdo->prepare(
-                        'UPDATE files SET short_code = ?, rev = ? '
-                        . 'WHERE user_id = ? AND id = ? AND short_code IS NULL AND deleted = 0'
-                    );
-                    $upd->execute([$code, $rev, $userId, $fileId]);
-                    $count += $upd->rowCount(); // Считаем фактически обновлённые строки
-                }
-                return $count;
-            });
-        } catch (Throwable $e) {
-            $failed++;
-            error_log('[taskas] backfill_short_codes failed for user ' . $userId . ': ' . $e->getMessage());
-        }
-    }
-
-    return ['assigned' => $assigned, 'failed' => $failed, 'candidates' => min($candidates, $limit)];
-}
-
-/**
  * Физически удалить файлы, не использовавшиеся более N дней (ретеншен).
  *
  * Политика — «по последнему использованию»: срок считается от `updated_at`,

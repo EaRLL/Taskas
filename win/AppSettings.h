@@ -1,7 +1,6 @@
 // AppSettings.h — настройки приложения.
 //
 // Настройки хранятся в SQLite (DataDir()\data\taskas.db, таблица settings).
-// Старый config\settings.json читается только при разовой миграции в SqlStore.
 #pragma once
 #define NOMINMAX
 #include <windows.h>
@@ -21,18 +20,6 @@ namespace AppPaths {
 
     // Папка для тем: DataDir()\themes\  (создаётся).
     std::wstring ThemesDir();
-
-    // Полный путь к файлу в DataDir.
-    std::wstring DataFile(const wchar_t* fileName);
-
-    // Полный путь к settings.json (нужен только миграции в SqlStore).
-    std::wstring SettingsPath();
-
-    // Копия файла рядом с меткой времени: <path>.bad-ГГГГММДД-ЧЧММСС.
-    // Нужна, когда файл существует, но не прочитан/не разобран.
-    // outBackupName (необязательный) — имя созданной копии для сообщения UI.
-    bool BackupFileWithDate(const std::wstring& pathW,
-        std::wstring* outBackupName = nullptr);
 
     bool IsDirWritable(const std::wstring& dir);
     bool EnsureDir(const std::wstring& dir);
@@ -62,13 +49,9 @@ extern std::wstring g_pinHash;
 // без запроса PIN (для автотестов/отладки), сам PIN при этом не меняется.
 extern bool         g_pinOn;
 
-// Соль и число итераций для PBKDF2. Если g_pinSalt пуст, значит хэш
-// хранится в старом формате (просто SHA-256) — это автоматически
-// апгрейдится при первом успешном вводе PIN.
+// Соль и число итераций для PBKDF2-HMAC-SHA256 (см. PinDialog.cpp).
 extern std::wstring g_pinSalt;
 extern int          g_pinIterations;
-
-extern std::wstring g_lanRemoteIp;
 
 // ---- Собственный сервер Taskas (taskas_server) ----
 // Пароль хранится целиком, без шифрования, — решение владельца.
@@ -84,12 +67,8 @@ extern std::wstring g_currentThemeSetting;
 // =============================================================
 // Читает настройки из SQLite (таблица settings). Вызывать после SqlStore::Init.
 bool AppSettings_Load();
+// Пишет настройки в SQLite. false — БД недоступна (запись не выполнена).
 bool AppSettings_Save();
-
-// true — настройки прочитаны (или их ещё нет) и запись безопасна.
-// false — settings.json существует, но не был разобран при миграции:
-// писать нельзя, иначе потерялись бы pinHash/pinSalt и креды сервера.
-bool AppSettings_SafeToSave();
 
 // Режим синхронизации может читаться фоновыми потоками синка, поэтому
 // хранится атомарно (запись — только из главного потока при смене настроек).

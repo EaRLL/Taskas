@@ -22,8 +22,6 @@ declare(strict_types=1);
  *   --dry-run        ничего не удалять/не менять, только показать
  *   --retention-days=N   переопределить FILE_RETENTION_DAYS из config.php (0 = выключить)
  *   --tombstone-days=N   переопределить TOMBSTONE_RETENTION_DAYS (0 = выключить)
- *   --backfill-codes назначить короткие коды (short_code) живым файлам, у которых
- *                    код NULL (строки до миграции); без флага не выполняется
  *   --help
  *
  * Ретеншен файлов (FILE_RETENTION_DAYS) и компакция надгробий
@@ -48,22 +46,17 @@ require_once dirname(__DIR__) . '/lib/retention.php';
 $ttl = 86_400;
 $limit = 5_000;
 $dryRun = false;
-$backfillCodes = false;
 $retentionOverride = null;
 $tombstoneOverride = null;
 
 foreach (array_slice($argv ?? [], 1) as $arg) {
     if ($arg === '--help' || $arg === '-h') {
         echo "usage: php maintenance.php [--ttl=SECONDS] [--limit=N] [--dry-run] "
-            . "[--retention-days=N] [--tombstone-days=N] [--backfill-codes]\n";
+            . "[--retention-days=N] [--tombstone-days=N]\n";
         exit(0);
     }
     if ($arg === '--dry-run') {
         $dryRun = true;
-        continue;
-    }
-    if ($arg === '--backfill-codes') {
-        $backfillCodes = true;
         continue;
     }
     if (str_starts_with($arg, '--retention-days=')) {
@@ -228,29 +221,6 @@ try {
 } catch (Throwable $e) {
     fwrite(STDERR, 'maintenance: blob gc failed: ' . $e->getMessage() . "\n");
     exit(2);
-}
-
-// Разовое назначение коротких кодов старым строкам (short_code IS NULL).
-if ($backfillCodes) {
-    try {
-        $bf = backfill_short_codes($pdo, $limit, $dryRun);
-        if ($dryRun) {
-            echo sprintf("short codes: candidates=%d (dry-run, ничего не меняли)\n", $bf['candidates']);
-        } else {
-            echo sprintf(
-                "short codes: assigned=%d failed=%d (candidates=%d)\n",
-                $bf['assigned'],
-                $bf['failed'],
-                $bf['candidates']
-            );
-            if ($bf['failed'] > 0 && ($exitCode ?? 0) === 0) {
-                $exitCode = 1;
-            }
-        }
-    } catch (Throwable $e) {
-        fwrite(STDERR, 'maintenance: short-code backfill failed: ' . $e->getMessage() . "\n");
-        exit(2);
-    }
 }
 
 echo sprintf("done in %.2fs\n", microtime(true) - $started);

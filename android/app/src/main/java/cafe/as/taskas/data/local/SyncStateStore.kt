@@ -6,9 +6,8 @@ import android.util.Log
 /**
  * Служебное состояние синхронизации в таблице `sync_state`.
  *
- * `base_rev` — ревизия последней успешной синхронизации. Служебные флаги:
- * - [KEY_INITIAL_PUSH_QUEUED] — разовый полный push уже поставлен в outbox;
- * - [KEY_MIGRATION_STATUS] — итог миграции JSON → SQLite для диагностики.
+ * `base_rev` — ревизия последней успешной синхронизации. Служебный флаг
+ * [KEY_INITIAL_PUSH_QUEUED] — разовый полный push уже поставлен в outbox.
  */
 object SyncStateStore {
 
@@ -16,7 +15,6 @@ object SyncStateStore {
 
     const val KEY_BASE_REV = "base_rev"
     const val KEY_INITIAL_PUSH_QUEUED = "outbox.initial_queued"
-    const val KEY_MIGRATION_STATUS = "migration.status"
 
     private fun db(context: Context): TaskasDatabase = TaskasDatabase.get(context)
 

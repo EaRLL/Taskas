@@ -1,9 +1,6 @@
-// Sha256.h
+// Sha256.h — криптография PIN.
 #pragma once
 #include <string>
-#include <cstdint>
-
-std::string Sha256_Hex(const std::string& data);
 
 // =============================================================
 // PBKDF2-HMAC-SHA256 (для PIN).

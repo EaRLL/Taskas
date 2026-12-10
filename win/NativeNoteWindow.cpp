@@ -60,12 +60,6 @@ namespace {
         std::atomic<bool> alive{ true };
         // Окно закрывается: ждём, пока UI пришлёт несохранённый текст.
         bool closePending = false;
-        // Заметки нет в памяти, потому что notes_local.json
-        // повреждён — окно открывается read-only и показывает причину,
-        // а не «Заметка не найдена».
-        bool dataLoadError = false;
-        std::wstring dataLoadErrorText;
-        std::wstring dataLoadErrorBackup;
     };
 
     // Владелец состояний окон: shared_ptr живёт, пока им пользуются
@@ -92,25 +86,6 @@ namespace {
         (*dying)->controller.reset();
         (*dying)->webview.reset();
         delete dying;
-    }
-
-    // ---------- блокировка записи в окне заметки ----------
-    // Если notes_local.json повреждён и не загружен, любое сохранение из
-    // нативного окна запрещено (иначе окно обходило блокировку: писало
-    // в память/файл и запускало синхронизацию).
-    bool NotesBlockedOnLoad(std::wstring& outBackup) {
-        outBackup.clear();
-        std::wstring msg;
-        return NotesStore_NotesLocalLoadFailed(msg, outBackup);
-    }
-
-    std::wstring NoteBlockedSaveText(const std::wstring& backup) {
-        std::wstring text = L"Данные заметок не загружены: файл повреждён, "
-            L"запись заблокирована";
-        if (!backup.empty())
-            text += L". Резервная копия сохранена (" + backup + L")";
-        text += L". Устраните причину и перезапустите приложение";
-        return text;
     }
 
     // ---------- Утилиты ----------
@@ -168,8 +143,7 @@ namespace {
     }
 
     std::string BuildFullHtml(const std::wstring& noteId, const std::wstring& noteTitle,
-        std::wstring& outError, const std::wstring& loadErrorText = L"",
-        const std::wstring& loadErrorBackup = L"") {
+        std::wstring& outError) {
         UiHtml::Options opt;
         opt.indexHtmlPath = AppPaths::ExeDir() + L"ui\\index.html";
 
@@ -180,14 +154,6 @@ namespace {
         // нельзя было внедрить код в WebView2 (доступ к chrome.webview).
         opt.preBodyScript = "window.__taskas_note_id = '" +
             EscapeJsSingleQuoted(W2U8(noteId)) + "';";
-        // Данные заметок не загружены — окно узнаёт причину и
-        // путь резервной копии ещё до первого IPC-запроса (read-only режим).
-        if (!loadErrorText.empty()) {
-            opt.preBodyScript +=
-                "window.__taskas_note_load_error = {message:'" +
-                EscapeJsSingleQuoted(W2U8(loadErrorText)) + "',backupPath:'" +
-                EscapeJsSingleQuoted(W2U8(loadErrorBackup)) + "'};";
-        }
 
         // title приходит из облака — экранируем как HTML-текст.
         opt.htmlTitleUtf8 = EscapeHtml(W2U8(noteTitle));
@@ -323,21 +289,6 @@ namespace {
             reply["payload"]["folderPath"] = W2U8(NoteFolderPath(folderId));
             // Поколение заметки: окно может сверять без лишних сохранений.
             if (!modified.empty()) reply["payload"]["modified"] = W2U8(modified);
-            // Данные не загружены — окно показывает
-            // сообщение и не пытается сохранять (текст в памяти пуст/частичный).
-            {
-                std::wstring blockedBackup;
-                if (NotesBlockedOnLoad(blockedBackup)) {
-                    reply["payload"]["error"] =
-                        W2U8(NoteBlockedSaveText(blockedBackup));
-                    reply["payload"]["dataLoadError"] = true;
-                    // Путь резервной копии отдельным полем (для баннера).
-                    reply["payload"]["backupPath"] = W2U8(blockedBackup);
-                    reply["payload"]["text"] = "";
-                    if (st->title.empty())
-                        reply["payload"]["title"] = W2U8(st->id);
-                }
-            }
             PostJson(st, reply);
             return S_OK;
         }
@@ -366,35 +317,8 @@ namespace {
                 return S_OK;
             }
 
-            // notes_local.json повреждён → НЕ пишем текст,
-            // не трогаем modified, не сохраняем файл и не помечаем dirty.
-            // Окно получает ok:false с понятным текстом и не зависает.
-            {
-                std::wstring blockedBackup;
-                if (NotesBlockedOnLoad(blockedBackup)) {
-                    const std::wstring blockedText =
-                        NoteBlockedSaveText(blockedBackup);
-                    json reply;
-                    reply["type"] = "NOTE_SAVE_RESULT";
-                    reply["payload"]["ok"] = false;
-                    reply["payload"]["id"] = W2U8(st->id);
-                    reply["payload"]["unchanged"] = false;
-                    reply["payload"]["cloudPending"] = false;
-                    reply["payload"]["error"] = W2U8(blockedText);
-                    reply["payload"]["dataLoadError"] = true;
-                    PostJson(st, reply);
-                    OutputDebugStringW(L"[NativeNote] SAVE заблокирован: "
-                        L"notes_local.json повреждён\n");
-                    // Окно ждало флаша при закрытии — закрываем без записи.
-                    if (st->closePending && st->hwnd) {
-                        PostMessage(st->hwnd, WM_APP_NOTE_DISCARD_CLOSE, 0, 0);
-                    }
-                    return S_OK;
-                }
-            }
-
             // Defense-in-depth: сохранение без реального изменения текста
-            // не должно двигать modified/updated_at/rev, писать notes_local.json
+            // не должно двигать modified/updated_at/rev, писать в SQLite
             // и запускать синхронизацию. UI такие SAVE не отправляет, но
             // FLUSH_NOTE/старые версии/гонки могли — режем в нативном слое.
             {
@@ -473,10 +397,7 @@ namespace {
                 reply["payload"]["modified"] = W2U8(nowTs);
                 if (!textOk) reply["payload"]["error"] = "Не удалось обновить текст заметки";
                 else if (!metaOk) {
-                    reply["payload"]["error"] = NotesStore_LocalSafeToSave()
-                        ? "Не удалось сохранить заметку"
-                        : "Локальное хранилище повреждено — запись заблокирована "
-                          "(копия файла сохранена рядом)";
+                    reply["payload"]["error"] = "Не удалось сохранить заметку";
                 }
                 PostJson(st, reply);
             }
@@ -513,13 +434,6 @@ namespace {
             json reply;
             reply["type"] = "NOTES";
             reply["payload"]["notes"] = arr;
-            // Список пуст из-за повреждённого notes_local.json —
-            // UI показывает причину вместо «Заметка не найдена».
-            if (st->dataLoadError) {
-                reply["payload"]["dataLoadError"] = true;
-                reply["payload"]["error"] = W2U8(st->dataLoadErrorText);
-                reply["payload"]["backupPath"] = W2U8(st->dataLoadErrorBackup);
-            }
             PostJson(st, reply);
             return S_OK;
         }
@@ -537,19 +451,6 @@ namespace {
             reply["payload"]["themes"] = json::object();
             reply["payload"]["colors"] = colors;
             reply["payload"]["css"] = ThemeStore::CurrentCss();
-            // Постоянный флаг для баннера в окне заметки.
-            if (st->dataLoadError) {
-                reply["payload"]["dataLoadError"]["tasks"] = false;
-                reply["payload"]["dataLoadError"]["notes"] = true;
-                reply["payload"]["dataLoadError"]["notesMessage"] =
-                    W2U8(st->dataLoadErrorText);
-                if (!st->dataLoadErrorBackup.empty()) {
-                    reply["payload"]["dataLoadError"]["notesBackupPath"] =
-                        W2U8(st->dataLoadErrorBackup);
-                }
-                reply["payload"]["dataLoadErrorText"] =
-                    W2U8(st->dataLoadErrorText);
-            }
             PostJson(st, reply);
             return S_OK;
         }
@@ -563,22 +464,11 @@ namespace {
         if (type == "GET_SYNC_STATUS") {
             json reply;
             reply["type"] = "SYNC_STATUS";
-            reply["payload"]["stage"] = st->dataLoadError ? 8 : 0;   // 8 = Error
-            reply["payload"]["errorText"] = st->dataLoadError
-                ? W2U8(st->dataLoadErrorText) : "";
+            // Окно заметки не ведёт собственный цикл синхронизации: статус
+            // ставится только по ответу на SAVE (см. NOTE_SAVED/NOTE_SYNCED).
+            reply["payload"]["stage"] = 0;
+            reply["payload"]["errorText"] = "";
             reply["payload"]["haveLastSync"] = false;
-            if (st->dataLoadError) {
-                reply["payload"]["dataLoadError"]["tasks"] = false;
-                reply["payload"]["dataLoadError"]["notes"] = true;
-                reply["payload"]["dataLoadError"]["notesMessage"] =
-                    W2U8(st->dataLoadErrorText);
-                if (!st->dataLoadErrorBackup.empty()) {
-                    reply["payload"]["dataLoadError"]["notesBackupPath"] =
-                        W2U8(st->dataLoadErrorBackup);
-                }
-                reply["payload"]["dataLoadErrorText"] =
-                    W2U8(st->dataLoadErrorText);
-            }
             PostJson(st, reply);
             return S_OK;
         }
@@ -727,8 +617,7 @@ namespace {
                                     &sp->navCompletedToken);
 
                         std::wstring buildErr;
-                        std::string html = BuildFullHtml(st->id, st->title, buildErr,
-                            st->dataLoadErrorText, st->dataLoadErrorBackup);
+                        std::string html = BuildFullHtml(st->id, st->title, buildErr);
                         std::wstring htmlW;
                         if (html.empty()) {
                             // Вместо пустого окна — понятное сообщение.
@@ -916,18 +805,6 @@ namespace {
             DestroyWindow(hwnd);
             return 0;
         case WM_CLOSE:
-            // При повреждённом notes_local.json сохранять
-            // нельзя — закрываем окно без FLUSH и без записи (окно не виснет).
-            {
-                std::wstring blockedBackup;
-                if (NotesBlockedOnLoad(blockedBackup)) {
-                    OutputDebugStringW(L"[NativeNote] WM_CLOSE без FLUSH: "
-                        L"notes_local.json повреждён\n");
-                    KillTimer(hwnd, kNoteFlushTimerId);
-                    DestroyWindow(hwnd);
-                    return 0;
-                }
-            }
             // UI при закрытии отправляет SAVE_NOTE_TEXT и сразу зовёт
             // window.close(). Сообщение доставляется асинхронно, поэтому
             // мгновенный DestroyWindow терял хвост правок. Просим UI
@@ -1083,25 +960,6 @@ void NativeNoteWindow_Open(HWND parent, const std::wstring& noteId, const std::w
     NoteState* st = new NoteState();
     st->id = noteId;
     st->title = noteTitle.empty() ? noteId : noteTitle;
-
-    // Заметки нет в памяти, потому что notes_local.json
-    // повреждён — окно открываем, но в read-only режиме с причиной и путём
-    // резервной копии (иначе UI показывал общий fallback «не найдена»).
-    {
-        bool inMemory = false;
-        for (const auto& n : g_notes) {
-            if (n.id == noteId) { inMemory = true; break; }
-        }
-        std::wstring loadMsg, loadBackup;
-        if (!inMemory && NotesStore_NotesLocalLoadFailed(loadMsg, loadBackup)) {
-            st->dataLoadError = true;
-            st->dataLoadErrorText = NoteBlockedSaveText(loadBackup);
-            st->dataLoadErrorBackup = loadBackup;
-            if (st->title.empty()) st->title = noteId;   // «title или id»
-            OutputDebugStringW((L"[NativeNote] OPEN: данные заметок не загружены, "
-                L"окно read-only, backup=" + loadBackup + L"\n").c_str());
-        }
-    }
 
     const DWORD style = WS_POPUP | WS_THICKFRAME | WS_MINIMIZEBOX | WS_MAXIMIZEBOX | WS_CLIPCHILDREN;
 

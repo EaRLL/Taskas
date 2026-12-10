@@ -38,26 +38,6 @@ type SyncState='idle'|'pending'|'synced'|'failed';
 // Общий счётчик z-index: клик по окну поднимает его поверх остальных.
 let topZ=100;
 
-// Текст ошибки для окна заметки. Приходит в NOTE_TEXT /
-// NOTE_SAVE_RESULT; путь копии обычно уже в тексте C++. Возвращает null,
-// если это обычный ответ без ошибки.
-function noteBlockedText(payload: {
-    error?: string;
-    dataLoadError?: boolean;
-    backupPath?: string;
-}): string|null {
-    if(payload.dataLoadError!==true&&!payload.error) return null;
-    let msg=(payload.error??'').trim();
-    if(!msg) {
-        msg='Данные заметок не загружены: файл повреждён, запись заблокирована. '
-            +'Устраните причину и перезапустите приложение';
-    }
-    if(payload.backupPath&&!msg.includes(payload.backupPath)) {
-        msg+=` Резервная копия: ${payload.backupPath}.`;
-    }
-    return msg;
-}
-
 function folderPathFromStore(folders: {id:string;parentId:string;name:string}[], folderId?: string): string {
     if(!folderId) return '';
     const parts: string[]=[];
@@ -99,11 +79,6 @@ const NoteWindow: React.FC<Props>=({
     const [saveError,setSaveError]=useState<string|null>(null);
     const [dirty,setDirty]=useState(false);
     const [loadError,setLoadError]=useState<string|null>(null);
-    // notes_local.json повреждён — окно только для чтения.
-    const [dataLoadError,setDataLoadError]=useState<string|null>(null);
-    const readOnly=!!dataLoadError;
-    const readOnlyRef=useRef(false);
-    readOnlyRef.current=readOnly;
 
     // Актуальные значения для async-колбэков (state в замыкании устаревает).
     const textRef=useRef('');
@@ -155,9 +130,8 @@ const NoteWindow: React.FC<Props>=({
         loading: true,
         loadError: null as string|null,
         disabled: false,
-        dataLoadError: null as string|null,
     });
-    saveGuardRef.current={loading,loadError,disabled,dataLoadError};
+    saveGuardRef.current={loading,loadError,disabled};
     // Актуальное состояние сохранения для подписки IPC (иначе поздний ответ
     // видит устаревший saveState и затирает конфликт/ошибку).
     const saveStateRef=useRef<SaveState>('idle');
@@ -260,7 +234,7 @@ const NoteWindow: React.FC<Props>=({
         // подписки IPC (FLUSH_NOTE), созданной на первом рендере, где
         // loading ещё true — иначе закрытие окна не сохраняло бы правки.
         const g=saveGuardRef.current;
-        if(g.disabled||g.loading||g.loadError||g.dataLoadError) return;
+        if(g.disabled||g.loading||g.loadError) return;
         // Неизменённый текст сохранять нельзя: C++ обновит modified/rev,
         // и заметка «помолодеет» без правок, а при stale-тексте
         // это ещё и перезапишет чужую версию.
@@ -284,7 +258,6 @@ const NoteWindow: React.FC<Props>=({
         setSaveState('idle');
         setSyncState('idle');
         setSaveError(null);
-        setDataLoadError(null);
         setDirtyBoth(false);
         sentQueueRef.current=[];
         pendingSelRef.current=null;
@@ -305,26 +278,6 @@ const NoteWindow: React.FC<Props>=({
                 // C++ присылает полный путь папки: в отдельном окне заметки
                 // список папок (GET_NOTES) не содержит folders.
                 setFolderPath(msg.payload.folderPath??'');
-                // notes_local.json не загружен — показываем
-                // постоянный баннер, поле только для чтения, сохранять нельзя.
-                const blocked=noteBlockedText(msg.payload);
-                if(blocked) {
-                    clearProbe();
-                    clearSaveTimer();
-                    sentQueueRef.current=[];
-                    setDataLoadError(blocked);
-                    setSaveState('error');
-                    setSaveError(blocked);
-                    setSyncState('idle');
-                    setLoading(false);
-                    setLoadError(null);
-                    const loaded=msg.payload.text??'';
-                    setText(loaded);
-                    textRef.current=loaded;
-                    originalRef.current=loaded;
-                    setDirtyBoth(false);
-                    return;
-                }
                 // Принудительная перезагрузка после конфликта: выбрасываем
                 // черновик и берём версию с диска.
                 if(forceReloadRef.current) {
@@ -377,29 +330,12 @@ const NoteWindow: React.FC<Props>=({
                 textRef.current=msg.payload.text;
                 originalRef.current=msg.payload.text;
                 setLoading(false);
-                setDataLoadError(null);
                 setSaveState('idle');
                 setSyncState('idle');
                 setSaveError(null);
                 setLoadError(null);
                 setDirtyBoth(false);
             } else if(isNOTE_SAVE_RESULT(msg)&&msg.payload.id===note.id) {
-                // C++ отказал в записи из-за повреждённого
-                // notes_local.json — переводим окно в read-only и не показываем
-                // ложное «Сохранено». Обычные ошибки записи (без флага)
-                // обрабатываются ниже как раньше.
-                const saveBlocked=noteBlockedText(msg.payload);
-                if(saveBlocked&&msg.payload.dataLoadError===true) {
-                    sentQueueRef.current=[];
-                    clearProbe();
-                    clearSaveTimer();
-                    setDataLoadError(saveBlocked);
-                    setSaveState('error');
-                    setSaveError(saveBlocked);
-                    setSyncState('idle');
-                    setDirtyBoth(textRef.current!==originalRef.current);
-                    return;
-                }
                 if(msg.payload.ok) {
                     if(sentQueueRef.current.length===0) {
                         // Поздний ответ на сохранение, которое мы уже
@@ -435,7 +371,7 @@ const NoteWindow: React.FC<Props>=({
                 // Без правок НЕ сохраняем вообще: иначе закрытие двигает
                 // modified/rev и может перезаписать чужую версию.
                 const g=saveGuardRef.current;
-                if(!g.disabled&&!g.loading&&!g.loadError&&!g.dataLoadError&&
+                if(!g.disabled&&!g.loading&&!g.loadError&&
                     dirtyRef.current&&textRef.current!==originalRef.current&&
                     lastSent()!==textRef.current) {
                     // Если автосохранение уже проверяет актуальность — ждать
@@ -471,12 +407,6 @@ const NoteWindow: React.FC<Props>=({
                     setSaveState('error');
                     setSaveError(msg.payload.message);
                     setDirtyBoth(textRef.current!==originalRef.current);
-                    // Если это блокировка из-за повреждённого
-                    // notes_local.json — окно только для чтения.
-                    if(/данные заметок не загружены|запись заблокирована|notes_local\.json|повреждён/i.test(msg.payload.message)) {
-                        setDataLoadError(msg.payload.message);
-                        setSyncState('idle');
-                    }
                 }
             }
         });
@@ -490,7 +420,6 @@ const NoteWindow: React.FC<Props>=({
     },[note.id]);
 
     const handleChange=(e: React.ChangeEvent<HTMLTextAreaElement>) => {
-        if(readOnlyRef.current) return;
         const v=e.target.value;
 
         // Одна серия набора = один шаг истории: пауза 800 мс закрывает серию.
@@ -524,7 +453,6 @@ const NoteWindow: React.FC<Props>=({
     };
 
     const handleSave=() => {
-        if(readOnlyRef.current) return;
         if(saveState==='saving'||saveState==='conflict') return;
         if(!dirtyRef.current||textRef.current===originalRef.current) return;
         // originalRef обновляем только после подтверждения ok:true —
@@ -536,8 +464,8 @@ const NoteWindow: React.FC<Props>=({
     const handleClose=() => {
         // Не теряем правки при закрытии окна: автосохранение, если есть.
         // В состоянии конфликта насильно не сохраняем — иначе затрём
-        // более свежую версию. При dataLoadError писать нельзя вообще.
-        if(!readOnlyRef.current&&dirtyRef.current&&saveState!=='saving'&&
+        // более свежую версию.
+        if(dirtyRef.current&&saveState!=='saving'&&
             saveState!=='conflict'&&!disabled&&
             textRef.current!==originalRef.current) {
             beginSave(textRef.current);
@@ -607,7 +535,6 @@ const NoteWindow: React.FC<Props>=({
     // при вставке кода окно не прыгало в конец (Controlled textarea после
     // setState временно ставит каретку в конец, и браузер скроллит туда).
     const setEditorText=(newText: string,selStart: number,selEnd: number) => {
-        if(readOnlyRef.current) return;
         const el=textareaRef.current;
         const savedScroll=el?el.scrollTop:0;
         const seq=++editSeqRef.current;
@@ -638,7 +565,7 @@ const NoteWindow: React.FC<Props>=({
     // уничтожить WebView2 без доставки postMessage). При наборе во время
     // сохранения таймер перезапускается после ответа.
     useEffect(() => {
-        if(loading||loadError||disabled||readOnly||!dirty) return;
+        if(loading||loadError||disabled||!dirty) return;
         if(saveState!=='idle'&&saveState!=='saved') return;
         const timer=window.setTimeout(() => {
             if(textRef.current===originalRef.current) return;
@@ -652,10 +579,9 @@ const NoteWindow: React.FC<Props>=({
         },1500);
         return () => window.clearTimeout(timer);
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    },[text,dirty,loading,loadError,disabled,readOnly,saveState]);
+    },[text,dirty,loading,loadError,disabled,saveState]);
 
     const applyEdit=(result: EditResult) => {
-        if(readOnlyRef.current) return;
         pushUndo(currentSnapshot());
         // Новая правка завершает серию набора.
         typingBurst.current.active=false;
@@ -674,7 +600,6 @@ const NoteWindow: React.FC<Props>=({
     };
 
     const undoEdit=() => {
-        if(readOnlyRef.current) return;
         if(history.past.length===0) return;
         const snap=history.past[history.past.length-1];
         // Снимок текущего состояния надо взять ДО изменения текста: React
@@ -689,7 +614,6 @@ const NoteWindow: React.FC<Props>=({
     };
 
     const redoEdit=() => {
-        if(readOnlyRef.current) return;
         if(history.future.length===0) return;
         const snap=history.future[history.future.length-1];
         const current=currentSnapshot();
@@ -734,7 +658,6 @@ const NoteWindow: React.FC<Props>=({
     // гарантирована.
     useEffect(() => {
         const save=() => {
-            if(saveGuardRef.current.dataLoadError) return;
             if(dirtyRef.current&&!disabled&&
                 textRef.current!==originalRef.current&&
                 lastSent()!==textRef.current) {
@@ -814,16 +737,13 @@ const NoteWindow: React.FC<Props>=({
         setZ(topZ);
     };
 
-    const canSave=!loading&&!disabled&&!readOnly&&saveState!=='saving'&&saveState!=='conflict'&&
+    const canSave=!loading&&!disabled&&saveState!=='saving'&&saveState!=='conflict'&&
         !loadError&&(dirty||saveState==='error');
 
     let statusText='';
     let statusIsError=false;
     if(loading) {
         statusText='Загрузка...';
-    } else if(dataLoadError) {
-        statusText='Запись недоступна: данные заметок не загружены';
-        statusIsError=true;
     } else if(loadError) {
         statusText='Ошибка загрузки: '+loadError;
         statusIsError=true;
@@ -954,19 +874,8 @@ style={{cursor:'default'}}
                 </div>
             </div>
 
-                {dataLoadError&&(
-                    <div className="note-safe-banner" role="alert">
-                        <div>{dataLoadError}</div>
-                        <div className="note-safe-banner-hint">
-                            Запись недоступна: данные заметок не загружены.
-                            Окно можно закрыть — изменения не сохраняются.
-                        </div>
-                    </div>
-                )}
-
                 {tab==='edit'&&!loading&&!loadError&&(
-    <fieldset className="note-md-toolbar" role="toolbar" aria-label="Форматирование Markdown"
-        disabled={readOnly}>
+    <div className="note-md-toolbar" role="toolbar" aria-label="Форматирование Markdown">
         <button type="button" title="Отменить (Ctrl+Z)" aria-label="Отменить (Ctrl+Z)"
             aria-keyshortcuts="Control+Z" onClick={undoEdit} disabled={history.past.length===0}>&#8630;</button>
         <button type="button" title="Вернуть (Ctrl+Y)" aria-label="Вернуть (Ctrl+Y)"
@@ -990,7 +899,7 @@ style={{cursor:'default'}}
         <button type="button" title="Ссылка (Ctrl+K)" onClick={mdLink}>&#128279;</button>
         <button type="button" title="Таблица" onClick={mdTable}>&#9638;</button>
         <button type="button" title="Горизонтальная линия" onClick={mdHr}>&mdash;</button>
-    </fieldset>
+    </div>
                 )}
 
                 <div className="note-body">
@@ -1002,13 +911,9 @@ style={{cursor:'default'}}
                         ref={textareaRef}
                         className="note-editor"
                         value={text}
-readOnly={readOnly}
-aria-readonly={readOnly||undefined}
 onChange={handleChange}
 onKeyDown={(e) => {
     if(!(e.ctrlKey||e.metaKey)) return;
-    // В read-only ничего не меняем и не сохраняем.
-    if(readOnlyRef.current) return;
     // e.key зависит от раскладки: в русской Ctrl+B даёт 'и', Ctrl+Z — 'я'.
     // Поэтому ориентируемся на физическую клавишу (e.code), а e.key — запасной.
     const code=e.code;

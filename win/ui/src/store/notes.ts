@@ -12,24 +12,16 @@ import React,{
 import {sendMessage,onMessage} from '../ipc';
 import {Note,NoteFolder,isNOTES,isNOTES_UPDATED,isERROR} from '../ipc/types';
 
-// Причина блокировки локального хранилища заметок.
-export interface NotesLoadError {
-    message: string;
-    backupPath?: string;
-}
-
 interface NotesState {
     notes: Note[];
     folders: NoteFolder[];
     loading: boolean;
     error: string|null;
-    /** Данные заметок не загружены (повреждён notes_local.json). */
-    loadError: NotesLoadError|null;
 }
 
 type Action=
     |{type: 'set_loading'; value: boolean}
-    |{type: 'set_notes'; notes: Note[]; folders: NoteFolder[]; loadError: NotesLoadError|null}
+    |{type: 'set_notes'; notes: Note[]; folders: NoteFolder[]}
     |{type: 'set_error'; message: string|null};
 
 function reducer(state: NotesState,action: Action): NotesState {
@@ -41,9 +33,8 @@ function reducer(state: NotesState,action: Action): NotesState {
                 ...state,
                 notes: action.notes,
                 folders: action.folders,
-                loadError: action.loadError,
                 loading: false,
-                error: action.loadError? action.loadError.message:null,
+                error: null,
             };
         case 'set_error':
             return {...state,error: action.message,loading: false};
@@ -107,8 +98,6 @@ interface NotesContextValue {
     folders: NoteFolder[];
     loading: boolean;
     error: string|null;
-    /** Локальные данные заметок не загружены. */
-    loadError: NotesLoadError|null;
     createNote: (title: string,folderId?: string) => void;
     saveNoteText: (id: string,title: string,text: string) => void;
     deleteNote: (id: string) => void;
@@ -130,28 +119,16 @@ export const NotesProvider: React.FC<{children: React.ReactNode}>=({
         folders: [],
         loading: true,
         error: null,
-        loadError: null,
     });
 
     useEffect(() => {
         const off=onMessage((msg) => {
             if(isNOTES(msg)||isNOTES_UPDATED(msg)) {
                 const p=msg.payload;
-                const blocked=p.dataLoadError===true||
-                    (typeof p.error==='string'&&p.error.trim()!=='');
-                const loadError: NotesLoadError|null=blocked
-                    ? {
-                        message: (p.error&&p.error.trim()!=='')
-                            ? p.error.trim()
-                            : 'Данные заметок не загружены: файл повреждён, запись заблокирована.',
-                        backupPath: p.backupPath,
-                    }
-                    : null;
                 dispatch({
                     type: 'set_notes',
                     notes: normalizeNotes(p.notes),
                     folders: normalizeFolders(p.folders),
-                    loadError,
                 });
             } else if(isERROR(msg)) {
                 if(msg.payload.op&&NOTES_ERROR_OPS.indexOf(msg.payload.op)>=0) {
@@ -209,7 +186,6 @@ export const NotesProvider: React.FC<{children: React.ReactNode}>=({
             folders: state.folders,
             loading: state.loading,
             error: state.error,
-            loadError: state.loadError,
             createNote,
             saveNoteText,
             deleteNote,
@@ -220,7 +196,7 @@ export const NotesProvider: React.FC<{children: React.ReactNode}>=({
             deleteFolder,
             reload,
         }),
-        [state.notes,state.folders,state.loading,state.error,state.loadError,
+        [state.notes,state.folders,state.loading,state.error,
          createNote,saveNoteText,deleteNote,moveNote,createFolder,renameFolder,
          moveFolder,deleteFolder,reload]
     );

@@ -9,14 +9,6 @@ import org.junit.Test
 class PinCryptoTest {
 
     @Test
-    fun `sha256 matches FIPS vector`() {
-        assertEquals(
-            "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
-            PinCrypto.sha256Hex("abc")
-        )
-    }
-
-    @Test
     fun `pbkdf2 matches standard vector`() {
         // PBKDF2-HMAC-SHA256(P="password", S="salt", c=1, dkLen=32);
         // "salt" в hex = 73616c74. Тот же примитив вызывает десктопный
@@ -54,15 +46,6 @@ class PinCryptoTest {
         val hash = PinCrypto.pbkdf2Hex("1234", PinCrypto.makeSaltHex(), PinCrypto.DEFAULT_ITERATIONS)
         assertEquals("32 байта = 64 hex-символа", 64, hash.length)
         assertTrue(hash.all { it in '0'..'9' || it in 'a'..'f' })
-    }
-
-    @Test
-    fun `legacy sha256 never equals pbkdf2`() {
-        val salt = PinCrypto.makeSaltHex()
-        assertNotEquals(
-            PinCrypto.sha256Hex("1234"),
-            PinCrypto.pbkdf2Hex("1234", salt, PinCrypto.DEFAULT_ITERATIONS)
-        )
     }
 
     @Test

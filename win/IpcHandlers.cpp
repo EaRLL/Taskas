@@ -356,82 +356,6 @@ namespace Ipc {
         Reply(err);
     }
 
-    // ---- локальные данные повреждены ----
-    // Пользователь должен видеть ошибку и постоянный баннер, а мутации —
-    // отклоняться (иначе добавленное теряется при выходе, т.к. запись
-    // заблокирована safe-save guard'ом).
-    static bool TasksDataBlocked(std::wstring& outMessage,
-        std::wstring& outBackup)
-    {
-        outMessage.clear();
-        outBackup.clear();
-        return SqlStore::TasksLoadFailed(outMessage, outBackup);
-    }
-    static bool NotesDataBlocked(std::wstring& outMessage,
-        std::wstring& outBackup)
-    {
-        outMessage.clear();
-        outBackup.clear();
-        return NotesStore_NotesLocalLoadFailed(outMessage, outBackup);
-    }
-
-    // Текст отказа в записи (единый для задач и заметок).
-    static std::wstring DataBlockedMessage(const std::wstring& backup) {
-        std::wstring text = L"Данные не загружены: файл повреждён, "
-            L"запись заблокирована";
-        if (!backup.empty())
-            text += L". Резервная копия сохранена (" + backup + L")";
-        text += L". Устраните причину и перезапустите приложение";
-        return text;
-    }
-
-    // Поля dataLoadError* для STATUS/SETTINGS (постоянный баннер в UI).
-    static void BuildDataLoadErrorJson(json& payload) {
-        std::wstring tMsg, tBackup, nMsg, nBackup;
-        const bool tasksBad = TasksDataBlocked(tMsg, tBackup);
-        const bool notesBad = NotesDataBlocked(nMsg, nBackup);
-        payload["dataLoadError"]["tasks"] = tasksBad;
-        payload["dataLoadError"]["notes"] = notesBad;
-        if (tasksBad) {
-            payload["dataLoadError"]["tasksMessage"] = W2U8(tMsg);
-            if (!tBackup.empty())
-                payload["dataLoadError"]["tasksBackupPath"] = W2U8(tBackup);
-        }
-        if (notesBad) {
-            payload["dataLoadError"]["notesMessage"] = W2U8(nMsg);
-            if (!nBackup.empty())
-                payload["dataLoadError"]["notesBackupPath"] = W2U8(nBackup);
-        }
-        std::wstring human;
-        if (tasksBad) human = tMsg;
-        if (notesBad) human = human.empty() ? nMsg : (human + L". " + nMsg);
-        if (!human.empty()) payload["dataLoadErrorText"] = W2U8(human);
-    }
-
-    // Отдельное сообщение UI после готовности WebView (и по запросу данных).
-    static void ReplyDataLoadErrorIfNeeded() {
-        std::wstring tMsg, tBackup, nMsg, nBackup;
-        const bool tasksBad = TasksDataBlocked(tMsg, tBackup);
-        const bool notesBad = NotesDataBlocked(nMsg, nBackup);
-        if (!tasksBad && !notesBad) return;
-
-        json payload = json::object();
-        if (tasksBad) {
-            payload["tasks"]["failed"] = true;
-            payload["tasks"]["message"] = W2U8(DataBlockedMessage(tBackup));
-            if (!tBackup.empty()) payload["tasks"]["backupPath"] = W2U8(tBackup);
-        }
-        if (notesBad) {
-            payload["notes"]["failed"] = true;
-            payload["notes"]["message"] = W2U8(DataBlockedMessage(nBackup));
-            if (!nBackup.empty()) payload["notes"]["backupPath"] = W2U8(nBackup);
-        }
-        json j;
-        j["type"] = "DATA_LOAD_ERROR";
-        j["payload"] = payload;
-        Reply(j);
-    }
-
     // ---- Theme colors ----
     static std::string HexColor(COLORREF c) {
         char buf[8];
@@ -505,8 +429,6 @@ namespace Ipc {
         json j;
         j["type"] = "SYNC_STATUS";
         BuildSyncStatusJson(j["payload"]);
-        // Постоянный баннер «данные не загружены».
-        BuildDataLoadErrorJson(j["payload"]);
         Reply(j);
     }
 
@@ -542,8 +464,6 @@ namespace Ipc {
         srv["url"] = W2U8(g_serverUrl);
         srv["login"] = W2U8(g_serverLogin);
         srv["password"] = W2U8(g_serverPassword);
-        // base_rev хранится в sync_state (SQLite) и принадлежит движку синка.
-        srv["lastRev"] = W2U8(ServerSync::GetBaseRev());
         s["server"] = srv;
 
         // Hot-reload тем: при каждом GET_SETTINGS перечитываем папку и
@@ -565,8 +485,6 @@ namespace Ipc {
 
         s["colors"] = ColorsJson();
         s["css"] = ThemeStore::CurrentCss();
-        // Флаг и текст ошибки загрузки локальных данных.
-        BuildDataLoadErrorJson(s);
         return s;
     }
 
@@ -575,8 +493,6 @@ namespace Ipc {
         j["type"] = "SETTINGS";
         j["payload"] = BuildSettingsJson();
         Reply(j);
-        // UI открывает настройки в т.ч. на старте — сообщаем отдельно.
-        ReplyDataLoadErrorIfNeeded();
     }
 
     // ---- Дополнительные CSS/JS для Markdown ----
@@ -759,14 +675,12 @@ namespace Ipc {
         if (NotesStore_LoadLocalRaw(local, ts, &deleted, &folders, &deletedFolders)) {
             g_notes = std::move(local);
             g_noteFolders = std::move(folders);
-            g_notesLastModified = ts;
             g_deletedNotes = std::move(deleted);
             g_deletedNoteFolders = std::move(deletedFolders);
         }
         else {
             g_notes.clear();
             g_noteFolders.clear();
-            g_notesLastModified.clear();
             g_deletedNotes.clear();
             g_deletedNoteFolders.clear();
         }
@@ -775,11 +689,8 @@ namespace Ipc {
     // Снимок заметок (тексты, папки и надгробия) в SQLite.
     // Возвращает результат записи (нужен для NOTE_SAVE_RESULT).
     static bool SaveNotesToDisk() {
-        std::wstring now = NotesStore_MakeId();
-        bool ok = NotesStore_SaveLocalRaw(g_notes, g_noteFolders,
-            g_deletedNotes, g_deletedNoteFolders, now);
-        if (ok) g_notesLastModified = now;
-        return ok;
+        return NotesStore_SaveLocalRaw(g_notes, g_noteFolders,
+            g_deletedNotes, g_deletedNoteFolders, NotesStore_MakeId());
     }
 
     static void ReplyNoteText(const std::wstring& id, const std::wstring& text,
@@ -861,10 +772,7 @@ namespace Ipc {
     }
 
     static std::wstring NotesSaveErrorText() {
-        return NotesStore_LocalSafeToSave()
-            ? L"Не удалось сохранить заметки в локальное хранилище"
-            : L"Локальное хранилище повреждено — запись заблокирована "
-              L"(копия файла сохранена рядом)";
+        return L"Не удалось сохранить заметки в локальное хранилище";
     }
 
     static void RequestNotesSyncAfterMutation(bool notesChanged) {
@@ -1164,23 +1072,11 @@ namespace Ipc {
         }
         if (type == "GET_TASKS") {
             ReplyTasks("TASKS");
-            // После готовности UI сообщаем о повреждённых данных.
-            ReplyDataLoadErrorIfNeeded();
             return;
         }
         if (type == "SAVE_TASK") {
             if (!j.contains("payload") || !j["payload"].contains("task")) {
                 ReplyError("SAVE_TASK: missing payload.task"); return;
-            }
-            // Повреждён tasks_local.json → запись заблокирована
-            // (иначе задача молча потеряется при выходе).
-            {
-                std::wstring blockedMsg, blockedBackup;
-                if (TasksDataBlocked(blockedMsg, blockedBackup)) {
-                    ReplyError(W2U8(DataBlockedMessage(blockedBackup)), "task_save");
-                    NotifyTasksChanged();
-                    return;
-                }
             }
             Task incoming;
             if (!JsonToTask(j["payload"]["task"], incoming)) {
@@ -1215,15 +1111,6 @@ namespace Ipc {
         if (type == "DELETE_TASK") {
             if (!j.contains("payload") || !j["payload"].contains("id")) {
                 ReplyError("DELETE_TASK: missing payload.id"); return;
-            }
-            // Запись задач заблокирована при повреждённом файле.
-            {
-                std::wstring blockedMsg, blockedBackup;
-                if (TasksDataBlocked(blockedMsg, blockedBackup)) {
-                    ReplyError(W2U8(DataBlockedMessage(blockedBackup)), "task_delete");
-                    NotifyTasksChanged();
-                    return;
-                }
             }
             std::wstring id = U82W(j["payload"].value("id", std::string{}));
             if (id.empty()) { ReplyError("DELETE_TASK: empty id"); return; }
@@ -1277,9 +1164,8 @@ namespace Ipc {
                     g_markdownJsEnabled = md["JsEnabled"].get<bool>();
             }
             // Сервер Taskas: поля принимаем только если они пришли, иначе
-            // сохраняем текущие значения. lastRev — собственность движка
-            // синхронизации (sync_state): UI присылает снимок, который мог
-            // устареть, поэтому из настроек его не применяем.
+            // сохраняем текущие значения. base_rev сервера UI не присылает —
+            // им владеет движок синхронизации (sync_state).
             if (p.contains("server") && p["server"].is_object()) {
                 const auto& srv = p["server"];
                 if (srv.contains("url"))
@@ -1368,22 +1254,8 @@ namespace Ipc {
             if (!NotesStore_IsValidId(id)) {
                 ReplyError("OPEN_NOTE_WINDOW: invalid id", "note_window", id); return;
             }
-            // Если заметки нет в памяти из-за повреждённого
-            // notes_local.json, окно всё равно открывается — но в read-only
-            // режиме и с причиной (данные передаёт NativeNoteWindow_Open).
-            {
-                bool inMemory = false;
-                for (const auto& n : g_notes) {
-                    if (n.id == id) { inMemory = true; break; }
-                }
-                std::wstring loadMsg, loadBackup;
-                if (!inMemory &&
-                    NotesStore_NotesLocalLoadFailed(loadMsg, loadBackup)) {
-                    OutputDebugStringW((L"[Ipc] OPEN_NOTE_WINDOW: заметки нет в "
-                        L"памяти (notes_local.json повреждён), окно откроется "
-                        L"read-only, backup=" + loadBackup + L"\n").c_str());
-                }
-            }
+            // Окно заметки открывается и для отсутствующей в памяти заметки:
+            // заголовок берётся из списка, текст приходит из SQLite.
             NativeNoteWindow_Open(g_hMainWnd, id, title);
             return;
         }
@@ -1409,21 +1281,9 @@ namespace Ipc {
                 ReplyNoteSaveResult(id, false, false, L"Некорректный id заметки");
                 return;
             }
-            // notes_local.json повреждён → запись заблокирована.
-            // Окно заметки ждёт NOTE_SAVE_RESULT — отвечаем ok:false с текстом.
-            {
-                std::wstring blockedMsg, blockedBackup;
-                if (NotesDataBlocked(blockedMsg, blockedBackup)) {
-                    const std::wstring blockedText =
-                        DataBlockedMessage(blockedBackup);
-                    ReplyError(W2U8(blockedText), "note_save", id);
-                    ReplyNoteSaveResult(id, false, false, blockedText);
-                    return;
-                }
-            }
             // Defense-in-depth: сохранение БЕЗ реального изменения текста
             // (и заголовка) не должно двигать modified/updated_at/rev, писать
-            // notes_local.json и запускать синхронизацию. UI такие SAVE
+            // в SQLite и запускать синхронизацию. UI такие SAVE
             // не отправляет, но старые версии UI, гонки и сторонние вызовы IPC
             // могли это делать — режем на уровне C++.
             {
@@ -1480,10 +1340,7 @@ namespace Ipc {
             // состояния «Сохранение...» (латентный разрыв контракта). Здесь
             // unchanged=false: текст/заголовок реально изменились.
             ReplyNoteSaveResult(id, saved, cloudPending,
-                saved ? L"" : (NotesStore_LocalSafeToSave()
-                    ? L"Не удалось сохранить заметку"
-                    : L"Локальное хранилище повреждено — запись заблокирована "
-                      L"(копия файла сохранена рядом)"),
+                saved ? L"" : L"Не удалось сохранить заметку",
                 false, newMod);
             ReplyNotes("NOTES_UPDATED");
             return;
@@ -1491,14 +1348,6 @@ namespace Ipc {
         if (type == "CREATE_NOTE") {
             if (!j.contains("payload") || !j["payload"].contains("title")) {
                 ReplyError("CREATE_NOTE: missing payload.title", "create_note"); return;
-            }
-            // Повреждён notes_local.json → создание заблокировано.
-            {
-                std::wstring blockedMsg, blockedBackup;
-                if (NotesDataBlocked(blockedMsg, blockedBackup)) {
-                    ReplyError(W2U8(DataBlockedMessage(blockedBackup)), "create_note");
-                    return;
-                }
             }
             std::wstring title = U82W(j["payload"].value("title", std::string{}));
             if (title.empty()) { ReplyError("CREATE_NOTE: empty title", "create_note"); return; }
@@ -1526,14 +1375,6 @@ namespace Ipc {
             if (id.empty()) { ReplyError("DELETE_NOTE: empty id", "note_delete"); return; }
             if (!NotesStore_IsValidId(id)) {
                 ReplyError("DELETE_NOTE: invalid id", "note_delete", id); return;
-            }
-            // Повреждён notes_local.json → удаление заблокировано.
-            {
-                std::wstring blockedMsg, blockedBackup;
-                if (NotesDataBlocked(blockedMsg, blockedBackup)) {
-                    ReplyError(W2U8(DataBlockedMessage(blockedBackup)), "note_delete", id);
-                    return;
-                }
             }
             // Удаление через надгробие: заметка пропадает из списка, а факт
             // удаления уезжает на другие устройства и не «воскресает».
@@ -1587,11 +1428,6 @@ namespace Ipc {
             if (name.size() > 64) { ReplyError("CREATE_FOLDER: name too long", "folder_create"); return; }
             if (!parentId.empty() && !FindNoteFolder(parentId)) {
                 ReplyError("CREATE_FOLDER: parent not found", "folder_create"); return;
-            }
-            std::wstring blockedMsg, blockedBackup;
-            if (NotesDataBlocked(blockedMsg, blockedBackup)) {
-                ReplyError(W2U8(DataBlockedMessage(blockedBackup)), "folder_create");
-                return;
             }
             NoteFolder f;
             f.id = MakeUniqueFolderId();
@@ -1675,11 +1511,6 @@ namespace Ipc {
             }
             if (mode != L"delete_notes" && mode != L"move_up") {
                 ReplyError("DELETE_FOLDER: invalid mode", "folder_delete", id);
-                return;
-            }
-            std::wstring blockedMsg, blockedBackup;
-            if (NotesDataBlocked(blockedMsg, blockedBackup)) {
-                ReplyError(W2U8(DataBlockedMessage(blockedBackup)), "folder_delete", id);
                 return;
             }
             const std::wstring parentId = f->parentId;

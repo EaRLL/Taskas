@@ -1,7 +1,6 @@
 // AppSettings.cpp — сохранение/загрузка настроек + пути приложения.
 //
-// Настройки живут в SQLite (таблица settings ключ/значение). JSON-файл
-// config\settings.json читается только один раз при миграции (SqlStore).
+// Настройки живут в SQLite (таблица settings ключ/значение).
 #define NOMINMAX
 #include <windows.h>
 #include <shlobj.h>
@@ -22,11 +21,9 @@ bool         g_hideCompleted = false;
 std::wstring g_pinHash;
 // Тестовый выключатель PIN-диалога (settings.system.pinOn = false).
 bool         g_pinOn = true;
-// Соль и итерации PBKDF2 для PIN. Пустая соль = старый SHA-256 формат
-// (апгрейдится при первом успешном входе, см. PinDialog.cpp).
+// Соль и итерации PBKDF2 для PIN.
 std::wstring g_pinSalt;
 int          g_pinIterations = 100000;
-std::wstring g_lanRemoteIp;
 std::wstring g_markdownCssFiles;
 std::wstring g_markdownJsFiles;
 bool         g_markdownJsEnabled = false;
@@ -122,23 +119,6 @@ namespace AppPaths {
         return d;
     }
 
-    std::wstring DataFile(const wchar_t* fileName) {
-        std::wstring p = DataDir();
-        if (p.empty()) return fileName;
-        if (p.back() != L'\\') p += L'\\';
-        p += fileName;
-        return p;
-    }
-
-    std::wstring SettingsPath() {
-        // Путь прежних версий — только для разовой миграции. Папку config
-        // не создаём: файл читается, только если существовал до перехода на SQLite.
-        std::wstring p = DataDir();
-        if (!p.empty() && p.back() != L'\\') p += L'\\';
-        p += L"config\\settings.json";
-        return p;
-    }
-
 } // namespace AppPaths
 
 // =============================================================
@@ -146,41 +126,6 @@ namespace AppPaths {
 // =============================================================
 // ---- Мьютекс на запись ----
 static std::mutex g_settingsSaveMutex;
-
-// Можно ли писать настройки.
-// false — settings.json существовал, но при миграции не разобран: запись
-// дефолтов уничтожила бы pinHash/pinSalt/pinOn и креды сервера.
-// true — настройки прочитаны успешно ИЛИ settings.json ещё нет.
-static std::atomic<bool> g_settingsSafeToSave{ false };
-
-bool AppSettings_SafeToSave() { return g_settingsSafeToSave.load(); }
-
-// Общий помощник: копия файла рядом с меткой времени.
-// Используется при миграции повреждённых tasks_local.json / notes_local.json
-// / settings.json.
-bool AppPaths::BackupFileWithDate(const std::wstring& path,
-    std::wstring* outBackupName) {
-    if (outBackupName) outBackupName->clear();
-    if (path.empty()) return false;
-    SYSTEMTIME st{};
-    GetLocalTime(&st);
-    wchar_t suffix[64] = {};
-    swprintf_s(suffix, L".bad-%04d%02d%02d-%02d%02d%02d",
-        st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond);
-    std::wstring dest = path + suffix;
-    if (CopyFileW(path.c_str(), dest.c_str(), FALSE)) {
-        OutputDebugStringW((L"[Backup] копия сохранена: " + dest + L"\n").c_str());
-        if (outBackupName) {
-            // Для UI достаточно имени файла рядом с данными (без полного пути).
-            const size_t slash = dest.find_last_of(L"\\/");
-            *outBackupName = (slash == std::wstring::npos)
-                ? dest : dest.substr(slash + 1);
-        }
-        return true;
-    }
-    OutputDebugStringW((L"[Backup] не удалось скопировать " + path + L"\n").c_str());
-    return false;
-}
 
 // =============================================================
 // Чтение/запись ключей в SQLite
@@ -230,28 +175,19 @@ bool AppSettings_Load() {
     OutputDebugStringW(L"[AppSettings] Load: SQLite settings\n");
 
     if (!SqlStore::IsReady()) {
-        OutputDebugStringW(L"[AppSettings] Load: БД недоступна — запись запрещена\n");
-        g_settingsSafeToSave = false;
+        OutputDebugStringW(L"[AppSettings] Load: БД недоступна — настройки не прочитаны\n");
         return false;
     }
-    // settings.json при миграции не разобран — писать настройки нельзя.
-    g_settingsSafeToSave = SqlStore::SettingsWritable();
-    if (!g_settingsSafeToSave) {
-        OutputDebugStringW(L"[AppSettings] Load: settings.json повреждён — "
-            L"запись настроек запрещена\n");
-    }
 
-    // Тестовый выключатель PIN: system.pinOn (совместимость — корневой pinOn).
+    // Тестовый выключатель PIN: system.pinOn.
     {
         std::wstring v;
         if (SqlStore::SettingsGet(L"system.pinOn", v)) g_pinOn = ParseBoolText(v, true);
-        else if (SqlStore::SettingsGet(L"pinOn", v)) g_pinOn = ParseBoolText(v, true);
         else g_pinOn = true;
     }
 
     g_autoSaveMinutes = GetInt(L"system.autoSaveMinutes", 10);
     g_hideCompleted = GetBool(L"system.hideCompleted", false);
-    g_lanRemoteIp = GetStr(L"system.lanRemoteIp", L"");
     g_saveOnExit = GetBool(L"system.saveOnExit", true);
     g_pinHash = GetStr(L"system.pinHash", L"");
     g_pinSalt = GetStr(L"system.pinSalt", L"");
@@ -285,17 +221,11 @@ bool AppSettings_Load() {
 bool AppSettings_Save() {
     std::lock_guard<std::mutex> lk(g_settingsSaveMutex);
 
-    // Не затираем настройки, если settings.json при миграции не разобран.
-    if (!g_settingsSafeToSave.load()) {
-        OutputDebugStringW(L"[AppSettings] Save: пропущено (настройки не загружены)\n");
-        return false;
-    }
     if (!SqlStore::IsReady()) return false;
 
     std::vector<std::pair<std::wstring, std::wstring>> kv;
     kv.emplace_back(L"system.autoSaveMinutes", IntToW(g_autoSaveMinutes));
     kv.emplace_back(L"system.hideCompleted", BoolToW(g_hideCompleted));
-    kv.emplace_back(L"system.lanRemoteIp", g_lanRemoteIp);
     // Тестовый выключатель PIN-диалога: "system.pinOn" = false отключает
     // запрос PIN при старте (для автотестов). В UI не отображается.
     kv.emplace_back(L"system.pinOn", BoolToW(g_pinOn));

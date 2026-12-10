@@ -1,6 +1,7 @@
 // TaskSearchBar.tsx — поиск и кнопка добавления.
 import React from 'react';
 import {useTasks} from '../store/tasks';
+import {t} from '../i18n';
 import './task-search.css';
 
 interface Props {
@@ -16,15 +17,15 @@ const TaskSearchBar: React.FC<Props>=({onAdd,disabled}) => {
             <button
                 className="task-search-add"
                 onClick={onAdd} disabled={disabled}
-                title="Добавить задачу"
+                title={t('lng_add_task')}
             >
-                + Добавить
+                {t('lng_add_2')}
             </button>
             <input
                 className="task-search-input"
                 type="search"
-                placeholder="Поиск ..."
-                aria-label="Поиск задач"
+                placeholder={t('lng_search')}
+                aria-label={t('lng_search_tasks')}
                 autoComplete="off"
                 spellCheck={false}
                 value={searchQuery}
@@ -34,8 +35,8 @@ const TaskSearchBar: React.FC<Props>=({onAdd,disabled}) => {
                 <button
                     className="task-search-clear"
                     onClick={() => setSearchQuery('')}
-                    title="Сбросить поиск"
-                    aria-label="Сбросить поиск"
+                    title={t('lng_clear_search')}
+                    aria-label={t('lng_clear_search')}
                 >
                     ×
                 </button>

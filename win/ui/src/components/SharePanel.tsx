@@ -4,6 +4,7 @@ import {useShare} from '../store/share';
 import {isCOPY_QR_IMAGE_RESULT,isSETTINGS} from '../ipc/types';
 import {onMessage,sendMessage} from '../ipc';
 import Modal from './dialogs/Modal';
+import {t} from '../i18n';
 import './share.css';
 
 // Во ВСЕХ режимах «Обмен» использует один короткий код — 4 цифры
@@ -21,25 +22,23 @@ function isShortCode(value: string|undefined|null): boolean {
 function fileErrorText(error: string|undefined, errorCode: string|undefined): string {
     switch(errorCode) {
         case 'codes_exhausted':
-            return 'Закончились свободные 4-значные коды на сервере Taskas. '
-                +'Удалите ненужные файлы, чтобы освободить код.';
+            return t('lng_free_4_digit_codes_taskas_server_run_out');
         case 'storage_busy':
-            return 'Хранилище сервера Taskas временно занято — повторите попытку позже.';
+            return t('lng_taskas_server_storage_temporarily_busy_try_later');
         case 'quota_exceeded':
-            return 'Превышен лимит хранилища на сервере Taskas — удалите ненужные файлы.';
+            return t('lng_storage_limit_taskas_server_exceeded_delete_unneeded_files');
         case 'file_too_large':
         case 'payload_too_large':
-            return 'Файл превышает допустимый размер для сервера Taskas.';
+            return t('lng_file_exceeds_allowed_size_taskas_server');
         case 'file_not_found':
-            return 'Файл с таким кодом не найден на сервере Taskas '
-                +'(возможно, удалён или код неверный).';
+            return t('lng_no_file_code_found_taskas_server_may_deleted_2');
         case 'file_missing':
-            return 'Содержимое файла потеряно на сервере Taskas — загрузите файл заново.';
+            return t('lng_file_contents_lost_taskas_server_upload_file');
         case 'hash_mismatch':
         case 'size_mismatch':
-            return 'Файл изменился во время загрузки на сервер Taskas — повторите загрузку.';
+            return t('lng_file_changed_uploading_taskas_server_retry_upload');
         default:
-            return error&&error.trim()!==''? error:'Неизвестная ошибка «Обмена».';
+            return error&&error.trim()!==''? error:t('lng_unknown_share_error');
     }
 }
 
@@ -54,26 +53,24 @@ interface ShareTexts {
     downloadTitle: string;
 }
 
-const SHARE_TEXTS: Record<ShareMode,ShareTexts>={
-    server: {
-        uploadTitle: 'Загрузить файл на сервер Taskas',
-        downloadTitle: 'Скачать файл с сервера Taskas по коду',
-    },
-    offline: {
-        uploadTitle: 'Загрузить файл',
-        downloadTitle: 'Скачать файл по коду',
-    },
-    unknown: {
-        uploadTitle: 'Загрузить файл',
-        downloadTitle: 'Скачать файл по коду',
-    },
-};
+function shareTexts(mode: ShareMode): ShareTexts {
+    if(mode==='server') {
+        return {
+            uploadTitle: t('lng_upload_file_taskas_server'),
+            downloadTitle: t('lng_download_file_taskas_server_code'),
+        };
+    }
+    return {
+        uploadTitle: t('lng_upload_file'),
+        downloadTitle: t('lng_download_file_code'),
+    };
+}
 
 function formatBytes(n: number): string {
     if(!Number.isFinite(n)||n<0) return '?';
-    if(n<1024) return `${n} Б`;
-    if(n<1024*1024) return `${(n/1024).toFixed(1)} КБ`;
-    return `${(n/1024/1024).toFixed(2)} МБ`;
+    if(n<1024) return t('lng_b',{value:n});
+    if(n<1024*1024) return t('lng_kb',{value:(n/1024).toFixed(1)});
+    return t('lng_mb',{value:(n/1024/1024).toFixed(2)});
 }
 
 const SharePanel: React.FC=() => {
@@ -112,7 +109,7 @@ const SharePanel: React.FC=() => {
     const mode: ShareMode=
         syncMode===2? 'server':
         syncMode===0? 'offline':'unknown';
-    const texts=SHARE_TEXTS[mode];
+    const texts=shareTexts(mode);
 
     // Оффлайн: «Обмен» полностью заблокирован — и в UI, и в C++.
     const exchangeBlocked=mode==='offline';
@@ -173,7 +170,7 @@ const SharePanel: React.FC=() => {
         }
     };
 
-    const disabledReason=exchangeBlocked? 'Обмен недоступен в оффлайн-режиме':undefined;
+    const disabledReason=exchangeBlocked? t('lng_share_unavailable_offline_mode'):undefined;
 
     return (
         <>
@@ -181,9 +178,7 @@ const SharePanel: React.FC=() => {
             {mode==='offline'&&(
                 <div className="share-warning" role="note">
                     <div>
-                        <b>Обмен недоступен в оффлайн-режиме.</b> Файлы можно передавать
-                        только через сервер Taskas — переключите режим
-                        синхронизации в настройках (вкладка «Общие»).
+                        <b>{t('lng_share_unavailable_offline_mode_2')}</b> {t('lng_files_transferred_through_taskas_server_switch_sync_mode')}
                     </div>
                 </div>
             )}
@@ -191,13 +186,13 @@ const SharePanel: React.FC=() => {
             <div className="share-section">
                 <h2 className="share-section-title">{texts.uploadTitle}</h2>
                 <div className="share-section-subtitle">
-                    Передавайте файлы безопасно и быстро
+                    {t('lng_transfer_files_safely_quickly')}
                 </div>
                 <div
                     className={`share-dropzone${picked&&picked.ok? ' has-file':''}`}
                     role="button"
                     tabIndex={exchangeBlocked||busy? -1:0}
-                    title={disabledReason??'Выбрать файл'}
+                    title={disabledReason??t('lng_choose_file')}
                     aria-disabled={exchangeBlocked||busy}
                     onClick={handlePick}
                     onKeyDown={(e) => {
@@ -225,10 +220,10 @@ const SharePanel: React.FC=() => {
                         </svg>
                     </div>
                     <div className="share-dropzone-title">
-                        {picked&&picked.ok? picked.name:'Перетащите файл сюда'}
+                        {picked&&picked.ok? picked.name:t('lng_drag_file')}
                     </div>
                     <div className="share-dropzone-hint">
-                        {picked&&picked.ok? 'Нажмите, чтобы выбрать другой файл':'или выберите файл на компьютере'}
+                        {picked&&picked.ok? t('lng_click_choose_another_file'):t('lng_choose_file_computer')}
                     </div>
                 </div>
 
@@ -239,7 +234,7 @@ const SharePanel: React.FC=() => {
                         disabled={!picked||!picked.ok||busy||exchangeBlocked}
                         title={disabledReason}
                     >
-                        + Загрузить
+                        {t('lng_upload_2')}
                     </button>
                 </div>
 
@@ -248,7 +243,7 @@ const SharePanel: React.FC=() => {
                         <div
                             className="share-progress"
                             role="progressbar"
-                            aria-label="Загрузка файла"
+                            aria-label={t('lng_file_upload')}
                             aria-valuemin={0}
                             aria-valuemax={100}
                             aria-valuenow={progressPct}
@@ -256,24 +251,24 @@ const SharePanel: React.FC=() => {
                             <div className="share-progress-fill" style={{width: `${progressPct}%`}} />
                         </div>
                         <div className="share-progress-text" aria-live="polite">
-                            {progress? `${progressPct}% (${formatBytes(progress.done)} / ${formatBytes(progress.total)})` : 'Подготовка...'}
+                            {progress
+                                ? t('lng_percent_done_total',{percent:progressPct,done:formatBytes(progress.done),total:formatBytes(progress.total)})
+                                : t('lng_preparing')}
                         </div>
                         <div className="share-row" style={{marginTop: 8}}>
-                            <button className="share-btn" onClick={cancel} disabled={cancelling}>Отменить</button>
+                            <button className="share-btn" onClick={cancel} disabled={cancelling}>{t('lng_cancel_2')}</button>
                         </div>
                     </>
                 )}
 
                 {cancelled&&(
-                    <div className="share-info" role="status">Отменено</div>
+                    <div className="share-info" role="status">{t('lng_cancelled')}</div>
                 )}
 
                 {uploadCodeMissing&&(
                     <div className="share-warning" role="alert">
                         <div>
-                            <b>Сервер не вернул 4-значный код.</b> Файл загружен, но
-                            передать его по коду сейчас нельзя — обновите сервер Taskas
-                            (нужна поддержка коротких кодов) и повторите загрузку.
+                            <b>{t('lng_server_return_4_digit_code')}</b> {t('lng_file_uploaded_but_cannot_shared_code_right_update')}
                         </div>
                         {uploadResult&&uploadResult.error&&(
                             <div>{uploadResult.error}</div>
@@ -282,7 +277,7 @@ const SharePanel: React.FC=() => {
                 )}
                 {uploadResult&&!uploadResult.ok&&(
                     <div className="share-error" role="alert">
-                        Ошибка загрузки: {fileErrorText(uploadResult.error,uploadResult.errorCode)}
+                        {t('lng_upload_error')}{fileErrorText(uploadResult.error,uploadResult.errorCode)}
                     </div>
                 )}
             </div>
@@ -290,7 +285,7 @@ const SharePanel: React.FC=() => {
             <div className="share-section">
                 <h2 className="share-section-title">{texts.downloadTitle}</h2>
                 <div className="share-section-subtitle">
-                    Файл доступен по 4-значному коду
+                    {t('lng_file_available_4_digit_code')}
                 </div>
                 <div className="share-code-boxes" aria-invalid={codeInvalid||undefined}>
                     {Array.from({length: CODE_LENGTH},(_,i) => (
@@ -305,7 +300,7 @@ const SharePanel: React.FC=() => {
                             placeholder="0"
                             autoComplete="off"
                             spellCheck={false}
-                            aria-label={`Цифра ${i+1} из ${CODE_LENGTH}`}
+                            aria-label={t('lng_digit_of',{index:i+1,total:CODE_LENGTH})}
                             aria-invalid={codeInvalid||undefined}
                             value={downloadCode[i]??''}
                             onChange={(e) => setCodeAt(i,e.target.value)}
@@ -323,15 +318,15 @@ const SharePanel: React.FC=() => {
                         disabled={!downloadEnabled}
                         title={disabledReason}
                     >
-                        Скачать
+                        {t('lng_download')}
                     </button>
                 </div>
                 <div className="share-hint" id="taskas-share-code-hint">
-                    Код можно запросить у отправителя
+                    {t('lng_ask_sender_code')}
                 </div>
                 {codeInvalid&&(
                     <div className="share-error" role="alert">
-                        Введите 4-значный код
+                        {t('lng_enter_4_digit_code')}
                     </div>
                 )}
 
@@ -340,7 +335,7 @@ const SharePanel: React.FC=() => {
                         <div
                             className="share-progress"
                             role="progressbar"
-                            aria-label="Скачивание файла"
+                            aria-label={t('lng_file_download')}
                             aria-valuemin={0}
                             aria-valuemax={100}
                             aria-valuenow={progressPct}
@@ -348,10 +343,12 @@ const SharePanel: React.FC=() => {
                             <div className="share-progress-fill" style={{width: `${progressPct}%`}} />
                         </div>
                         <div className="share-progress-text" aria-live="polite">
-                            {progress? `${progressPct}% (${formatBytes(progress.done)} / ${formatBytes(progress.total)})` : 'Подготовка...'}
+                            {progress
+                                ? t('lng_percent_done_total',{percent:progressPct,done:formatBytes(progress.done),total:formatBytes(progress.total)})
+                                : t('lng_preparing')}
                         </div>
                         <div className="share-row" style={{marginTop: 8}}>
-                            <button className="share-btn" onClick={cancel} disabled={cancelling}>Отменить</button>
+                            <button className="share-btn" onClick={cancel} disabled={cancelling}>{t('lng_cancel_2')}</button>
                         </div>
                     </>
                 )}
@@ -359,23 +356,21 @@ const SharePanel: React.FC=() => {
                 {downloadResult&&downloadResult.ok&&(
                     <div className="share-success" role="status">
                         {downloadResult.canceled? (
-                            <div>Отменено</div>
+                            <div>{t('lng_cancelled')}</div>
                         ):(
                             <>
-                                <div>{downloadResult.savedPath? `Сохранено: ${downloadResult.savedPath}`:'Отменено'}</div>
+                                <div>{downloadResult.savedPath? t('lng_saved',{path:downloadResult.savedPath}):t('lng_cancelled')}</div>
                                 {downloadResult.checksumVerified===true&&(
-                                    <div className="share-checksum">Целостность подтверждена.</div>
+                                    <div className="share-checksum">{t('lng_integrity_confirmed')}</div>
                                 )}
                                 {downloadResult.checksumVerified===false&&(
                                     <div className="share-warning" role="alert">
-                                        Целостность не подтверждена: контрольная сумма не совпала.
-                                        Файл мог измениться — использовать его не рекомендуется.
+                                        {t('lng_integrity_confirmed_checksum_match_file_may_changed_using')}
                                     </div>
                                 )}
                                 {downloadResult.checksumVerified===undefined&&(
                                     <div className="share-hint">
-                                        Целостность не проверена (сервер/клиент не передал результат
-                                        сверки контрольной суммы).
+                                        {t('lng_integrity_verified_server_client_provide_checksum')}
                                     </div>
                                 )}
                             </>
@@ -384,16 +379,16 @@ const SharePanel: React.FC=() => {
                 )}
                 {downloadResult&&!downloadResult.ok&&(
                     <div className="share-error" role="alert">
-                        Ошибка скачивания: {fileErrorText(downloadResult.error,downloadResult.errorCode)}
+                        {t('lng_download_error')}{fileErrorText(downloadResult.error,downloadResult.errorCode)}
                         {downloadResult.savedPath&&(
                             <div className="share-hint">
                                 {downloadResult.checksumVerified===false
-                                    ? 'Контрольная сумма не совпала: файл сохранён как '
-                                    : 'Файл сохранён как '}
+                                    ? t('lng_checksum_mismatch_file_saved')
+                                    : t('lng_file_saved')}
                                 <code>{downloadResult.savedPath}</code>
                                 {downloadResult.checksumVerified===false
-                                    ? ' — использовать его не рекомендуется.'
-                                    : ', но операция завершилась ошибкой.'}
+                                    ? t('lng_using_recommended')
+                                    : t('lng_but_operation_ended_error')}
                             </div>
                         )}
                     </div>
@@ -403,13 +398,13 @@ const SharePanel: React.FC=() => {
             {error&&(
                 <div className="share-error" role="alert" style={{marginTop: 8}}>
                     {error}
-                    <button className="share-btn" style={{marginLeft: 8}} onClick={reset}>Сбросить</button>
+                    <button className="share-btn" style={{marginLeft: 8}} onClick={reset}>{t('lng_reset')}</button>
                 </div>
             )}
         </div>
         {showUploadSuccess&&uploadResult&&uploadResult.ok&&(
             <UploadSuccessModal
-                fileName={uploadResult.originalName||picked?.name||'Файл'}
+                fileName={uploadResult.originalName||picked?.name||t('lng_file')}
                 code={uploadResult.opId}
                 contentMd5={uploadResult.contentMd5}
                 onClose={dismissUploadModal}
@@ -565,34 +560,34 @@ const UploadSuccessModal: React.FC<UploadSuccessProps>=({fileName,code,contentMd
     };
 
     const copyHint=copyState==='copying'
-        ? 'Копирую QR-код…'
+        ? t('lng_copying_qr_code')
         : copyState==='ok'
-            ? 'QR-код скопирован в буфер обмена'
+            ? t('lng_qr_code_copied_clipboard')
             : copyState==='error'
-                ? 'Не удалось скопировать QR-код'
-                : 'Скопировать в буфер при нажатии на QR-код';
+                ? t('lng_failed_copy_qr_code')
+                : t('lng_copy_clipboard_qr_code_clicked');
 
     return (
         <Modal
             title={fileName}
             onClose={onClose}
             className="share-upload-modal"
-            footer={<button className="modal-btn primary" onClick={onClose}>Готово</button>}
+            footer={<button className="modal-btn primary" onClick={onClose}>{t('lng_done')}</button>}
         >
             <div className="share-upload-modal-body">
                 <button
                     type="button"
                     className="share-upload-qr-shell"
                     onClick={copyQrImage}
-                    title="Скопировать QR-код как картинку"
-                    aria-label="Скопировать QR-код в буфер обмена как картинку"
+                    title={t('lng_copy_qr_code_image')}
+                    aria-label={t('lng_copy_qr_code_clipboard_image')}
                 >
                     <canvas
                         ref={canvasRef}
                         className="share-upload-qr"
                         data-qr-payload={payload}
                         role="img"
-                        aria-label="QR-код для передачи файла"
+                        aria-label={t('lng_qr_code_file_sharing')}
                     />
                 </button>
                 <div
@@ -601,7 +596,7 @@ const UploadSuccessModal: React.FC<UploadSuccessProps>=({fileName,code,contentMd
                 >
                     {copyHint}
                 </div>
-                <div className="share-upload-code" aria-label={`Код передачи ${code}`}>
+                <div className="share-upload-code" aria-label={t('lng_share_code',{code})}>
                     {code.split('').map((digit,i) => <span key={i}>{digit}</span>)}
                 </div>
             </div>

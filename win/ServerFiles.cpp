@@ -17,6 +17,7 @@
 
 #define NOMINMAX
 #include "ServerFiles.h"
+#include "Lang.h"
 
 #include "AppSettings.h"
 #include "HttpFileName.h"
@@ -160,7 +161,8 @@ bool HashFileStreaming(const std::wstring& path, std::string& outSha256,
         FILE_SHARE_READ, nullptr, OPEN_EXISTING,
         FILE_ATTRIBUTE_NORMAL | FILE_FLAG_SEQUENTIAL_SCAN, nullptr);
     if (h == INVALID_HANDLE_VALUE) {
-        outError = L"Не удалось открыть файл: " + path;
+        outError = Lang_Format(Tr(L"lng_failed_open_file"),
+            {{L"path", path}});
         return false;
     }
 
@@ -168,7 +170,7 @@ bool HashFileStreaming(const std::wstring& path, std::string& outSha256,
     Hasher md5(BCRYPT_MD5_ALGORITHM);
     if (!sha.Ready() || !md5.Ready()) {
         CloseHandle(h);
-        outError = L"Не удалось инициализировать SHA-256/MD5 (CNG)";
+        outError = Tr(L"lng_failed_initialize_sha_256_md5_cng");
         return false;
     }
 
@@ -177,13 +179,14 @@ bool HashFileStreaming(const std::wstring& path, std::string& outSha256,
         DWORD read = 0;
         if (!ReadFile(h, buf.data(), (DWORD)buf.size(), &read, nullptr)) {
             CloseHandle(h);
-            outError = L"Ошибка чтения файла: " + path;
+            outError = Lang_Format(Tr(L"lng_file_read_error"),
+                {{L"path", path}});
             return false;
         }
         if (read == 0) break;
         if (!sha.Add(buf.data(), read) || !md5.Add(buf.data(), read)) {
             CloseHandle(h);
-            outError = L"Ошибка вычисления хеша файла";
+            outError = Tr(L"lng_failed_compute_file_hash");
             return false;
         }
     }
@@ -191,11 +194,11 @@ bool HashFileStreaming(const std::wstring& path, std::string& outSha256,
 
     std::string md5hex;
     if (!sha.FinishHex(outSha256) || !md5.FinishHex(md5hex)) {
-        outError = L"Ошибка вычисления хеша файла";
+        outError = Tr(L"lng_failed_compute_file_hash");
         return false;
     }
     if (outSha256.size() != 64) {
-        outError = L"Некорректная длина SHA-256";
+        outError = Tr(L"lng_invalid_sha_256_length");
         return false;
     }
     outMd5 = U82W(md5hex);
@@ -281,7 +284,7 @@ std::wstring ServerJsonError(const json& j) {
     ParseErrorJson(j, code, message);
     if (!message.empty()) return message;
     if (!code.empty()) return code;
-    return L"неизвестная ошибка";
+    return Tr(L"lng_unknown_error");
 }
 
 // Понятный русский текст ошибки файловой операции на сервере Taskas.
@@ -292,78 +295,76 @@ std::wstring ServerJsonError(const json& j) {
 // Единый маппинг серверных кодов — квоту не путаем с «слишком
 // большим файлом», codes_exhausted — «все коды заняты».
 std::wstring FileErrorText(const taskas_server::HttpResult& hr,
-    const wchar_t* operation, const std::string& errorBody)
+    const std::wstring& operation, const std::string& errorBody)
 {
     std::wstring code, message;
     ParseErrorBody(errorBody, code, message);
 
     // 0 — сетевая ошибка/таймаут: текст уже по-русски из ServerClient.
     if (hr.httpStatus == 0) {
-        return hr.error.empty() ? std::wstring(L"Сервер Taskas недоступен") : hr.error;
+        return hr.error.empty() ? std::wstring(Tr(L"lng_taskas_server_unavailable")) : hr.error;
     }
 
     // Серверные коды важнее HTTP-статуса (507 бывает и «квота», и «коды
     // кончились»; 400/409 — разные причины).
     if (code == L"file_not_found" || code == L"file_missing") {
-        return L"Файл с таким кодом не найден на сервере Taskas "
-            L"(возможно, удалён или код неверный)";
+        return Tr(L"lng_no_file_code_found_taskas_server_may_deleted");
     }
     if (code == L"codes_exhausted") {
-        return L"Все 4-значные коды заняты на сервере Taskas — повторите позже";
+        return Tr(L"lng_4_digit_codes_taken_taskas_server_try_later");
     }
     if (code == L"quota_exceeded") {
-        return L"Превышена квота хранилища на сервере Taskas";
+        return Tr(L"lng_storage_quota_exceeded_taskas_server");
     }
     if (code == L"payload_too_large" || code == L"file_too_large") {
-        return L"Файл больше лимита сервера Taskas";
+        return Tr(L"lng_file_exceeds_taskas_server_limit");
     }
     if (code == L"size_mismatch") {
-        return L"Размер файла не совпал с заявленным на сервере Taskas — "
-            L"повторите загрузку";
+        return Tr(L"lng_file_size_match_size_declared_taskas_server_retry");
     }
     if (code == L"hash_mismatch") {
-        return L"Контрольная сумма файла не совпала на сервере Taskas — "
-            L"повторите загрузку";
+        return Tr(L"lng_file_checksum_match_taskas_server_retry_upload");
     }
     if (code == L"offset_mismatch" || code == L"chunk_offset_mismatch" ||
         code == L"invalid_chunk") {
-        return L"Сервер Taskas отклонил часть файла (несовпадение смещения) — "
-            L"повторите загрузку";
+        return Tr(L"lng_taskas_server_rejected_part_file_offset_mismatch_retry");
     }
     if (code == L"upload_not_found" || code == L"upload_expired") {
-        return L"Сессия загрузки на сервере Taskas истекла — повторите загрузку";
+        return Tr(L"lng_upload_session_taskas_server_expired_retry_upload");
     }
     if (code == L"storage_busy") {
-        return L"Сервер Taskas занят обработкой файлов — повторите позже";
+        return Tr(L"lng_taskas_server_busy_processing_files_try_later");
     }
     if (code == L"bad_request") {
-        return L"Сервер Taskas отклонил запрос (400) — проверьте код файла";
+        return Tr(L"lng_taskas_server_rejected_request_400_check_file_code");
     }
     if (code == L"unauthorized" || code == L"auth_required") {
-        return L"Неверный логин или пароль сервера Taskas";
+        return Tr(L"lng_invalid_taskas_server_login_password");
     }
 
     switch (hr.httpStatus) {
     case 401:
-        return L"Неверный логин или пароль сервера Taskas";
+        return Tr(L"lng_invalid_taskas_server_login_password");
     case 403:
-        return L"Нет доступа к файлам на сервере Taskas";
+        return Tr(L"lng_no_access_files_taskas_server");
     case 404:
-        return L"На сервере Taskas не найден файловый эндпоинт — проверьте версию taskas_server";
+        return Tr(L"lng_file_endpoint_found_taskas_server_check_taskas_server");
     case 413:
-        return L"Файл больше лимита сервера Taskas";
+        return Tr(L"lng_file_exceeds_taskas_server_limit");
     case 507:
-        return L"Превышена квота хранилища на сервере Taskas";
+        return Tr(L"lng_storage_quota_exceeded_taskas_server");
     default:
         break;
     }
 
     if (!message.empty())
-        return std::wstring(L"Ошибка сервера Taskas (") + operation + L"): " + message;
+        return Lang_Format(Tr(L"lng_taskas_server_error"),
+            {{L"operation", operation}, {L"message", message}});
     if (!hr.error.empty())
-        return std::wstring(L"Ошибка сервера Taskas (") + operation + L"): " + hr.error;
-    return std::wstring(L"Ошибка сервера Taskas (") + operation + L"), HTTP " +
-        std::to_wstring(hr.httpStatus);
+        return Lang_Format(Tr(L"lng_taskas_server_error"),
+            {{L"operation", operation}, {L"message", hr.error}});
+    return Lang_Format(Tr(L"lng_taskas_server_error_http"),
+        {{L"operation", operation}, {L"status", std::to_wstring(hr.httpStatus)}});
 }
 
 // Санитайзинг имени файла, пришедшего с сервера (заголовки разбирает
@@ -496,8 +497,7 @@ bool VerifyFileSha256(const std::wstring& path, const std::wstring& etag,
         outVerified = true;
         return true;
     }
-    outError = L"Контрольная сумма не совпала — файл повреждён, "
-        L"повторите загрузку";
+    outError = Tr(L"lng_checksum_mismatch_file_corrupted_retry_upload");
     OutputDebugStringW((L"[ServerFiles] sha256 mismatch: actual=" + actual +
         L" etag=" + etag + L"\n").c_str());
     return false;
@@ -514,12 +514,12 @@ UploadResult UploadFile(const taskas_server::Config& cfg,
     r.remoteName = originalName;
 
     if (!IsConfigured(cfg)) {
-        r.error = L"Укажите адрес, логин и пароль сервера Taskas в настройках";
+        r.error = Tr(L"lng_enter_taskas_server_address_login_password_settings");
         return r;
     }
     if (cancelFlag && cancelFlag->load()) {
         r.canceled = true;
-        r.error = L"Загрузка отменена пользователем";
+        r.error = Tr(L"lng_upload_cancelled_user");
         return r;
     }
 
@@ -527,13 +527,14 @@ UploadResult UploadFile(const taskas_server::Config& cfg,
     HANDLE hSize = CreateFileW(localPath.c_str(), GENERIC_READ,
         FILE_SHARE_READ, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
     if (hSize == INVALID_HANDLE_VALUE) {
-        r.error = L"Не удалось открыть файл: " + localPath;
+        r.error = Lang_Format(Tr(L"lng_failed_open_file"),
+            {{L"path", localPath}});
         return r;
     }
     LARGE_INTEGER li{};
     if (!GetFileSizeEx(hSize, &li) || li.QuadPart < 0) {
         CloseHandle(hSize);
-        r.error = L"Не удалось определить размер файла";
+        r.error = Tr(L"lng_failed_determine_file_size");
         return r;
     }
     const uint64_t totalSize = (uint64_t)li.QuadPart;
@@ -560,19 +561,20 @@ UploadResult UploadFile(const taskas_server::Config& cfg,
     taskas_server::HttpResult hr;
     if (!taskas_server::Request(cfg, L"POST", L"/api/files_prepare.php",
         &prepareBody, L"application/json; charset=UTF-8", hr, 60000)) {
-        r.error = FileErrorText(hr, L"загрузка", hr.body);
+        r.error = FileErrorText(hr, Tr(L"lng_upload"), hr.body);
         return r;
     }
 
     json prepareResp;
     try { prepareResp = json::parse(hr.body); }
     catch (...) {
-        r.error = L"Сервер Taskas вернул некорректный ответ на files_prepare";
+        r.error = Tr(L"lng_taskas_server_returned_invalid_response_files_prepare");
         return r;
     }
     if (prepareResp.is_object() && prepareResp.contains("ok") &&
         prepareResp["ok"].is_boolean() && !prepareResp["ok"].get<bool>()) {
-        r.error = L"Сервер Taskas отклонил файл: " + ServerJsonError(prepareResp);
+        r.error = Lang_Format(Tr(L"lng_taskas_server_rejected_file"),
+            {{L"error", ServerJsonError(prepareResp)}});
         return r;
     }
 
@@ -584,8 +586,7 @@ UploadResult UploadFile(const taskas_server::Config& cfg,
         // Без кода работать нельзя (решение владельца: 32-hex ID не нужен).
         r.code = ReadCodeFromResponse(prepareResp);
         if (r.code.empty()) {
-            r.error = L"Сервер Taskas не выдал 4-значный код файла "
-                L"(dedup) — обновите taskas_server";
+            r.error = Tr(L"lng_taskas_server_return_4_digit_file_code_dedup");
             return r;
         }
         r.ok = true;
@@ -596,7 +597,7 @@ UploadResult UploadFile(const taskas_server::Config& cfg,
 
     const std::wstring uploadId = JsonString(prepareResp, "upload_id");
     if (uploadId.empty()) {
-        r.error = L"Сервер не выдал upload_id (files_prepare)";
+        r.error = Tr(L"lng_server_return_upload_id_files_prepare");
         return r;
     }
     // chunk_size может отсутствовать/быть странным — держим в разумных рамках.
@@ -605,7 +606,7 @@ UploadResult UploadFile(const taskas_server::Config& cfg,
     if (chunkSize > 16ull * 1024 * 1024) chunkSize = 16ull * 1024 * 1024;
     uint64_t offset = JsonU64(prepareResp, "next_offset", 0);
     if (offset > totalSize) {
-        r.error = L"Сервер вернул некорректный next_offset";
+        r.error = Tr(L"lng_server_returned_invalid_next_offset");
         return r;
     }
 
@@ -614,7 +615,8 @@ UploadResult UploadFile(const taskas_server::Config& cfg,
         FILE_SHARE_READ, nullptr, OPEN_EXISTING,
         FILE_ATTRIBUTE_NORMAL | FILE_FLAG_SEQUENTIAL_SCAN, nullptr);
     if (hFile == INVALID_HANDLE_VALUE) {
-        r.error = L"Не удалось открыть файл для чтения: " + localPath;
+        r.error = Lang_Format(Tr(L"lng_failed_open_file_reading"),
+            {{L"path", localPath}});
         return r;
     }
     if (offset > 0) {
@@ -622,7 +624,7 @@ UploadResult UploadFile(const taskas_server::Config& cfg,
         pos.QuadPart = (LONGLONG)offset;
         if (!SetFilePointerEx(hFile, pos, nullptr, FILE_BEGIN)) {
             CloseHandle(hFile);
-            r.error = L"Не удалось переместиться по файлу (докачка)";
+            r.error = Tr(L"lng_failed_seek_file_resume");
             return r;
         }
     }
@@ -632,7 +634,7 @@ UploadResult UploadFile(const taskas_server::Config& cfg,
         if (cancelFlag && cancelFlag->load()) {
             CloseHandle(hFile);
             r.canceled = true;
-            r.error = L"Загрузка отменена пользователем";
+            r.error = Tr(L"lng_upload_cancelled_user");
             return r;
         }
         const uint64_t remaining = totalSize - offset;
@@ -640,7 +642,7 @@ UploadResult UploadFile(const taskas_server::Config& cfg,
         DWORD read = 0;
         if (!ReadFile(hFile, buf.data(), want, &read, nullptr) || read == 0) {
             CloseHandle(hFile);
-            r.error = L"Ошибка чтения файла во время загрузки";
+            r.error = Tr(L"lng_file_read_error_upload");
             return r;
         }
 
@@ -652,7 +654,7 @@ UploadResult UploadFile(const taskas_server::Config& cfg,
         if (!taskas_server::Request(cfg, L"POST", chunkPath, &chunkBody,
             L"application/octet-stream", chunkHr, 180000)) {
             CloseHandle(hFile);
-            r.error = FileErrorText(chunkHr, L"загрузка", chunkHr.body);
+            r.error = FileErrorText(chunkHr, Tr(L"lng_upload"), chunkHr.body);
             return r;
         }
 
@@ -663,8 +665,8 @@ UploadResult UploadFile(const taskas_server::Config& cfg,
             if (chunkResp.is_object() && chunkResp.contains("ok") &&
                 chunkResp["ok"].is_boolean() && !chunkResp["ok"].get<bool>()) {
                 CloseHandle(hFile);
-                r.error = L"Сервер Taskas не принял часть файла: " +
-                    ServerJsonError(chunkResp);
+                r.error = Lang_Format(Tr(L"lng_taskas_server_accept_part_file"),
+                    {{L"error", ServerJsonError(chunkResp)}});
                 return r;
             }
             newOffset = JsonU64(chunkResp, "offset", newOffset);
@@ -674,16 +676,17 @@ UploadResult UploadFile(const taskas_server::Config& cfg,
         }
         if (newOffset != offset + read) {
             CloseHandle(hFile);
-            r.error = L"Сервер принял часть файла не полностью (offset " +
-                std::to_wstring(newOffset) + L", ожидалось " +
-                std::to_wstring(offset + read) + L")";
+            r.error = Lang_Format(
+                Tr(L"lng_server_accept_entire_file_part_offset_expected"),
+                {{L"actual", std::to_wstring(newOffset)},
+                 {L"expected", std::to_wstring(offset + read)}});
             return r;
         }
         offset = newOffset;
         if (progress && !progress(offset, totalSize)) {
             CloseHandle(hFile);
             r.canceled = true;
-            r.error = L"Загрузка отменена пользователем";
+            r.error = Tr(L"lng_upload_cancelled_user");
             return r;
         }
     }
@@ -696,19 +699,20 @@ UploadResult UploadFile(const taskas_server::Config& cfg,
     taskas_server::HttpResult commitHr;
     if (!taskas_server::Request(cfg, L"POST", L"/api/files_commit.php",
         &commitBody, L"application/json; charset=UTF-8", commitHr, 120000)) {
-        r.error = FileErrorText(commitHr, L"загрузка", commitHr.body);
+        r.error = FileErrorText(commitHr, Tr(L"lng_upload"), commitHr.body);
         return r;
     }
 
     json commitResp;
     try { commitResp = json::parse(commitHr.body); }
     catch (...) {
-        r.error = L"Сервер Taskas вернул некорректный ответ на files_commit";
+        r.error = Tr(L"lng_taskas_server_returned_invalid_response_files_commit");
         return r;
     }
     if (commitResp.is_object() && commitResp.contains("ok") &&
         commitResp["ok"].is_boolean() && !commitResp["ok"].get<bool>()) {
-        r.error = L"Сервер Taskas не принял файл: " + ServerJsonError(commitResp);
+        r.error = Lang_Format(Tr(L"lng_taskas_server_accept_file"),
+            {{L"error", ServerJsonError(commitResp)}});
         return r;
     }
     r.fileId = JsonString(commitResp, "file_id");
@@ -717,7 +721,7 @@ UploadResult UploadFile(const taskas_server::Config& cfg,
     // нельзя (32-hex ID не используется) — просим обновить taskas_server.
     r.code = ReadCodeFromResponse(commitResp);
     if (r.code.empty()) {
-        r.error = L"Сервер Taskas не выдал 4-значный код файла — обновите taskas_server";
+        r.error = Tr(L"lng_taskas_server_return_4_digit_file_code_update");
         return r;
     }
     r.ok = true;
@@ -734,18 +738,18 @@ DownloadResult DownloadById(const taskas_server::Config& cfg,
     // Файл адресуется ТОЛЬКО 4-значным кодом (32-hex ID не используется).
     const std::wstring key = NormalizeFileCode(code);
     if (key.empty()) {
-        r.error = L"Укажите 4-значный код файла (например, 0427)";
+        r.error = Tr(L"lng_enter_4_digit_file_code_example_0427");
         r.errorCode = L"bad_code";
         return r;
     }
     if (!IsConfigured(cfg)) {
-        r.error = L"Укажите адрес, логин и пароль сервера Taskas в настройках";
+        r.error = Tr(L"lng_enter_taskas_server_address_login_password_settings");
         r.errorCode = L"not_configured";
         return r;
     }
     if (cancelFlag && cancelFlag->load()) {
         r.canceled = true;
-        r.error = L"Скачивание отменено пользователем";
+        r.error = Tr(L"lng_download_cancelled_user");
         return r;
     }
 
@@ -758,7 +762,7 @@ DownloadResult DownloadById(const taskas_server::Config& cfg,
 
     const std::wstring requestPath = FilesGetPath(key);
     if (requestPath.empty()) {
-        r.error = L"Укажите 4-значный код файла (например, 0427)";
+        r.error = Tr(L"lng_enter_4_digit_file_code_example_0427");
         r.errorCode = L"bad_code";
         return r;
     }
@@ -767,12 +771,12 @@ DownloadResult DownloadById(const taskas_server::Config& cfg,
     // ДО скачивания. Если пользователь отменит диалог, GET не запускаем.
     taskas_server::HttpResult head;
     if (!taskas_server::Request(cfg, L"HEAD", requestPath, nullptr, L"", head)) {
-        r.error = head.error.empty() ? L"Сервер Taskas недоступен" : head.error;
+        r.error = head.error.empty() ? Tr(L"lng_taskas_server_unavailable") : head.error;
         r.errorCode = head.timedOut ? L"timeout" : L"network_error";
         return r;
     }
     if (!head.ok) {
-        r.error = FileErrorText(head, L"скачивание", head.body);
+        r.error = FileErrorText(head, Tr(L"lng_download_2"), head.body);
         std::wstring serverCode, serverMessage;
         if (ParseErrorBody(head.body, serverCode, serverMessage)) {
             r.errorCode = serverCode;
@@ -799,7 +803,7 @@ DownloadResult DownloadById(const taskas_server::Config& cfg,
     }
     if (cancelFlag && cancelFlag->load()) {
         r.canceled = true;
-        r.error = L"Скачивание отменено пользователем";
+        r.error = Tr(L"lng_download_cancelled_user");
         return r;
     }
 
@@ -811,12 +815,12 @@ DownloadResult DownloadById(const taskas_server::Config& cfg,
         DeleteFileW(partPath.c_str());
         if (cancelFlag && cancelFlag->load()) {
             r.canceled = true;
-            r.error = L"Скачивание отменено пользователем";
+            r.error = Tr(L"lng_download_cancelled_user");
             return r;
         }
-        if (downloadError == L"Отменено пользователем") {
+        if (downloadError == Tr(L"lng_cancelled_user")) {
             r.canceled = true;
-            r.error = L"Скачивание отменено пользователем";
+            r.error = Tr(L"lng_download_cancelled_user");
             return r;
         }
         // Понятный текст по HTTP-статусу и error.code из тела ответа:
@@ -832,7 +836,7 @@ DownloadResult DownloadById(const taskas_server::Config& cfg,
             taskas_server::HttpResult mapped;
             mapped.httpStatus = httpStatus;
             mapped.error = downloadError;
-            r.error = FileErrorText(mapped, L"скачивание", errorBody);
+            r.error = FileErrorText(mapped, Tr(L"lng_download_2"), errorBody);
             if (r.errorCode.empty()) {
                 r.errorCode = (httpStatus == 404)
                     ? std::wstring(L"endpoint_missing")
@@ -842,7 +846,7 @@ DownloadResult DownloadById(const taskas_server::Config& cfg,
         }
         if (r.errorCode.empty()) r.errorCode = L"network_error";
         r.error = downloadError.empty()
-            ? L"Сервер Taskas недоступен" : downloadError;
+            ? Tr(L"lng_taskas_server_unavailable") : downloadError;
         return r;
     }
 
@@ -864,8 +868,7 @@ DownloadResult DownloadById(const taskas_server::Config& cfg,
         if (!verified) {
             // ETag недоступен (сервер без ETag / не sha256) — не выдаём это
             // за проверенную целостность, но и файл не считаем битым.
-            r.checksumNote = L"Сервер не прислал ETag (sha256) — "
-                L"целостность файла не проверена";
+            r.checksumNote = Tr(L"lng_server_send_etag_sha256_file_integrity_verified");
         }
     }
 
@@ -878,7 +881,7 @@ DownloadResult DownloadById(const taskas_server::Config& cfg,
             std::filesystem::copy_options::overwrite_existing, ec);
         DeleteFileW(partPath.c_str());
         if (ec) {
-            r.error = L"Не удалось сохранить файл по выбранному пути";
+            r.error = Tr(L"lng_failed_save_file_selected_path");
             r.errorCode = L"save_failed";
             return r;
         }
@@ -890,8 +893,8 @@ DownloadResult DownloadById(const taskas_server::Config& cfg,
         std::filesystem::path(savePath), szEc);
     if (szEc || diskSize != receivedBytes) {
         r.savedPath = savePath;
-        r.error = L"Файл сохранён, но размер не совпал (получено " +
-            std::to_wstring((unsigned long long)receivedBytes) + L" Б)";
+        r.error = Lang_Format(Tr(L"lng_file_saved_but_size_match_b_received"),
+            {{L"bytes", std::to_wstring((unsigned long long)receivedBytes)}});
         r.errorCode = L"size_mismatch";
         return r;
     }

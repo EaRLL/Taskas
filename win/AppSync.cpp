@@ -9,6 +9,7 @@
 // Сеть (ServerSync::Pull/Push) выполняется в фоновом потоке.
 #define NOMINMAX
 #include "AppSync.h"
+#include "Lang.h"
 #include "AppSettings.h"
 #include "NotesStore.h"
 #include "SyncMode.h"
@@ -399,7 +400,7 @@ namespace {
             // Ждём дельту метаданных, а текст применим вместе с ней.
             if (d.note.title.empty() && d.hasText) {
                 OutputDebugStringW((L"[AppSync] note text delta without metadata: " +
-                    d.note.id + L" — пропущено\n").c_str());
+                    d.note.id + L" - skipped\n").c_str());
                 continue;
             }
             auto tomb = std::find_if(g_deletedNotes.begin(), g_deletedNotes.end(),
@@ -574,7 +575,7 @@ namespace {
             BroadcastNoteSynced(true, L"");
         }
         else {
-            OutputDebugStringW(L"[AppSync] NOTE_SYNCED отложен: есть неотправленные заметки\n");
+            OutputDebugStringW(L"[AppSync] NOTE_SYNCED deferred: unsent notes exist\n");
         }
     }
 
@@ -583,11 +584,11 @@ namespace {
         g_initialSyncPhase = false;
         g_unsentChanges = 0;
         App_SetSyncStage(SyncStage::Error,
-            err.empty() ? L"Не удалось синхронизироваться с сервером Taskas" : err);
+            err.empty() ? Tr(L"lng_failed_sync_taskas_server") : err);
         // Сообщаем окнам заметок, что синхронизация не удалась
         // (UI покажет «Сохранено локально (синхронизация не удалась)»).
         BroadcastNoteSynced(false,
-            err.empty() ? L"Не удалось синхронизироваться с сервером Taskas" : err);
+            err.empty() ? Tr(L"lng_failed_sync_taskas_server") : err);
     }
 
     // Если во время синка запросили ещё один — запускаем новый цикл.
@@ -615,7 +616,7 @@ void App_ServerSyncAsync() {
     }
     if (!ServerSync::IsConfigured()) {
         FinishServerCycleError(
-            L"Сервер Taskas: заполните адрес, логин и пароль в настройках");
+            Tr(L"lng_taskas_server_fill_address_login_password_settings"));
         return;
     }
     // Снимок base_rev (хранится в sync_state, читается ServerSync).
@@ -640,7 +641,7 @@ void App_ServerSyncAsync() {
                 ok = ServerSync::PullFrom(cfg, baseRev, pr);
             }
             catch (...) {
-                pr.error = L"Исключение при чтении данных с сервера";
+                pr.error = Tr(L"lng_exception_reading_data_server");
             }
 
             payload->ok = ok;
@@ -665,7 +666,7 @@ void App_ServerSyncAsync() {
             }).detach();
     }
     catch (...) {
-        FinishServerCycleError(L"Не удалось запустить поток синхронизации с сервером");
+        FinishServerCycleError(Tr(L"lng_failed_start_server_sync_thread"));
     }
 }
 
@@ -724,7 +725,7 @@ namespace {
                             notes, delNotes, folders, delFolders, rev, err, &outcome);
                     }
                     catch (...) {
-                        err = L"Исключение при отправке изменений на сервер";
+                        err = Tr(L"lng_exception_sending_changes_server");
                     }
 
                     payload->ok = ok;
@@ -760,7 +761,7 @@ namespace {
         }
         catch (...) {
             FinishServerCycleError(
-                L"Не удалось запустить поток отправки изменений");
+                Tr(L"lng_failed_start_change_upload_thread"));
         }
     }
 
@@ -769,19 +770,19 @@ namespace {
     std::wstring ServerConflictReasonText(const std::wstring& reason) {
         if (reason == L"limit_exceeded" || reason == L"note_too_large" ||
             reason == L"text_too_large" || reason == L"too_large") {
-            return L"превышен лимит размера";
+            return Tr(L"lng_size_limit_exceeded");
         }
-        if (reason == L"payload_too_large") return L"слишком большой пакет";
+        if (reason == L"payload_too_large") return Tr(L"lng_payload_too_large");
         if (reason == L"folder_has_children") {
-            return L"в папке есть вложенные подпапки";
+            return Tr(L"lng_folder_nested_subfolders");
         }
-        if (reason == L"folder_cycle") return L"недопустимая вложенность папок";
-        if (reason == L"invalid_id") return L"недопустимый идентификатор";
-        if (reason == L"quota_exceeded") return L"превышена квота хранилища";
+        if (reason == L"folder_cycle") return Tr(L"lng_invalid_folder_nesting");
+        if (reason == L"invalid_id") return Tr(L"lng_invalid_identifier");
+        if (reason == L"quota_exceeded") return Tr(L"lng_storage_quota_exceeded");
         if (reason == L"not_authorized" || reason == L"unauthorized") {
-            return L"нет авторизации";
+            return Tr(L"lng_not_authorized");
         }
-        if (reason.empty()) return L"отклонено сервером";
+        if (reason.empty()) return Tr(L"lng_rejected_server");
         return reason;
     }
 
@@ -875,7 +876,7 @@ namespace {
         // 3. Push завершён.
         const int conflictCount = (int)conflicts.size();
         if (conflictCount > 0) {
-            OutputDebugStringW((L"[ServerSync] конфликтов: " +
+            OutputDebugStringW((L"[ServerSync] conflicts: " +
                 std::to_wstring(conflictCount) + L"\n").c_str());
         }
         if (needsFullRepull && !g_serverConflictRetry) {
@@ -884,7 +885,7 @@ namespace {
             g_serverConflictRetry = true;
             ServerSync::SetBaseRev(L"0");
             SqlStore::SyncStateSet(L"server.base_rev", L"0");
-            OutputDebugStringW(L"[ServerSync] конфликт: полная сверка\n");
+            OutputDebugStringW(L"[ServerSync] conflict: full re-sync\n");
             App_SetSyncStage(SyncStage::TasksAnalyzing);
             App_ServerSyncAsync();
             return;
@@ -912,12 +913,12 @@ namespace {
             if (rejectReason.empty()) rejectReason = why;
             else if (rejectReason.find(why) == std::wstring::npos)
                 rejectReason += L"; " + why;
-            OutputDebugStringW((L"[ServerSync] сервер отклонил: entity=" +
+            OutputDebugStringW((L"[ServerSync] server rejected: entity=" +
                 ci.entity + L" id=" + ci.id + L" reason=" + ci.reason + L"\n").c_str());
         }
         if (localSkippedCount > 0) {
-            OutputDebugStringW((L"[ServerSync] локально не отправлено: " +
-                std::to_wstring(localSkippedCount) + L" (причина: " +
+            OutputDebugStringW((L"[ServerSync] locally not sent: " +
+                std::to_wstring(localSkippedCount) + L" (reason: " +
                 skipReason + L")\n").c_str());
         }
 
@@ -936,10 +937,10 @@ namespace {
             !rejectedFolderIds.empty()) {
             const size_t rejected = rejectedTaskIds.size() +
                 rejectedNoteIds.size() + rejectedFolderIds.size();
-            if (rejectReason.empty()) rejectReason = L"неизвестная причина";
-            const std::wstring warn = L"Не отправлено на сервер: " +
-                std::to_wstring(rejected) + L" изм. (причина: " + rejectReason +
-                L"). Данные сохранены локально, повтор при следующей синхронизации";
+            if (rejectReason.empty()) rejectReason = Tr(L"lng_unknown_reason");
+            const std::wstring warn = Lang_Format(
+                Tr(L"lng_sent_server_changes_reason_data_saved_locally_retried"),
+                {{L"count", std::to_wstring(rejected)}, {L"reason", rejectReason}});
             g_unsentChanges = (int)rejected;
             App_SetStatus(warn, true);
             // Пока есть неподтверждённые изменения, «Синхронизировано» показывать
@@ -951,8 +952,8 @@ namespace {
         else {
             g_unsentChanges = 0;
             if (conflictCount > 0) {
-                App_SetStatus(L"Синхронизировано (конфликтов: " +
-                    std::to_wstring(conflictCount) + L")", false);
+                App_SetStatus(Lang_Format(Tr(L"lng_synced_conflicts"),
+                    {{L"count", std::to_wstring(conflictCount)}}), false);
             }
         }
         ServerMaybeRunAgain();
@@ -1004,7 +1005,7 @@ void App_DoManualSync() {
     if (g_syncRunning.load()) return;
     if (!ServerSync::IsConfigured()) {
         App_SetSyncStage(SyncStage::Error,
-            L"Сервер Taskas: заполните адрес, логин и пароль в настройках");
+            Tr(L"lng_taskas_server_fill_address_login_password_settings"));
         return;
     }
     g_serverConflictRetry = false;

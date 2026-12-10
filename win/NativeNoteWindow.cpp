@@ -1,5 +1,6 @@
 #define NOMINMAX
 #include "NativeNoteWindow.h"
+#include "Lang.h"
 #include "WebViewEnv.h"
 #include "UiHtml.h"
 #include "Theme.h"
@@ -192,6 +193,16 @@ namespace {
     }
 
     // ---------- IPC ----------
+    // JSON-объект language для SETTINGS/LANG_CHANGED (см. Lang.h).
+    json BuildLanguageJson() {
+        try {
+            return json::parse(Lang_BuildPayloadJson());
+        }
+        catch (...) {
+            return json::object();
+        }
+    }
+
     void PostJson(NoteState* st, const json& j) {
         if (!st || !st->alive.load() || !st->webview) return;
         std::string s = j.dump();
@@ -335,7 +346,7 @@ namespace {
                     reply["payload"]["modified"] = W2U8(cur->modified);
                     reply["payload"]["cloudPending"] = false;
                     PostJson(st, reply);
-                    OutputDebugStringW(L"[NativeNote] SAVE: без изменений — пропущено\n");
+                    OutputDebugStringW(L"[NativeNote] SAVE: unchanged - skipped\n");
                     // Окно ждало флаша при закрытии — сохранять нечего, закрываем.
                     if (st->closePending && st->hwnd) {
                         PostMessage(st->hwnd, WM_APP_NOTE_DISCARD_CLOSE, 0, 0);
@@ -369,10 +380,8 @@ namespace {
                 g_deletedNotes, g_deletedNoteFolders, nowTs);
             // Предупреждаем про серверный лимит текста (1 МиБ).
             if (metaOk && W2U8(text).size() > kServerMaxNoteTextBytes) {
-                App_SetStatus(L"Заметка больше 1 МиБ — сервер её не примет, "
-                    L"текст сохранён только локально", false);
-                OutputDebugStringW(L"[NativeNote] текст больше лимита сервера "
-                    L"(1 МиБ)\n");
+                App_SetStatus(Tr(L"lng_note_larger_1_mib_server_accept_text_saved"), false);
+                OutputDebugStringW(L"[NativeNote] text exceeds server limit (1 MiB)\n");
             }
 
             // Ответ в это окно
@@ -395,9 +404,9 @@ namespace {
                 // актуальное поколение заметки.
                 reply["payload"]["unchanged"] = false;
                 reply["payload"]["modified"] = W2U8(nowTs);
-                if (!textOk) reply["payload"]["error"] = "Не удалось обновить текст заметки";
+                if (!textOk) reply["payload"]["error"] = W2U8(Tr(L"lng_failed_update_note_text"));
                 else if (!metaOk) {
-                    reply["payload"]["error"] = "Не удалось сохранить заметку";
+                    reply["payload"]["error"] = W2U8(Tr(L"lng_failed_save_note"));
                 }
                 PostJson(st, reply);
             }
@@ -451,6 +460,7 @@ namespace {
             reply["payload"]["themes"] = json::object();
             reply["payload"]["colors"] = colors;
             reply["payload"]["css"] = ThemeStore::CurrentCss();
+            reply["payload"]["language"] = BuildLanguageJson();
             PostJson(st, reply);
             return S_OK;
         }
@@ -520,7 +530,7 @@ namespace {
             }
         }
         if (!allowed) {
-            OutputDebugStringW((L"[NativeNote] внешняя схема отклонена: " + u + L"\n").c_str());
+            OutputDebugStringW((L"[NativeNote] external scheme rejected: " + u + L"\n").c_str());
             return S_OK;
         }
         ShellExecuteW(nullptr, L"open", u.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
@@ -535,8 +545,9 @@ namespace {
                 OutputDebugStringW((L"[NativeNote] env failed: " +
                     WebViewEnv::LastError() + L"\n").c_str());
                 if (sp->alive.load()) {
-                    sp->initError = L"Не удалось создать окружение WebView2.\n" +
-                        WebViewEnv::LastError();
+                    sp->initError = Lang_Format(
+                        Tr(L"lng_failed_create_webview2_environment"),
+                        {{L"error", WebViewEnv::LastError()}});
                     if (sp->hwnd) InvalidateRect(sp->hwnd, nullptr, TRUE);
                 }
                 return;
@@ -548,9 +559,11 @@ namespace {
                     [sp](HRESULT result, ICoreWebView2Controller* controller) -> HRESULT {
                         if (!sp->alive.load()) return S_OK;
                         if (FAILED(result) || !controller) {
-                            wchar_t buf[64];
-                            swprintf_s(buf, L"CreateCoreWebView2Controller failed: 0x%08X", (unsigned)result);
-                            sp->initError = buf;
+                            wchar_t codeBuf[16] = {};
+                            swprintf_s(codeBuf, L"%08X", (unsigned)result);
+                            sp->initError = Lang_Format(
+                                Tr(L"lng_failed_create_webview2_controller_0x"),
+                                {{L"code", codeBuf}});
                             if (sp->hwnd) InvalidateRect(sp->hwnd, nullptr, TRUE);
                             return S_OK;
                         }
@@ -604,12 +617,12 @@ namespace {
                                         COREWEBVIEW2_WEB_ERROR_STATUS status =
                                             COREWEBVIEW2_WEB_ERROR_STATUS_UNKNOWN;
                                         args->get_WebErrorStatus(&status);
-                                        wchar_t buf[128];
-                                        swprintf_s(buf, L"Навигация не удалась (status=%d)",
-                                            (int)status);
+                                        const std::wstring navErr = Lang_Format(
+                                            Tr(L"lng_navigation_failed_status"),
+                                            {{L"code", std::to_wstring((int)status)}});
                                         OutputDebugStringW((L"[NativeNote] " +
-                                            std::wstring(buf) + L"\n").c_str());
-                                        std::wstring diag = UiHtml::BuildDiagnosticPage(buf);
+                                            navErr + L"\n").c_str());
+                                        std::wstring diag = UiHtml::BuildDiagnosticPage(navErr);
                                         sp->webview->NavigateToString(diag.c_str());
                                     }
                                     return S_OK;
@@ -671,6 +684,15 @@ namespace {
                 InvalidateRect(hwnd, nullptr, FALSE);
                 // Обновление темы в WebView2
                 PostThemeToWebView(st);
+            }
+            return 0;
+        }
+        case WM_APP_NOTE_LANG_CHANGED: {
+            if (st && st->alive.load() && st->webview) {
+                json reply;
+                reply["type"] = "LANG_CHANGED";
+                reply["payload"] = BuildLanguageJson();
+                PostJson(st, reply);
             }
             return 0;
         }
@@ -945,6 +967,12 @@ void NativeNoteWindow_CloseByNoteId(const std::wstring& noteId, bool discard) {
         else {
             PostMessage(hwnd, WM_CLOSE, 0, 0);
         }
+        });
+}
+
+void NativeNoteWindow_BroadcastLangChanged() {
+    ForEachNoteWindow([](HWND hwnd, NoteState*) {
+        PostMessage(hwnd, WM_APP_NOTE_LANG_CHANGED, 0, 0);
         });
 }
 

@@ -1,6 +1,7 @@
 // NoteNameDialog.tsx — диалог «Новая заметка».
 import React,{useState} from 'react';
 import Modal from './Modal';
+import {t} from '../../i18n';
 
 interface Props {
     onClose: () => void;
@@ -16,36 +17,36 @@ const NoteNameDialog: React.FC<Props>=({onClose,onConfirm}) => {
     const [error,setError]=useState<string|null>(null);
 
     const handleOk=() => {
-        const t=name.trim();
-        if(!t) {
-            setError('Имя не может быть пустым.');
+        const trimmed=name.trim();
+        if(!trimmed) {
+            setError(t('lng_name_cannot_empty'));
             return;
         }
-        if(t.length>NOTE_TITLE_MAX) {
-            setError(`Имя слишком длинное (максимум ${NOTE_TITLE_MAX} символов).`);
+        if(trimmed.length>NOTE_TITLE_MAX) {
+            setError(t('lng_name_too_long_maximum_characters',{max:NOTE_TITLE_MAX}));
             return;
         }
-        if(/[\\/:*?"<>|]/.test(t)||t.includes('..')) {
-            setError('Имя не должно содержать символы \\ / : * ? " < > | и «..».');
+        if(/[\\/:*?"<>|]/.test(trimmed)||trimmed.includes('..')) {
+            setError(t('lng_name_contain_characters'));
             return;
         }
-        onConfirm(t);
+        onConfirm(trimmed);
         onClose();
     };
 
     return (
         <Modal
-            title="Новая заметка"
+            title={t('lng_new_note')}
             onClose={onClose}
             footer={
                 <>
-                    <button className="modal-btn" onClick={onClose}>Отмена</button>
-                    <button className="modal-btn primary" onClick={handleOk}>Добавить</button>
+                    <button className="modal-btn" onClick={onClose}>{t('lng_cancel')}</button>
+                    <button className="modal-btn primary" onClick={handleOk}>{t('lng_add')}</button>
                 </>
             }
         >
             <div className="modal-field">
-                <label className="modal-label" htmlFor="taskas-note-name">Имя заметки: </label>
+                <label className="modal-label" htmlFor="taskas-note-name">{t('lng_note_name')}</label>
                 <input
                     id="taskas-note-name"
                     className="modal-input"

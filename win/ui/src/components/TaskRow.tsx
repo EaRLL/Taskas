@@ -3,6 +3,7 @@ import {Task} from '../ipc/types';
 import {findHashtags,splitLabels} from '../lib/hashtags';
 import {formatDue} from '../lib/dates';
 import {parseInlineCheckboxAt,toggleInlineCheckbox} from '../lib/inlineCheckbox';
+import {t,useLanguageVersion} from '../i18n';
 import './task-row.css';
 
 function PriorityIcon({p}: {p: Task['priority']}) {
@@ -88,10 +89,14 @@ interface Props {
 const TaskRow: React.FC<Props>=({task,onToggle,onEdit,onSelectTag,onUpdateText,disabled}) => {
     const isDone=task.state===2;
     const isRed=task.state===0;
+    // Подписка на версию словаря: React.memo не блокирует обновление от
+    // useSyncExternalStore, поэтому aria-label и срок обновляются при
+    // live-смене языка, хотя props строки не меняются.
+    const languageVersion=useLanguageVersion();
 
-    // Разбор текста/срока — только при изменении данных задачи: при вводе
-    // в поиске и каждом TASKS_UPDATED строки не должны парситься заново.
-    const due=useMemo(() => formatDue(task),[task.hasDue,task.state,task.due_year,task.due_month,task.due_day]);
+    // Разбор текста/срока — только при изменении данных задачи или языка:
+    // formatDue содержит локализованный текст срока.
+    const due=useMemo(() => formatDue(task),[languageVersion,task.hasDue,task.state,task.due_year,task.due_month,task.due_day]);
     const labels=useMemo(() => splitLabels(task.extra1),[task.extra1]);
     const hashtagSpans=useMemo(() => findHashtags(task.text),[task.text]);
     const paras=useMemo(() => splitParas(task.text),[task.text]);
@@ -137,7 +142,7 @@ const TaskRow: React.FC<Props>=({task,onToggle,onEdit,onSelectTag,onUpdateText,d
                 <div className="task-checkbox"
                     role="checkbox"
                     aria-checked={isDone}
-                    aria-label={isDone? 'Отметить как невыполненную':'Отметить выполненной'}
+                    aria-label={isDone? t('lng_mark_done_3'):t('lng_mark_done')}
                     tabIndex={disabled? -1:0}
                     onClick={handleCheck}
                     onKeyDown={keyActivate(() => { if(!disabled) onToggle(task.id); })}>
@@ -164,7 +169,7 @@ const TaskRow: React.FC<Props>=({task,onToggle,onEdit,onSelectTag,onUpdateText,d
                                         onClick={handleInlineCheck(p.start)}
                                         role="checkbox"
                                         aria-checked={p.inline!.checked}
-                                        aria-label={p.inline!.checked? 'Снять отметку':'Отметить выполненным'}
+                                        aria-label={p.inline!.checked? t('lng_unmark'):t('lng_mark_done_2')}
                                         tabIndex={disabled? -1:0}
                                         onKeyDown={keyActivate(() => {
                                             if(disabled) return;

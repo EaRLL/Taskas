@@ -1,6 +1,7 @@
 import React,{useMemo,useState} from 'react';
 import {useTasks} from '../store/tasks';
-import {todayYMD,WEEKDAYS_RU} from '../lib/calendar';
+import {todayYMD,weekdayShortNames} from '../lib/calendar';
+import {t} from '../i18n';
 import TaskFilterChips,{TaskFilterType} from './TaskFilterChips';
 import './task-filters.css';
 
@@ -75,7 +76,7 @@ const TaskFilters: React.FC<Props>=({activeFilter,onFilterChange,showChips=true}
     <div className={`calendar-wrap ${expanded? 'expanded':''}`}>
         <div className="calendar-body">
             <div className="calendar-week-header">
-            {WEEKDAYS_RU.map((w) => <div key={w}>{w}</div>)}
+            {weekdayShortNames().map((w) => <div key={w}>{w}</div>)}
                 </div>
 {
     weeks.map((week,wIdx) => (
@@ -106,7 +107,7 @@ const TaskFilters: React.FC<Props>=({activeFilter,onFilterChange,showChips=true}
     <button
 className={`calendar-toggle ${expanded? 'expanded':''}`}
 onClick={() => setExpanded(!expanded)}
-title={expanded? 'Свернуть календарь': 'Развернуть календарь'}
+title={expanded? t('lng_collapse_calendar'): t('lng_expand_calendar')}
     >
     <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
         <rect x="3" y="4" width="18" height="18" rx="2" ry="2"></rect>

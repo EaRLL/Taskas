@@ -44,8 +44,8 @@
     <UseDebugLibraries>true</UseDebugLibraries>
     <PlatformToolset>v145</PlatformToolset>
     <CharacterSet>Unicode</CharacterSet>
-    <!-- Debug не затирает Release: E:\Dev\Taskas\win\Latest\debug -->
-    <OutDir>$(ProjectDir)Latest\debug\</OutDir>
+    <!-- Единая папка актуальной сборки: Debug и Release выходят в Latest -->
+    <OutDir>$(ProjectDir)Latest\</OutDir>
     <IntDir>$(ProjectDir)Latest\obj\$(Configuration)\</IntDir>
   </PropertyGroup>
   <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Release|x64'" Label="Configuration">
@@ -154,6 +154,7 @@
     <ClCompile Include="AppSettings.cpp" />
     <ClCompile Include="AppSync.cpp" />
     <ClCompile Include="IpcHandlers.cpp" />
+    <ClCompile Include="Lang.cpp" />
     <ClCompile Include="NativeNoteWindow.cpp" />
     <ClCompile Include="NotesStore.cpp" />
     <ClCompile Include="PinDialog.cpp" />
@@ -174,6 +175,7 @@
     <ClInclude Include="AppSync.h" />
     <ClInclude Include="HttpFileName.h" />
     <ClInclude Include="IpcHandlers.h" />
+    <ClInclude Include="Lang.h" />
     <ClInclude Include="NativeNoteWindow.h" />
     <ClInclude Include="NotesStore.h" />
     <ClInclude Include="PinDialog.h" />
@@ -194,6 +196,8 @@
   </ItemGroup>
   <ItemGroup>
     <None Include="packages.config" />
+    <None Include="Latest\data\lng\en.json" />
+    <None Include="Latest\data\lng\ru.json" />
     <None Include="ui\index.html" />
     <None Include="ui\package.json" />
     <None Include="ui\scripts\bump-version.cjs" />

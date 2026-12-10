@@ -3,6 +3,7 @@ import {useTasks} from '../store/tasks';
 import TaskRow from './TaskRow';
 import MiniCalendar from './MiniCalendar';
 import {YMD} from '../lib/calendar';
+import {t} from '../i18n';
 import './task-row.css';
 import './calendar.css';
 
@@ -39,7 +40,7 @@ const CalendarDay: React.FC<Props>=({date,onDateChange,disabled,showMiniCalendar
         <div className="calendar-day-list">
             {
                 filtered.length===0? (
-                    <div className="calendar-day-empty">На этот день задач нет</div>
+                    <div className="calendar-day-empty">{t('lng_no_tasks_day')}</div>
                 ) : (
     filtered.map((t) => (
         <TaskRow

@@ -1,6 +1,8 @@
 // dates.ts — текст срока задачи: «Просрочено», «Сегодня», «Завтра» или дата.
 // Разницу считаем по UTC-датам, чтобы не ловить DST.
 import {Task} from '../ipc/types';
+import {t} from '../i18n';
+import {formatDateShort} from './calendar';
 
 export interface DueText {
     text: string;
@@ -26,12 +28,11 @@ export function formatDue(task: Task): DueText|null {
     const d=task.due_day??0;
     if(y<=0||m<=0||d<=0) return null;
 
-    const dd=String(d).padStart(2,'0');
-    const mm=String(m).padStart(2,'0');
+    const dateText=formatDateShort(y,m,d);
 
     // Done: без "Просрочено", просто дата.
     if(task.state===2) {
-        return {text: `${dd}.${mm}.${y}`,isRed: false};
+        return {text: dateText,isRed: false};
     }
 
     const today=todayUtcDayNumber();
@@ -40,11 +41,11 @@ export function formatDue(task: Task): DueText|null {
 
     if(diff<0) {
         return {
-            text: `Просрочено (${-diff} дн.) ${dd}.${mm}.${y}`,
+            text: t('lng_overdue_days',{count: -diff,date: dateText}),
             isRed: true,
         };
     }
-    if(diff===0) return {text: 'Сегодня',isRed: true};
-    if(diff===1) return {text: 'Завтра',isRed: true};
-    return {text: `${dd}.${mm}.${y}`,isRed: false};
+    if(diff===0) return {text: t('lng_today'),isRed: true};
+    if(diff===1) return {text: t('lng_tomorrow'),isRed: true};
+    return {text: dateText,isRed: false};
 }

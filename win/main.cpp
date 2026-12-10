@@ -2,6 +2,7 @@
 #define NOMINMAX
 #include <windows.h>
 #include <windowsx.h>
+#include "Lang.h"
 #include <dwmapi.h>
 #include <uxtheme.h>
 #include <commctrl.h>
@@ -232,7 +233,8 @@ LRESULT CALLBACK MainWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) 
         if (!SqlStore::IsReady()) {
             // Без БД приложение не может ни читать, ни сохранять данные.
             App_SetSyncStage(SyncStage::Error,
-                L"Локальная база данных недоступна: " + SqlStore::LastError());
+                Lang_Format(Tr(L"lng_local_database_unavailable"),
+                    {{L"error", SqlStore::LastError()}}));
         }
         else if (!server) {
             g_lastSyncTime = App_NowTime();
@@ -245,7 +247,7 @@ LRESULT CALLBACK MainWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) 
             // Режим собственного сервера: нужны url и учётные данные —
             // иначе сразу показываем, что настроить.
             App_SetSyncStage(SyncStage::Error,
-                L"Сервер Taskas: заполните адрес, логин и пароль в настройках");
+                Tr(L"lng_taskas_server_fill_address_login_password_settings"));
         }
 
         SetTimer(hwnd, kAutoSaveTimerId, kAutoSaveTimerMs, nullptr);
@@ -259,10 +261,10 @@ LRESULT CALLBACK MainWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) 
                 });
 
             InvalidateRect(hwnd, nullptr, FALSE);
-            OutputDebugStringW(L"[Main] React UI активен\n");
+            OutputDebugStringW(L"[Main] React UI active\n");
         }
         else {
-            OutputDebugStringW(L"[Main] Не удалось запустить UiHost\n");
+            OutputDebugStringW(L"[Main] failed to start UiHost\n");
         }
 
         if (server && serverReady) {
@@ -466,7 +468,7 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, PWSTR, int nCmdShow) {
     // первый вызов читает тему по дефолту и зря сканирует папку тем.
     // SQLite инициализируется ДО настроек: они тоже хранятся в БД.
     if (!SqlStore::Init()) {
-        OutputDebugStringW((L"[Main] SQLite недоступна: " +
+        OutputDebugStringW((L"[Main] SQLite unavailable: " +
             SqlStore::LastError() + L"\n").c_str());
     }
     AppSettings_Load();

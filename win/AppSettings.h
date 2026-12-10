@@ -62,6 +62,10 @@ extern std::wstring g_serverPassword;   // хранится целиком (ре
 // Имя текущей темы ("Dark" | "Light" | "Nord" | ...).
 extern std::wstring g_currentThemeSetting;
 
+// Язык интерфейса (код словаря из DataDir()\data\lng, по умолчанию "ru").
+// Ключ SQLite — language.current; словарь загружается через Lang_Load.
+extern std::wstring g_language;
+
 // =============================================================
 // Публичный API
 // =============================================================

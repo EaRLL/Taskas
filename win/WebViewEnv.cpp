@@ -1,6 +1,7 @@
 // WebViewEnv.cpp — реализация единого окружения WebView2.
 #define NOMINMAX
 #include "WebViewEnv.h"
+#include "Lang.h"
 #include "AppSettings.h"
 
 #include <wrl.h>
@@ -57,10 +58,12 @@ void WebViewEnv::Get(std::function<void(ICoreWebView2Environment*)> cb) {
                         g_lastError.clear();
                     }
                     else {
-                        wchar_t buf[96];
-                        swprintf_s(buf, L"CreateCoreWebView2Environment: HRESULT 0x%08X",
-                            (unsigned)result);
-                        g_lastError = buf;
+                        wchar_t codeBuf[16] = {};
+                        swprintf_s(codeBuf, L"%08X", (unsigned)result);
+                        g_lastError = Lang_Format(
+                            Tr(L"lng_hresult_0x_calling"),
+                            {{L"code", codeBuf},
+                             {L"api", L"CreateCoreWebView2Environment"}});
                         // Не ставим g_initialized: следующий вызов попробует
                         // ещё раз (окружение могло не создаться из-за гонки
                         // с первым окном).
@@ -76,10 +79,12 @@ void WebViewEnv::Get(std::function<void(ICoreWebView2Environment*)> cb) {
         std::vector<std::function<void(ICoreWebView2Environment*)>> waiters;
         {
             std::lock_guard<std::mutex> lk(g_mutex);
-            wchar_t buf[96];
-            swprintf_s(buf, L"CreateCoreWebView2EnvironmentWithOptions: HRESULT 0x%08X",
-                (unsigned)hr);
-            g_lastError = buf;
+            wchar_t codeBuf[16] = {};
+            swprintf_s(codeBuf, L"%08X", (unsigned)hr);
+            g_lastError = Lang_Format(
+                Tr(L"lng_hresult_0x_calling"),
+                {{L"code", codeBuf},
+                 {L"api", L"CreateCoreWebView2EnvironmentWithOptions"}});
             g_initialized = false;
             waiters.swap(g_waiters);
         }

@@ -3,6 +3,8 @@
 // Функции чистые: получают текст и позицию выделения, возвращают новый текст
 // и новое выделение. Так их легко тестировать и переиспользовать.
 
+import {t} from '../i18n';
+
 export interface EditResult {
     text: string;
     selStart: number;
@@ -118,7 +120,7 @@ export function insertLink(
 ): EditResult {
     const s=Math.max(0,Math.min(start,text.length));
     const e=Math.max(s,Math.min(end,text.length));
-    const raw=text.slice(s,e)||'текст';
+    const raw=text.slice(s,e)||t('lng_text');
     // Экранируем символы, ломающие markdown-ссылку.
     const label=raw.replace(/\\/g,'\\\\').replace(/\[/g,'\\[').replace(/]/g,'\\]');
     const insert=`[${label}](url)`;
@@ -135,9 +137,9 @@ export function insertTable(
     end: number
 ): EditResult {
     const table=[
-        '| Колонка 1 | Колонка 2 |',
+        t('lng_column_1_column_2'),
         '|---|---|',
-        '| Значение 1 | Значение 2 |',
+        t('lng_value_1_value_2'),
     ].join('\n');
     return insertBlock(text,start,end,table);
 }
@@ -150,7 +152,7 @@ export function insertCodeBlock(
 ): EditResult {
     const s=Math.max(0,Math.min(start,text.length));
     const e=Math.max(s,Math.min(end,text.length));
-    const body=text.slice(s,e)||'код';
+    const body=text.slice(s,e)||t('lng_code');
     const block='```\n'+body+'\n```';
     return insertBlock(text,s,e,block,3); // курсор после первой ``` строки
 }

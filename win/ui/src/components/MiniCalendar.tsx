@@ -1,6 +1,6 @@
 import React,{useEffect,useMemo,useState} from 'react';
 import {useTasks} from '../store/tasks';
-import {YMD,todayYMD,WEEKDAYS_RU} from '../lib/calendar';
+import {YMD,todayYMD,weekdayShortNames} from '../lib/calendar';
 import './mini-calendar.css';
 
 interface Props {
@@ -67,7 +67,7 @@ const MiniCalendar: React.FC<Props>=({selectedDate,onSelectDate}) => {
     return (
         <div className="mini-calendar">
         <div className="mini-calendar-week-header">
-        {WEEKDAYS_RU.map((w) => <div key={w}>{w}</div>)}
+        {weekdayShortNames().map((w) => <div key={w}>{w}</div>)}
             </div>
     {
         weeks.map((week,wIdx) => (

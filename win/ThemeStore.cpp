@@ -216,7 +216,7 @@ namespace ThemeStore {
     {
         std::string utf8;
         if (!ReadWholeFile(path.wstring(), utf8)) {
-            outError = L"не удалось прочитать " + path.wstring();
+            outError = L"failed to read " + path.wstring();
             return false;
         }
         std::wstring css = U82W(utf8);
@@ -249,7 +249,7 @@ namespace ThemeStore {
         std::error_code ec;
         fs::path dir(ThemesDir());
         if (!fs::exists(dir, ec)) {
-            outError = L"папка тем не найдена: " + dir.wstring();
+            outError = L"themes folder not found: " + dir.wstring();
             return g_names;
         }
 
@@ -314,7 +314,7 @@ namespace ThemeStore {
     bool Load(const std::wstring& preferredName, std::wstring& outError) {
         ScanThemes(outError);
         if (g_themes.empty()) {
-            if (outError.empty()) outError = L"в themes нет *.css тем";
+            if (outError.empty()) outError = L"no *.css themes in themes folder";
             return false;
         }
 
@@ -325,7 +325,7 @@ namespace ThemeStore {
             else if (!g_themes.empty()) name = g_themes.front().name;
         }
         if (!ResolveActive(name)) {
-            outError = L"не удалось применить тему";
+            outError = L"failed to apply theme";
             return false;
         }
         return true;

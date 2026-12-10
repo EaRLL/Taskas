@@ -1,5 +1,7 @@
 // types.ts — типы сообщений IPC и модели данных.
 
+import type {LanguageInfo,LanguagePayload} from '../i18n';
+
 export type TaskState=0|1|2;
 export type TaskPriority=-1|0|1|2|3|4;
 
@@ -92,6 +94,12 @@ export interface SettingsPayload {
     // Собственный сервер Taskas. Секция необязательна.
     // Пароль из native-слоя не приходит: только признак, что он задан.
     server?: {url: string; login: string; passwordSet?: boolean};
+    /**
+     * Текущий язык UI, список доступных языков и словарь переводов.
+     * C++ присылает секцию всегда (в т.ч. окно заметки); на случай неполного
+     * payload старых сборок UI использует fallback на исходные строки.
+     */
+    language: LanguagePayload;
     themes: {current: string; names: string[]};
     colors: ThemeColors;
     /** CSS активной темы (themes/*.css), вставляется в <style id="taskas-theme">. */
@@ -106,7 +114,18 @@ export interface SettingsSavePayload {
     system: SettingsPayload['system'];
     markdown: SettingsPayload['markdown'];
     server: {url: string; login: string; password?: string};
+    /** Выбранный язык применяется по кнопке «Применить». */
+    language: {code: string};
     themes: SettingsPayload['themes'];
+}
+
+/** PAYLOAD сообщения LANG_CHANGED: словарь языка, переключённого в C++. */
+export interface LangChangedPayload {
+    code: string;
+    name: string;
+    strings: Record<string,string>;
+    /** C++ присылает полный объект языка; для старых сборок поле необязательно. */
+    available?: LanguageInfo[];
 }
 
 export interface TagCountPayload {
@@ -191,6 +210,21 @@ export function isSETTINGS(msg: unknown): msg is {type: 'SETTINGS'; payload: Set
     return typeof msg==='object'&&msg!==null&&
         (msg as {type?: string}).type==='SETTINGS'&&
         typeof (msg as {payload?: unknown}).payload==='object';
+}
+/** C++ переключил язык: payload содержит code/name/strings без available. */
+export function isLANG_CHANGED(msg: unknown): msg is {type: 'LANG_CHANGED'; payload: LangChangedPayload} {
+    if(typeof msg!=='object'||msg===null) return false;
+    const m=msg as {
+        type?: string;
+        payload?: {code?: unknown; name?: unknown; strings?: unknown; available?: unknown};
+    };
+    return m.type==='LANG_CHANGED'&&
+        typeof m.payload?.code==='string'&&
+        typeof m.payload?.name==='string'&&
+        typeof m.payload?.strings==='object'&&
+        m.payload.strings!==null&&
+        !Array.isArray(m.payload.strings)&&
+        (m.payload.available===undefined||Array.isArray(m.payload.available));
 }
 export function isTHEME(msg: unknown): msg is {type: 'THEME'; payload: {colors: ThemeColors; css?: string}} {
     return typeof msg==='object'&&msg!==null&&

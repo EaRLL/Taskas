@@ -6,6 +6,7 @@
 #include <shlobj.h>
 #include <mutex>
 #include "AppSettings.h"
+#include "Lang.h"
 #include "SqlStore.h"
 
 #pragma comment(lib, "shell32.lib")
@@ -35,6 +36,9 @@ std::wstring g_serverLogin;
 std::wstring g_serverPassword;
 
 std::wstring g_currentThemeSetting = L"Dark";
+
+// Язык интерфейса: по умолчанию русский. Словарь читается Lang_Load.
+std::wstring g_language = L"ru";
 
 std::atomic<SyncMode> g_syncMode{ SyncMode::Offline };
 
@@ -175,7 +179,7 @@ bool AppSettings_Load() {
     OutputDebugStringW(L"[AppSettings] Load: SQLite settings\n");
 
     if (!SqlStore::IsReady()) {
-        OutputDebugStringW(L"[AppSettings] Load: БД недоступна — настройки не прочитаны\n");
+        OutputDebugStringW(L"[AppSettings] Load: DB unavailable - settings not read\n");
         return false;
     }
 
@@ -204,6 +208,18 @@ bool AppSettings_Load() {
     g_markdownCssFiles = GetStr(L"markdown.CssFiles", L"");
     g_markdownJsFiles = GetStr(L"markdown.JsFiles", L"");
     g_markdownJsEnabled = GetBool(L"markdown.JsEnabled", false);
+
+    // Язык интерфейса: код из data\lng. Если словаря нет — Lang_Load сам
+    // откатится на ru/исходные строки, поэтому настройку сохраняем фактическую.
+    {
+        const std::wstring lang = GetStr(L"language.current", L"ru");
+        g_language = lang.empty() ? L"ru" : lang;
+        std::wstring langErr;
+        if (!Lang_Load(g_language, langErr) && !langErr.empty()) {
+            OutputDebugStringW((L"[AppSettings] Lang: " + langErr + L"\n").c_str());
+        }
+        g_language = Lang_CurrentCode();
+    }
 
     // Собственный сервер Taskas. Отсутствующие ключи — пустые строки
     // (кроме url: если ключа нет вовсе, остаётся адрес по умолчанию).
@@ -235,6 +251,7 @@ bool AppSettings_Save() {
     kv.emplace_back(L"system.pinIterations", IntToW(g_pinIterations));
     kv.emplace_back(L"system.sync", IntToW((int)g_syncMode.load()));
     kv.emplace_back(L"system.theme", g_currentThemeSetting);
+    kv.emplace_back(L"language.current", g_language);
 
     kv.emplace_back(L"markdown.CssFiles", g_markdownCssFiles);
     kv.emplace_back(L"markdown.JsFiles", g_markdownJsFiles);

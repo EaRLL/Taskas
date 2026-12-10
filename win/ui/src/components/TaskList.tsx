@@ -2,6 +2,7 @@ import React,{useEffect,useMemo,useRef,useState} from 'react';
 import {useTasks,taskMatchesQuery} from '../store/tasks';
 import TaskRow from './TaskRow';
 import TaskFilters,{TaskFilterType} from './TaskFilters';
+import {t} from '../i18n';
 import './task-row.css';
 
 interface Props {
@@ -85,19 +86,19 @@ onFilterChange={onFilterChange}
 showChips={false}
     />
     <div className="task-list" ref={parentRef} style={{flex: 1,minHeight: 0}}>
-    {loading &&<div className="task-list-loading">Загрузка...</div>}
+    {loading &&<div className="task-list-loading">{t('lng_loading')}</div>}
 {error&&(
     <div className="task-list-error" role="alert">
         {error}
-        <button className="task-list-retry" onClick={refresh} title="Перечитать список задач">
-            Повторить
+        <button className="task-list-retry" onClick={refresh} title={t('lng_reload_task_list')}>
+            {t('lng_retry')}
         </button>
     </div>
 )}
 {
     !loading&&visible.tasks.length===0&&!showHiddenMarker&&!error&&(
         <div className="task-list-loading">
-        {searchQuery ||activeFilter!=='all'? 'Ничего не найдено':'Задач нет'
+        {searchQuery ||activeFilter!=='all'? t('lng_nothing_found'):t('lng_no_tasks')
 }
 </div>
                 )}
@@ -124,10 +125,10 @@ showChips={false}
             type="button"
             className="task-hidden-row"
             onClick={() => setExpandedCompleted(true)}
-            title="Показать выполненные"
+            title={t('lng_show_completed')}
             aria-expanded={false}
         >
-            Скрыто {visible.hiddenCompleted} выполненных
+            {t('lng_completed_hidden',{count:visible.hiddenCompleted})}
         </button>
                 )}
 </div>

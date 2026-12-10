@@ -2,12 +2,12 @@ import React,{useMemo,useState} from 'react';
 import {
     YMD,
     todayYMD,
-    MONTHS_RU,
-    MONTHS_RU_GEN,
-    WEEKDAYS_FULL_RU,
-    dayOfWeek,
+    formatDayMonthYear,
+    formatDayMonthWeekday,
+    formatMonthYear,
     daysInMonth,
 } from '../lib/calendar';
+import {t,pluralCategory,useLanguageVersion} from '../i18n';
 import {useTasks} from '../store/tasks';
 import CalendarDay from './CalendarDay';
 import CalendarMonth from './CalendarMonth';
@@ -17,9 +17,10 @@ import './calendar.css';
 type Mode='month'|'day'|'year';
 
 function pluralTasks(n: number): string {
-    if(n%10===1&&n%100!==11) return `${n} задача`;
-    if(n%10>=2&&n%10<=4&&(n%100<10||n%100>=20)) return `${n} задачи`;
-    return `${n} задач`;
+    const category=pluralCategory(n);
+    if(category==='one') return t('lng_task',{count:n});
+    if(category==='few') return t('lng_tasks_3',{count:n});
+    return t('lng_tasks_2',{count:n});
 }
 
 const CalendarPanel: React.FC<{
@@ -29,6 +30,9 @@ const CalendarPanel: React.FC<{
     const [mode,setMode]=useState<Mode>('month');
     const [date,setDate]=useState<YMD>(() => todayYMD());
     const {tasks}=useTasks();
+    // Версия словаря в зависимостях title: иначе useMemo вернул бы старую
+    // строку месяца/дня после live-смены языка (дата при этом не меняется).
+    const languageVersion=useLanguageVersion();
 
     const dayCount=useMemo(() => tasks.filter((t) =>
         t.hasDue&&
@@ -39,11 +43,12 @@ const CalendarPanel: React.FC<{
 
     const title=useMemo(() => {
         if(mode==='year') return String(date.year);
-        if(mode==='month') return `${MONTHS_RU[date.month-1]} ${date.year}`;
-        return `${date.day} ${MONTHS_RU_GEN[date.month-1]} ${date.year}`;
-    },[mode,date]);
+        if(mode==='month') return formatMonthYear(date.year,date.month);
+        return formatDayMonthYear(date.year,date.month,date.day);
+    // languageVersion — реактивная зависимость: Intl-формат зависит от языка.
+    },[mode,date,languageVersion]);
 
-    const agendaTitle=`${date.day} ${MONTHS_RU_GEN[date.month-1]}, ${WEEKDAYS_FULL_RU[dayOfWeek(date.day,date.month,date.year)]}`;
+    const agendaTitle=formatDayMonthWeekday(date.year,date.month,date.day);
 
     const shiftMonth=(delta: number) => {
         let m=date.month+delta;
@@ -91,7 +96,7 @@ const CalendarPanel: React.FC<{
             <div className="calendar-header">
                 <div className="calendar-nav">
                     <button className="calendar-header-btn" onClick={() => shift(-1)}
-                        title="Назад" aria-label="Назад">
+                        title={t('lng_back')} aria-label={t('lng_back')}>
                         <svg width="18" height="18" viewBox="0 0 24 24" fill="none"
                             stroke="currentColor" strokeWidth="2"
                             strokeLinecap="round" strokeLinejoin="round">
@@ -99,11 +104,11 @@ const CalendarPanel: React.FC<{
                         </svg>
                     </button>
                     <button className="calendar-title" onClick={toggleYear}
-                        title={mode==='year'? 'К месяцу':'К выбору года'}>
+                        title={mode==='year'? t('lng_to_month'):t('lng_year_selection')}>
                         {title}
                     </button>
                     <button className="calendar-header-btn" onClick={() => shift(1)}
-                        title="Вперёд" aria-label="Вперёд">
+                        title={t('lng_forward')} aria-label={t('lng_forward')}>
                         <svg width="18" height="18" viewBox="0 0 24 24" fill="none"
                             stroke="currentColor" strokeWidth="2"
                             strokeLinecap="round" strokeLinejoin="round">
@@ -113,15 +118,15 @@ const CalendarPanel: React.FC<{
                 </div>
 
                 <div className="calendar-actions">
-                    <div className="calendar-mode-toggle" role="tablist" aria-label="Вид календаря">
+                    <div className="calendar-mode-toggle" role="tablist" aria-label={t('lng_calendar_view')}>
                         <button role="tab" aria-selected={mode==='month'}
                             className={`calendar-mode-btn${mode==='month'? ' active':''}`}
-                            onClick={() => setMode('month')}>Месяц</button>
+                            onClick={() => setMode('month')}>{t('lng_month')}</button>
                         <button role="tab" aria-selected={mode==='day'}
                             className={`calendar-mode-btn${mode==='day'? ' active':''}`}
-                            onClick={() => setMode('day')}>День</button>
+                            onClick={() => setMode('day')}>{t('lng_day')}</button>
                     </div>
-                    <button className="calendar-today-btn" onClick={goToday}>Сегодня</button>
+                    <button className="calendar-today-btn" onClick={goToday}>{t('lng_today')}</button>
                 </div>
             </div>
 
@@ -140,17 +145,17 @@ const CalendarPanel: React.FC<{
                             <header className="calendar-agenda-head">
                                 <div className="calendar-agenda-heading">
                                     <div className="calendar-agenda-date">{agendaTitle}</div>
-                                    <div className="calendar-agenda-sub">{MONTHS_RU[date.month-1]} {date.year}</div>
+                                    <div className="calendar-agenda-sub">{formatMonthYear(date.year,date.month)}</div>
                                 </div>
                                 <div className="calendar-agenda-meta">
                                     <span className="calendar-agenda-count">
-                                        {dayCount>0? pluralTasks(dayCount):'Нет задач'}
+                                        {dayCount>0? pluralTasks(dayCount):t('lng_no_tasks_2')}
                                     </span>
                                     <button
                                         type="button"
                                         className="calendar-agenda-add"
-                                        title="Добавить задачу на этот день"
-                                        aria-label="Добавить задачу на этот день"
+                                        title={t('lng_add_task_day')}
+                                        aria-label={t('lng_add_task_day')}
                                         onClick={() => onAddTask?.(date)}
                                         disabled={!onAddTask||disabled}
                                     >
@@ -181,17 +186,17 @@ const CalendarPanel: React.FC<{
                             <header className="calendar-agenda-head">
                                 <div className="calendar-agenda-heading">
                                     <div className="calendar-agenda-date">{agendaTitle}</div>
-                                    <div className="calendar-agenda-sub">{MONTHS_RU[date.month-1]} {date.year}</div>
+                                    <div className="calendar-agenda-sub">{formatMonthYear(date.year,date.month)}</div>
                                 </div>
                                 <div className="calendar-agenda-meta">
                                     <span className="calendar-agenda-count">
-                                        {dayCount>0? pluralTasks(dayCount):'Нет задач'}
+                                        {dayCount>0? pluralTasks(dayCount):t('lng_no_tasks_2')}
                                     </span>
                                     <button
                                         type="button"
                                         className="calendar-agenda-add"
-                                        title="Добавить задачу на этот день"
-                                        aria-label="Добавить задачу на этот день"
+                                        title={t('lng_add_task_day')}
+                                        aria-label={t('lng_add_task_day')}
                                         onClick={() => onAddTask?.(date)}
                                         disabled={!onAddTask||disabled}
                                     >

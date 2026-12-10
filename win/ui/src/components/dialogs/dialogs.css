@@ -328,3 +328,59 @@
     line-height: 1.35;
     color: var(--taskas-text-dim);
 }
+
+/* Поле срока: своя кнопка выбора даты вместо нативной иконки. */
+.task-date-wrap {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    margin-left: 10px;
+}
+
+.task-date-input {
+    width: 150px;
+    height: 30px;
+    padding: 3px 30px 3px 8px;
+}
+
+.task-date-input::-webkit-calendar-picker-indicator {
+    display: none;
+    opacity: 0;
+    width: 0;
+    height: 0;
+    margin: 0;
+    padding: 0;
+}
+
+.task-date-picker-btn {
+    position: absolute;
+    right: 2px;
+    top: 50%;
+    transform: translateY(-50%);
+    width: 26px;
+    height: 26px;
+    padding: 0;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    border: 0;
+    border-radius: var(--taskas-radius-sm);
+    background: transparent;
+    color: var(--taskas-text-dim);
+    cursor: pointer;
+}
+
+    .task-date-picker-btn:hover {
+        background: var(--taskas-row-hover);
+        color: var(--taskas-text);
+    }
+
+    .task-date-picker-btn:focus-visible {
+        outline: 2px solid var(--taskas-accent);
+        outline-offset: 1px;
+    }
+
+    .task-date-picker-btn:disabled {
+        opacity: 0.45;
+        cursor: default;
+    }

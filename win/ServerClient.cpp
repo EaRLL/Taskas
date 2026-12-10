@@ -12,6 +12,7 @@
 #include "ServerClient.h"
 
 #include "HttpFileName.h"
+#include "Lang.h"
 
 #include <windows.h>
 #include <winhttp.h>
@@ -151,7 +152,7 @@ bool ParseAbsoluteUrl(const std::wstring& url, ParsedUrl& out,
 {
     const size_t schemeEnd = url.find(L"://");
     if (schemeEnd == std::wstring::npos || schemeEnd == 0) {
-        outError = L"Некорректный URL: отсутствует схема http:// или https://";
+        outError = Tr(L"lng_invalid_url_missing_http_https_scheme");
         return false;
     }
 
@@ -166,7 +167,8 @@ bool ParseAbsoluteUrl(const std::wstring& url, ParsedUrl& out,
         https = false;
     }
     else {
-        outError = L"Неподдерживаемая схема URL: " + scheme;
+        outError = Lang_Format(Tr(L"lng_unsupported_url_scheme_2"),
+            {{L"scheme", scheme}});
         return false;
     }
 
@@ -177,12 +179,12 @@ bool ParseAbsoluteUrl(const std::wstring& url, ParsedUrl& out,
             ? std::wstring::npos
             : authorityEnd - authorityStart);
     if (authority.empty()) {
-        outError = L"Некорректный URL: не указан хост";
+        outError = Tr(L"lng_invalid_url_no_host_specified");
         return false;
     }
     // Креденшелы в URL не поддерживаем: они должны быть в Config.login/password.
     if (authority.find(L'@') != std::wstring::npos) {
-        outError = L"URL не должен содержать логин/пароль: используйте поля login и password";
+        outError = Tr(L"lng_url_contain_login_password_use_login_password_fields");
         return false;
     }
 
@@ -192,13 +194,13 @@ bool ParseAbsoluteUrl(const std::wstring& url, ParsedUrl& out,
         // IPv6-литерал в скобках.
         const size_t closeBracket = authority.find(L']');
         if (closeBracket == std::wstring::npos) {
-            outError = L"Некорректный URL: не закрыта скобка IPv6-адреса";
+            outError = Tr(L"lng_invalid_url_unclosed_ipv6_address_bracket");
             return false;
         }
         host = authority.substr(1, closeBracket - 1);
         if (closeBracket + 1 < authority.size()) {
             if (authority[closeBracket + 1] != L':') {
-                outError = L"Некорректный URL: ожидался порт после IPv6-адреса";
+                outError = Tr(L"lng_invalid_url_expected_port_ipv6_address");
                 return false;
             }
             portText = authority.substr(closeBracket + 2);
@@ -215,7 +217,7 @@ bool ParseAbsoluteUrl(const std::wstring& url, ParsedUrl& out,
         }
     }
     if (host.empty()) {
-        outError = L"Некорректный URL: пустой хост";
+        outError = Tr(L"lng_invalid_url_empty_host");
         return false;
     }
 
@@ -224,12 +226,12 @@ bool ParseAbsoluteUrl(const std::wstring& url, ParsedUrl& out,
         unsigned long p = 0;
         for (wchar_t c : portText) {
             if (c < L'0' || c > L'9') {
-                outError = L"Некорректный порт в URL";
+                outError = Tr(L"lng_invalid_port_url");
                 return false;
             }
             p = p * 10 + (unsigned long)(c - L'0');
             if (p > 65535) {
-                outError = L"Некорректный порт в URL";
+                outError = Tr(L"lng_invalid_port_url");
                 return false;
             }
         }
@@ -294,35 +296,34 @@ std::wstring PercentEncodePath(const std::wstring& path) {
 std::wstring WinHttpErrorText(DWORD code) {
     switch (code) {
     case ERROR_WINHTTP_CANNOT_CONNECT:
-        return L"Сервер недоступен: не удалось установить соединение";
+        return Tr(L"lng_server_unavailable_failed_establish_connection");
     case ERROR_WINHTTP_TIMEOUT:
-        return L"Сервер не ответил вовремя (таймаут)";
+        return Tr(L"lng_server_respond_time_timeout");
     case ERROR_WINHTTP_NAME_NOT_RESOLVED:
-        return L"Не удалось разрешить DNS-имя сервера";
+        return Tr(L"lng_failed_resolve_server_dns_name");
     case ERROR_WINHTTP_SECURE_FAILURE:
-        return L"Ошибка TLS: сертификат сервера не прошёл проверку";
+        return Tr(L"lng_tls_error_server_certificate_failed_verification");
     case ERROR_WINHTTP_CONNECTION_ERROR:
-        return L"Соединение с сервером прервано";
+        return Tr(L"lng_connection_server_interrupted");
     case ERROR_WINHTTP_INVALID_URL:
-        return L"Некорректный URL запроса";
+        return Tr(L"lng_invalid_request_url");
     case ERROR_WINHTTP_UNRECOGNIZED_SCHEME:
-        return L"Неподдерживаемая схема URL";
+        return Tr(L"lng_unsupported_url_scheme");
     case ERROR_WINHTTP_INVALID_SERVER_RESPONSE:
-        return L"Сервер вернул некорректный HTTP-ответ";
+        return Tr(L"lng_server_returned_invalid_http_response");
     case ERROR_WINHTTP_HEADER_NOT_FOUND:
-        return L"В ответе сервера нет ожидаемого заголовка";
+        return Tr(L"lng_server_response_missing_expected_header");
     case ERROR_WINHTTP_RESEND_REQUEST:
-        return L"Запрос требует повторной отправки";
+        return Tr(L"lng_request_retried");
     case ERROR_WINHTTP_CLIENT_AUTH_CERT_NEEDED:
-        return L"Сервер требует клиентский сертификат";
+        return Tr(L"lng_server_requires_client_certificate");
     case ERROR_WINHTTP_OPERATION_CANCELLED:
-        return L"Запрос отменён";
+        return Tr(L"lng_request_cancelled");
     default:
         break;
     }
-    wchar_t buf[64] = {};
-    swprintf_s(buf, L"Сетевая ошибка WinHTTP (код %lu)", (unsigned long)code);
-    return buf;
+    return Lang_Format(Tr(L"lng_winhttp_network_error_code"),
+        {{L"code", std::to_wstring((unsigned long)code)}});
 }
 
 // Обрезает серверный текст до разумной длины и убирает переводы строк.
@@ -385,54 +386,58 @@ std::wstring StatusErrorText(int status, const std::string& body,
     std::wstring msg;
     switch (status) {
     case 301: case 302: case 303: case 307: case 308:
-        msg = L"Сервер перенаправил запрос (HTTP " + std::to_wstring(status) +
-            L"), проверьте baseUrl";
+        msg = Lang_Format(
+            Tr(L"lng_server_redirected_request_http_check_baseurl"),
+            {{L"status", std::to_wstring(status)}});
         break;
     case 400:
-        msg = L"Некорректный запрос (400)";
+        msg = Tr(L"lng_bad_request_400");
         break;
     case 401:
-        msg = L"Неверный логин или пароль (401)";
+        msg = Tr(L"lng_invalid_login_password_401");
         break;
     case 403:
-        msg = L"Доступ запрещён (403)";
+        msg = Tr(L"lng_access_denied_403");
         break;
     case 404:
-        msg = L"Сервер не нашёл эндпоинт (404)";
+        msg = Tr(L"lng_server_find_endpoint_404");
         break;
     case 405:
-        msg = L"Метод не поддерживается сервером (405)";
+        msg = Tr(L"lng_method_supported_server_405");
         break;
     case 408:
-        msg = L"Сервер не дождался запроса (408)";
+        msg = Tr(L"lng_server_timed_out_waiting_request_408");
         break;
     case 413:
-        msg = L"Слишком большое тело запроса (413)";
+        msg = Tr(L"lng_request_body_too_large_413");
         break;
     case 429:
-        msg = L"Слишком много запросов, повторите позже (429)";
+        msg = Tr(L"lng_too_many_requests_try_later_429");
         break;
     case 500:
-        msg = L"Внутренняя ошибка сервера (500)";
+        msg = Tr(L"lng_internal_server_error_500");
         break;
     case 502:
-        msg = L"Ошибка шлюза на стороне сервера (502)";
+        msg = Tr(L"lng_bad_gateway_server_side_502");
         break;
     case 503:
-        msg = L"Сервер временно недоступен (503)";
+        msg = Tr(L"lng_server_temporarily_unavailable_503");
         break;
     case 504:
-        msg = L"Шлюз сервера не ответил вовремя (504)";
+        msg = Tr(L"lng_server_gateway_respond_time_504");
         break;
     default:
         if (status >= 500) {
-            msg = L"Ошибка на сервере (HTTP " + std::to_wstring(status) + L")";
+            msg = Lang_Format(Tr(L"lng_server_error_http"),
+                {{L"status", std::to_wstring(status)}});
         }
         else if (status >= 400) {
-            msg = L"Ошибка запроса (HTTP " + std::to_wstring(status) + L")";
+            msg = Lang_Format(Tr(L"lng_request_error_http"),
+                {{L"status", std::to_wstring(status)}});
         }
         else {
-            msg = L"Неожиданный HTTP-статус " + std::to_wstring(status);
+            msg = Lang_Format(Tr(L"lng_unexpected_http_status"),
+                {{L"status", std::to_wstring(status)}});
         }
         break;
     }
@@ -494,8 +499,8 @@ std::shared_ptr<WinHttpSession> GetSession(std::wstring& outError) {
         WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,
         WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
     if (!h) {
-        outError = L"Не удалось инициализировать WinHTTP: " +
-            WinHttpErrorText(GetLastError());
+        outError = Lang_Format(Tr(L"lng_failed_initialize_winhttp"),
+            {{L"error", WinHttpErrorText(GetLastError())}});
         return nullptr;
     }
 
@@ -561,8 +566,8 @@ bool AddRequestHeader(HINTERNET request, const std::wstring& header,
     if (!WinHttpAddRequestHeaders(request, header.c_str(),
         (DWORD)header.size(),
         WINHTTP_ADDREQ_FLAG_ADD | WINHTTP_ADDREQ_FLAG_REPLACE)) {
-        outError = L"Не удалось добавить HTTP-заголовок: " +
-            WinHttpErrorText(GetLastError());
+        outError = Lang_Format(Tr(L"lng_failed_add_http_header"),
+            {{L"error", WinHttpErrorText(GetLastError())}});
         return false;
     }
     return true;
@@ -589,7 +594,7 @@ bool ReadResponseBody(HINTERNET request, std::string& outBody,
         if (available == 0) return true; // тело закончилось
 
         if (outBody.size() + available > kMaxBody) {
-            OutputDebugStringW(L"[ServerClient] ответ сервера слишком большой\n");
+            OutputDebugStringW(L"[ServerClient] server response too large\n");
             outWinHttpError = ERROR_FILE_TOO_LARGE;
             return false;
         }
@@ -762,19 +767,19 @@ bool Request(const Config& cfg, const std::wstring& method,
     out = HttpResult{};
 
     if (cfg.baseUrl.empty()) {
-        out.error = L"Не задан адрес сервера (baseUrl)";
+        out.error = Tr(L"lng_server_address_baseurl_set");
         return false;
     }
     if (method.empty()) {
-        out.error = L"Не задан HTTP-метод";
+        out.error = Tr(L"lng_http_method_set");
         return false;
     }
     if (path.empty()) {
-        out.error = L"Не задан путь запроса";
+        out.error = Tr(L"lng_request_path_set");
         return false;
     }
     if (body && body->size() > 0xFFFFFFFFull) {
-        out.error = L"Тело запроса слишком велико";
+        out.error = Tr(L"lng_request_body_too_large");
         return false;
     }
 
@@ -818,8 +823,8 @@ bool Request(const Config& cfg, const std::wstring& method,
         httpMethod.c_str(), target.path.c_str(), nullptr,
         WINHTTP_NO_REFERER, WINHTTP_DEFAULT_ACCEPT_TYPES, requestFlags));
     if (!request) {
-        out.error = L"Не удалось создать HTTP-запрос: " +
-            WinHttpErrorText(GetLastError());
+        out.error = Lang_Format(Tr(L"lng_failed_create_http_request"),
+            {{L"error", WinHttpErrorText(GetLastError())}});
         return false;
     }
 
@@ -902,8 +907,8 @@ bool Request(const Config& cfg, const std::wstring& method,
         WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,
         WINHTTP_HEADER_NAME_BY_INDEX, &status, &statusSize,
         WINHTTP_NO_HEADER_INDEX)) {
-        out.error = L"Не удалось получить HTTP-статус ответа: " +
-            WinHttpErrorText(GetLastError());
+        out.error = Lang_Format(Tr(L"lng_failed_get_http_response_status"),
+            {{L"error", WinHttpErrorText(GetLastError())}});
         return false;
     }
     out.httpStatus = (int)status;
@@ -924,8 +929,8 @@ bool Request(const Config& cfg, const std::wstring& method,
         DWORD readError = 0;
         if (!ReadResponseBody(request.get(), responseBody, readError)) {
             out.body = std::move(responseBody);
-            out.error = L"Не удалось прочитать тело ответа: " +
-                WinHttpErrorText(readError);
+            out.error = Lang_Format(Tr(L"lng_failed_read_response_body"),
+                {{L"error", WinHttpErrorText(readError)}});
             DebugLog(L"[taskas_server] " + httpMethod + L" " + DebugUrl(target) +
                 L" body read failed\n");
             return false;
@@ -948,11 +953,10 @@ bool Request(const Config& cfg, const std::wstring& method,
         if (hasDeclaredLength && !hasContentEncoding && declaredLength > 0 &&
             (unsigned long long)responseBody.size() != declaredLength) {
             out.body = std::move(responseBody);
-            out.error = L"Ответ сервера получен не полностью (" +
-                std::to_wstring((unsigned long long)responseBody.size()) +
-                L" из " +
-                std::to_wstring(declaredLength) +
-                L" байт)";
+            out.error = Lang_Format(
+                Tr(L"lng_server_response_received_incompletely_bytes"),
+                {{L"done", std::to_wstring((unsigned long long)responseBody.size())},
+                 {L"total", std::to_wstring(declaredLength)}});
             return false;
         }
     }
@@ -991,11 +995,11 @@ bool DownloadFileToPath(const Config& cfg, const std::wstring& path,
     if (outETag) outETag->clear();
 
     if (cfg.baseUrl.empty()) {
-        outError = L"Не задан адрес сервера (baseUrl)";
+        outError = Tr(L"lng_server_address_baseurl_set");
         return false;
     }
     if (path.empty()) {
-        outError = L"Не задан путь запроса";
+        outError = Tr(L"lng_request_path_set");
         return false;
     }
 
@@ -1023,8 +1027,8 @@ bool DownloadFileToPath(const Config& cfg, const std::wstring& path,
         target.path.c_str(), nullptr, WINHTTP_NO_REFERER,
         WINHTTP_DEFAULT_ACCEPT_TYPES, requestFlags));
     if (!request) {
-        outError = L"Не удалось создать HTTP-запрос: " +
-            WinHttpErrorText(GetLastError());
+        outError = Lang_Format(Tr(L"lng_failed_create_http_request"),
+            {{L"error", WinHttpErrorText(GetLastError())}});
         return false;
     }
 
@@ -1057,8 +1061,8 @@ bool DownloadFileToPath(const Config& cfg, const std::wstring& path,
         WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,
         WINHTTP_HEADER_NAME_BY_INDEX, &status, &statusSize,
         WINHTTP_NO_HEADER_INDEX)) {
-        outError = L"Не удалось получить HTTP-статус ответа: " +
-            WinHttpErrorText(GetLastError());
+        outError = Lang_Format(Tr(L"lng_failed_get_http_response_status"),
+            {{L"error", WinHttpErrorText(GetLastError())}});
         return false;
     }
     if (outHttpStatus) *outHttpStatus = (int)status;
@@ -1108,7 +1112,7 @@ bool DownloadFileToPath(const Config& cfg, const std::wstring& path,
     std::ofstream out(std::filesystem::path(destW),
         std::ios::binary | std::ios::trunc);
     if (!out) {
-        outError = L"Не удалось создать файл для сохранения";
+        outError = Tr(L"lng_failed_create_file_saving");
         return false;
     }
 
@@ -1118,15 +1122,15 @@ bool DownloadFileToPath(const Config& cfg, const std::wstring& path,
         if (cancel && cancel->load()) {
             out.close();
             DeleteFileW(destW.c_str());
-            outError = L"Отменено пользователем";
+            outError = Tr(L"lng_cancelled_user");
             return false;
         }
         DWORD available = 0;
         if (!WinHttpQueryDataAvailable(request.get(), &available)) {
             out.close();
             DeleteFileW(destW.c_str());
-            outError = L"Не удалось прочитать данные: " +
-                WinHttpErrorText(GetLastError());
+            outError = Lang_Format(Tr(L"lng_failed_read_data"),
+                {{L"error", WinHttpErrorText(GetLastError())}});
             return false;
         }
         if (available == 0) break;
@@ -1136,8 +1140,8 @@ bool DownloadFileToPath(const Config& cfg, const std::wstring& path,
         if (!WinHttpReadData(request.get(), buf.data(), want, &read)) {
             out.close();
             DeleteFileW(destW.c_str());
-            outError = L"Не удалось прочитать данные: " +
-                WinHttpErrorText(GetLastError());
+            outError = Lang_Format(Tr(L"lng_failed_read_data"),
+                {{L"error", WinHttpErrorText(GetLastError())}});
             return false;
         }
         if (read == 0) break;
@@ -1145,14 +1149,14 @@ bool DownloadFileToPath(const Config& cfg, const std::wstring& path,
         if (!out) {
             out.close();
             DeleteFileW(destW.c_str());
-            outError = L"Ошибка записи файла на диск";
+            outError = Tr(L"lng_error_writing_file_disk");
             return false;
         }
         done += read;
         if (progress && !progress(done, total)) {
             out.close();
             DeleteFileW(destW.c_str());
-            outError = L"Отменено пользователем";
+            outError = Tr(L"lng_cancelled_user");
             return false;
         }
     }
@@ -1161,9 +1165,9 @@ bool DownloadFileToPath(const Config& cfg, const std::wstring& path,
     // Обрыв потока: не выдаём усечённый файл за успешное скачивание.
     if (total > 0 && done != total) {
         DeleteFileW(destW.c_str());
-        outError = L"Файл получен не полностью (" +
-            std::to_wstring((unsigned long long)done) + L" из " +
-            std::to_wstring((unsigned long long)total) + L" байт)";
+        outError = Lang_Format(Tr(L"lng_file_received_incompletely_bytes"),
+            {{L"done", std::to_wstring((unsigned long long)done)},
+             {L"total", std::to_wstring((unsigned long long)total)}});
         return false;
     }
     if (outBytes) *outBytes = done;
@@ -1178,7 +1182,7 @@ bool Ping(const Config& cfg, HttpResult& out) {
     anonymousCfg.password.clear();
 
     if (!Request(anonymousCfg, L"GET", L"/api/ping.php", nullptr, L"", out)) {
-        if (out.error.empty()) out.error = L"Сервер недоступен";
+        if (out.error.empty()) out.error = Tr(L"lng_server_unavailable");
         return false;
     }
 
@@ -1194,7 +1198,7 @@ bool Ping(const Config& cfg, HttpResult& out) {
                     out.ok = false;
                     out.error = ExtractServerError(out.body);
                     if (out.error.empty()) {
-                        out.error = L"Сервер сообщил об ошибке (ping)";
+                        out.error = Tr(L"lng_server_reported_error_ping");
                     }
                     return false;
                 }
@@ -1216,11 +1220,11 @@ bool Login(const Config& cfg, std::wstring& outUserId,
     if (outHttpStatus) *outHttpStatus = 0;
 
     if (cfg.login.empty()) {
-        outError = L"Не задан логин";
+        outError = Tr(L"lng_login_set");
         return false;
     }
     if (cfg.password.empty()) {
-        outError = L"Не задан пароль";
+        outError = Tr(L"lng_password_set");
         return false;
     }
 
@@ -1235,12 +1239,12 @@ bool Login(const Config& cfg, std::wstring& outUserId,
     if (outHttpStatus) *outHttpStatus = result.httpStatus;
     if (!requestOk) {
         outError = result.error.empty()
-            ? L"Не удалось выполнить вход на сервер"
+            ? Tr(L"lng_failed_log_server")
             : result.error;
         return false;
     }
     if (result.body.empty()) {
-        outError = L"Сервер вернул пустой ответ на /api/login.php";
+        outError = Tr(L"lng_server_returned_empty_response_api_login_php");
         return false;
     }
 
@@ -1249,11 +1253,11 @@ bool Login(const Config& cfg, std::wstring& outUserId,
         response = json::parse(result.body);
     }
     catch (...) {
-        outError = L"Сервер вернул некорректный JSON на /api/login.php";
+        outError = Tr(L"lng_server_returned_invalid_json_api_login_php");
         return false;
     }
     if (!response.is_object()) {
-        outError = L"Сервер вернул неожиданный ответ на /api/login.php";
+        outError = Tr(L"lng_server_returned_unexpected_response_api_login_php");
         return false;
     }
 
@@ -1269,7 +1273,7 @@ bool Login(const Config& cfg, std::wstring& outUserId,
     }
     if (!serverOk) {
         outError = ExtractServerError(result.body);
-        if (outError.empty()) outError = L"Неверный логин или пароль";
+        if (outError.empty()) outError = Tr(L"lng_invalid_login_password");
         return false;
     }
 
@@ -1293,7 +1297,7 @@ bool Login(const Config& cfg, std::wstring& outUserId,
     if (outLogin.empty()) outLogin = cfg.login;
 
     if (outUserId.empty()) {
-        DebugLog(L"[taskas_server] login: сервер не вернул user_id\n");
+        DebugLog(L"[taskas_server] login: server did not return user_id\n");
     }
     return true;
 }
@@ -1329,13 +1333,13 @@ bool Sync(const Config& cfg, const std::string& requestJson,
 
     if (!ok) {
         if (result.timedOut) {
-            outError = L"Сервер не ответил вовремя (таймаут 120 с). "
-                L"Проверьте доступность " + cfg.baseUrl +
-                L"/api/ping.php, а также nginx и PHP-FPM на сервере.";
+            outError = Lang_Format(
+                Tr(L"lng_server_respond_time_120_s_timeout_check_api"),
+                {{L"url", cfg.baseUrl}});
         }
         else {
             outError = result.error.empty()
-                ? L"Ошибка синхронизации с сервером"
+                ? Tr(L"lng_server_sync_error")
                 : result.error;
         }
         DebugLog(L"[taskas_server] sync failed after " +
@@ -1344,7 +1348,7 @@ bool Sync(const Config& cfg, const std::string& requestJson,
         return false;
     }
     if (result.body.empty()) {
-        outError = L"Сервер вернул пустой ответ на /api/sync.php";
+        outError = Tr(L"lng_server_returned_empty_response_api_sync_php");
         return false;
     }
 

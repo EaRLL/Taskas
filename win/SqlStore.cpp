@@ -10,6 +10,7 @@
 //   outbox(entity,id,generation) — постоянные пометки локальных изменений
 #define NOMINMAX
 #include "SqlStore.h"
+#include "Lang.h"
 
 #include "AppSettings.h"
 #include "NotesStore.h"
@@ -670,7 +671,8 @@ namespace SqlStore {
         if (!dir.empty() && dir.back() != L'\\') dir += L'\\';
         dir += L"data";
         if (!AppPaths::EnsureDir(dir)) {
-            SetError(L"не удалось создать папку данных: " + dir);
+            SetError(Lang_Format(Tr(L"lng_failed_create_data_folder"),
+                {{L"path", dir}}));
             return false;
         }
         g_dbPath = dir + L"\\taskas.db";
@@ -678,7 +680,8 @@ namespace SqlStore {
         sqlite3* db = nullptr;
         const int rc = sqlite3_open16(g_dbPath.c_str(), &db);
         if (rc != SQLITE_OK || !db) {
-            SetError(L"не удалось открыть БД " + g_dbPath);
+            SetError(Lang_Format(Tr(L"lng_failed_open_database"),
+                {{L"path", g_dbPath}}));
             if (db) sqlite3_close(db);
             return false;
         }
@@ -692,7 +695,7 @@ namespace SqlStore {
         }
 
         g_ready = true;
-        OutputDebugStringW((L"[SqlStore] БД: " + g_dbPath + L"\n").c_str());
+        OutputDebugStringW((L"[SqlStore] DB: " + g_dbPath + L"\n").c_str());
 
         if (!LoadTaskShadow() || !LoadNoteShadows()) {
             g_ready = false;
@@ -808,7 +811,7 @@ namespace SqlStore {
         // есть — это признак сбоя загрузки, а не удаления (удаление всегда
         // оставляет надгробие). Лучше не записать, чем потерять всё.
         if (rows.empty() && !g_taskShadow.empty()) {
-            SetError(L"SaveTasks: пустой снимок при непустой БД — запись отклонена");
+            SetError(Tr(L"lng_savetasks_empty_snapshot_non_empty_database_write_rejected"));
             return false;
         }
 
@@ -998,7 +1001,7 @@ namespace SqlStore {
         if (noteRows.empty() && textRows.empty() && folderRows.empty() &&
             (!g_noteShadow.empty() || !g_textShadow.empty() ||
                 !g_folderShadow.empty())) {
-            SetError(L"SaveNotes: пустой снимок при непустой БД — запись отклонена");
+            SetError(Tr(L"lng_savenotes_empty_snapshot_non_empty_database_write_rejected"));
             return false;
         }
 

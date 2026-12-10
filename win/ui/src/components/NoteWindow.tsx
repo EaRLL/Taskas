@@ -21,6 +21,7 @@ import {
     insertCodeBlock,
     EditResult,
 } from '../lib/mdToolbar';
+import {t,pluralCategory} from '../i18n';
 import './notes.css';
 
 interface Props {
@@ -152,7 +153,7 @@ const NoteWindow: React.FC<Props>=({
             if(sentQueueRef.current.length===0) return;
             sentQueueRef.current=[];
             setSaveState('error');
-            setSaveError('приложение не подтвердило сохранение (нет ответа)');
+            setSaveError(t('lng_application_confirm_save_no_response'));
             // Очередь очищена — текст может отличаться от подтверждённого:
             // dirty обязан остаться true, иначе закрытие потеряет правку.
             setDirtyBoth(textRef.current!==originalRef.current);
@@ -315,7 +316,7 @@ const NoteWindow: React.FC<Props>=({
                         sentQueueRef.current=[];
                         clearSaveTimer();
                         setSaveState('conflict');
-                        setSaveError('Заметка была изменена в другом месте — ваши правки не сохранены.');
+                        setSaveError(t('lng_note_changed_elsewhere_edits_saved_2'));
                         setSyncState('idle');
                         return;
                     }
@@ -354,7 +355,7 @@ const NoteWindow: React.FC<Props>=({
                     sentQueueRef.current=[];
                     clearSaveTimer();
                     setSaveState('error');
-                    setSaveError(msg.payload.error??'Не удалось сохранить');
+                    setSaveError(msg.payload.error??t('lng_failed_save'));
                     setDirtyBoth(textRef.current!==originalRef.current);
                 }
             } else if(isNOTES_UPDATED(msg)) {
@@ -742,33 +743,33 @@ const NoteWindow: React.FC<Props>=({
     let statusText='';
     let statusIsError=false;
     if(loading) {
-        statusText='Загрузка...';
+        statusText=t('lng_loading');
     } else if(loadError) {
-        statusText='Ошибка загрузки: '+loadError;
+        statusText=t('lng_load_error',{error:loadError});
         statusIsError=true;
     } else if(saveState==='conflict') {
-        statusText='Заметка изменена в другом месте — правки не сохранены';
+        statusText=t('lng_note_changed_elsewhere_edits_saved');
         statusIsError=true;
     } else if(saveState==='saving') {
-        statusText='Сохранение...';
+        statusText=t('lng_saving');
     } else if(saveState==='error') {
-        statusText='Ошибка сохранения'+(saveError? `: ${saveError}`:'');
+        statusText=saveError? t('lng_save_error_2',{error:saveError}):t('lng_save_error');
         statusIsError=true;
     } else if(saveState==='saved') {
         if(syncState==='pending') {
-            statusText='Синхронизация ...';
+            statusText=t('lng_syncing_2');
         } else if(syncState==='synced') {
-            statusText='Сохранено и синхронизировано';
+            statusText=t('lng_saved_synced');
         } else if(syncState==='failed') {
-            statusText='Сохранено локально (синхронизация не удалась)';
+            statusText=t('lng_saved_locally_sync_failed');
             statusIsError=true;
         } else {
-            statusText='Сохранено локально';
+            statusText=t('lng_saved_locally');
         }
     } else if(dirty) {
-        statusText='Есть несохранённые изменения';
+        statusText=t('lng_unsaved_changes');
     } else {
-        statusText='Готово';
+        statusText=t('lng_done');
     }
 
     const storeFolderPath=folderPathFromStore(folders,note.folderId);
@@ -776,14 +777,14 @@ const NoteWindow: React.FC<Props>=({
     const hasFolder=!!rawFolderPath||!!note.folderId;
     const breadcrumb=breadcrumbFromPath(rawFolderPath,hasFolder);
     const wordCount=text.trim()?text.trim().split(/\s+/).filter(Boolean).length:0;
-    const mod10=wordCount%10, mod100=wordCount%100;
+    const wordCategory=pluralCategory(wordCount);
     const wordLabel=wordCount===0
-        ? '0 слов'
-        : mod10===1&&mod100!==11
-            ? `${wordCount} слово`
-            : mod10>=2&&mod10<=4&&!(mod100>=12&&mod100<=14)
-                ? `${wordCount} слова`
-                : `${wordCount} слов`;
+        ? t('lng_0_words')
+        : wordCategory==='one'
+            ? t('lng_word',{count:wordCount})
+            : wordCategory==='few'
+                ? t('lng_words_2',{count:wordCount})
+                : t('lng_words',{count:wordCount});
 
     return (
         <div
@@ -820,10 +821,10 @@ style={{cursor:'default'}}
                 <div className="note-floating-actions">
                     <div className="note-tabs" onMouseDown={(e) => e.stopPropagation()}>
                         <button className={`note-tab${tab==='edit'? ' active':''}`} onClick={() => setTab('edit')}>
-                            Редактор
+                            {t('lng_editor')}
                         </button>
                         <button className={`note-tab${tab==='view'? ' active':''}`} onClick={() => setTab('view')}>
-                            Просмотр
+                            {t('lng_preview')}
                         </button>
                     </div>
                     <button
@@ -831,21 +832,21 @@ style={{cursor:'default'}}
                         onClick={handleSave}
                         disabled={!canSave}
                     >
-                        {saveState==='saving'? 'Сохранение...':'Сохранить'}
+                        {saveState==='saving'? t('lng_saving'):t('lng_save')}
                     </button>
                     {standalone? (
-                        <div className="window-controls note-window-controls" role="group" aria-label="Окно заметки">
+                        <div className="window-controls note-window-controls" role="group" aria-label={t('lng_note_window')}>
                             <span className="win-sep" />
                             <button className="win-btn" onClick={() => sendMessage('NOTE_WINDOW_MINIMIZE')}
-                                title="Свернуть окно" aria-label="Свернуть окно">
+                                title={t('lng_minimize_window')} aria-label={t('lng_minimize_window')}>
                                 <svg width="10" height="10" viewBox="0 0 10 10" fill="none"
                                     stroke="currentColor" strokeWidth="1.25" strokeLinecap="round">
                                     <path d="M2 5h6" />
                                 </svg>
                             </button>
                             <button className="win-btn" onClick={() => sendMessage('NOTE_WINDOW_TOGGLE_MAXIMIZE')}
-                                title={maximized? 'Восстановить окно':'Развернуть окно'}
-                                aria-label={maximized? 'Восстановить окно':'Развернуть окно'}>
+                                title={maximized? t('lng_restore_window'):t('lng_maximize_window')}
+                                aria-label={maximized? t('lng_restore_window'):t('lng_maximize_window')}>
                                 {maximized? (
                                     <svg width="10" height="10" viewBox="0 0 10 10" fill="none"
                                         stroke="currentColor" strokeWidth="1.15">
@@ -860,7 +861,7 @@ style={{cursor:'default'}}
                                 )}
                             </button>
                             <button className="win-btn close" onClick={() => sendMessage('NOTE_WINDOW_CLOSE')}
-                                title="Закрыть окно" aria-label="Закрыть окно">
+                                title={t('lng_close_window')} aria-label={t('lng_close_window')}>
                                 <svg width="10" height="10" viewBox="0 0 10 10" fill="none"
                                     stroke="currentColor" strokeWidth="1.25" strokeLinecap="round">
                                     <path d="M2.2 2.2l5.6 5.6M7.8 2.2 2.2 7.8" />
@@ -868,43 +869,43 @@ style={{cursor:'default'}}
                             </button>
                         </div>
                     ):(
-                        <button className="note-floating-close" onClick={handleClose} title="Закрыть">×</button>
+                        <button className="note-floating-close" onClick={handleClose} title={t('lng_close')}>×</button>
                     )}
                 </div>
             </div>
 
                 {tab==='edit'&&!loading&&!loadError&&(
-    <div className="note-md-toolbar" role="toolbar" aria-label="Форматирование Markdown">
-        <button type="button" title="Отменить (Ctrl+Z)" aria-label="Отменить (Ctrl+Z)"
+    <div className="note-md-toolbar" role="toolbar" aria-label={t('lng_markdown_formatting')}>
+        <button type="button" title={t('lng_undo_ctrl_z')} aria-label={t('lng_undo_ctrl_z')}
             aria-keyshortcuts="Control+Z" onClick={undoEdit} disabled={history.past.length===0}>&#8630;</button>
-        <button type="button" title="Вернуть (Ctrl+Y)" aria-label="Вернуть (Ctrl+Y)"
+        <button type="button" title={t('lng_redo_ctrl_y')} aria-label={t('lng_redo_ctrl_y')}
             aria-keyshortcuts="Control+Y" onClick={redoEdit} disabled={history.future.length===0}>&#8631;</button>
         <span className="note-md-sep"/>
-        <button type="button" title="Жирный (Ctrl+B)" onClick={mdBold}><b>B</b></button>
-        <button type="button" title="Курсив (Ctrl+I)" onClick={mdItalic}><i>I</i></button>
-        <button type="button" title="Зачёркнутый" onClick={mdStrike}><s>S</s></button>
+        <button type="button" title={t('lng_bold_ctrl_b')} onClick={mdBold}><b>B</b></button>
+        <button type="button" title={t('lng_italic_ctrl')} onClick={mdItalic}><i>I</i></button>
+        <button type="button" title={t('lng_strikethrough')} onClick={mdStrike}><s>S</s></button>
         <span className="note-md-sep"/>
-        <button type="button" title="Заголовок 1" onClick={mdH1}>H1</button>
-        <button type="button" title="Заголовок 2" onClick={mdH2}>H2</button>
-        <button type="button" title="Заголовок 3" onClick={mdH3}>H3</button>
+        <button type="button" title={t('lng_heading_1')} onClick={mdH1}>H1</button>
+        <button type="button" title={t('lng_heading_2')} onClick={mdH2}>H2</button>
+        <button type="button" title={t('lng_heading_3')} onClick={mdH3}>H3</button>
         <span className="note-md-sep"/>
-        <button type="button" title="Маркированный список" onClick={mdBullet}>&bull;</button>
-        <button type="button" title="Нумерованный список" onClick={mdOrdered}>1.</button>
-        <button type="button" title="Чекбокс" onClick={mdCheckbox}>&#9744;</button>
-        <button type="button" title="Цитата" onClick={mdQuote}>&gt;</button>
+        <button type="button" title={t('lng_bulleted_list')} onClick={mdBullet}>&bull;</button>
+        <button type="button" title={t('lng_numbered_list')} onClick={mdOrdered}>1.</button>
+        <button type="button" title={t('lng_checkbox')} onClick={mdCheckbox}>&#9744;</button>
+        <button type="button" title={t('lng_quote')} onClick={mdQuote}>&gt;</button>
         <span className="note-md-sep"/>
-        <button type="button" title="Код в строке" onClick={mdInlineCode}>&lt;/&gt;</button>
-        <button type="button" title="Блок кода" onClick={mdCodeBlock}>```</button>
-        <button type="button" title="Ссылка (Ctrl+K)" onClick={mdLink}>&#128279;</button>
-        <button type="button" title="Таблица" onClick={mdTable}>&#9638;</button>
-        <button type="button" title="Горизонтальная линия" onClick={mdHr}>&mdash;</button>
+        <button type="button" title={t('lng_inline_code')} onClick={mdInlineCode}>&lt;/&gt;</button>
+        <button type="button" title={t('lng_code_block')} onClick={mdCodeBlock}>```</button>
+        <button type="button" title={t('lng_link_ctrl_k')} onClick={mdLink}>&#128279;</button>
+        <button type="button" title={t('lng_table')} onClick={mdTable}>&#9638;</button>
+        <button type="button" title={t('lng_horizontal_line')} onClick={mdHr}>&mdash;</button>
     </div>
                 )}
 
                 <div className="note-body">
                     {
                         loading?(
-                    <div className="note-status">Загрузка...</div>
+                    <div className="note-status">{t('lng_loading')}</div>
                 ) : tab==='edit'? (
     <textarea
                         ref={textareaRef}
@@ -945,23 +946,23 @@ onKeyDown={(e) => {
         <div className="note-wordcount">{wordLabel}</div>
         <div className="note-footer-right">
             {saveState==='conflict'&&(
-                <div className="note-conflict" role="group" aria-label="Конфликт версий заметки">
-                    <button className="modal-btn" onClick={reloadFromDisk} title="Взять версию с диска, черновик будет потерян">
-                        Загрузить новую версию
+                <div className="note-conflict" role="group" aria-label={t('lng_note_version_conflict')}>
+                    <button className="modal-btn" onClick={reloadFromDisk} title={t('lng_take_disk_version_draft_lost')}>
+                        {t('lng_load_new_version')}
                     </button>
-                    <button className="modal-btn primary" onClick={forceSave} title="Записать мою версию поверх">
-                        Сохранить мою версию
+                    <button className="modal-btn primary" onClick={forceSave} title={t('lng_overwrite_version')}>
+                        {t('lng_save_version')}
                     </button>
                 </div>
             )}
             {dirty&&saveState!=='saving'&&saveState!=='conflict'&&(
-                <span className="note-autosave-hint" title="Правки сохраняются автоматически">
-                    автосохранение
+                <span className="note-autosave-hint" title={t('lng_edits_saved_automatically')}>
+                    {t('lng_autosave')}
                 </span>
             )}
             {loadError&&(
                 <button className="modal-btn" onClick={retryLoad}>
-                    Повторить
+                    {t('lng_retry')}
                 </button>
             )}
             <div className="note-status" role="status" aria-live="polite">{statusText}</div>

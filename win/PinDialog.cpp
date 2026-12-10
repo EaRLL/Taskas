@@ -2,6 +2,7 @@
 #define NOMINMAX
 #include <windows.h>
 #include <windowsx.h>
+#include "Lang.h"
 #include <dwmapi.h>
 #include <string>
 #include <gdiplus.h>
@@ -297,8 +298,7 @@ namespace {
     // он не совпадёт ни с одним сохранённым, и вход будет отклонён.
     std::string HashPinNow(const std::wstring& entered) {
         if (!IsValidPinSalt(g_pinSalt)) {
-            OutputDebugStringW(L"[PinDialog] соль PIN отсутствует или неверного "
-                L"формата — вход отклонён\n");
+            OutputDebugStringW(L"[PinDialog] PIN salt missing or malformed - login rejected\n");
             return "";
         }
         std::string utf8 = W2U8(entered);
@@ -474,7 +474,7 @@ namespace {
                 hwnd, nullptr, hInst, st);
 
             st->hBtnOk = ClBtn_Create(hwnd, hInst,
-                st->createMode ? L"Создать" : L"Войти",
+                (st->createMode ? Tr(L"lng_create") : Tr(L"lng_log_in")).c_str(),
                 0, 0, 10, 10,
                 [](void* ud) {
                     HWND h = (HWND)ud;
@@ -483,7 +483,7 @@ namespace {
                         PostMessageW(h, WM_PIN_CONFIRM, 1, 0);
                 }, hwnd, true);
 
-            st->hBtnCancel = ClBtn_Create(hwnd, hInst, L"Отмена",
+            st->hBtnCancel = ClBtn_Create(hwnd, hInst, Tr(L"lng_cancel").c_str(),
                 0, 0, 10, 10,
                 [](void* ud) {
                     PostMessageW((HWND)ud, WM_PIN_CONFIRM, 0, 0);
@@ -520,20 +520,22 @@ namespace {
             SetTextColor(hdc, Theme::Text);
             HFONT oldF = (HFONT)SelectObject(hdc, st->hFontTitle);
             RECT titleRc = { PAD, 18, rc.right - PAD, 18 + LABEL_H };
-            DrawTextW(hdc, st->createMode ? L"Создание PIN-кода" : L"PIN-код",
+            DrawTextW(hdc,
+                (st->createMode ? Tr(L"lng_create_pin") : Tr(L"lng_pin")).c_str(),
                 -1, &titleRc, DT_SINGLELINE | DT_VCENTER | DT_LEFT | DT_NOPREFIX);
             SelectObject(hdc, oldF);
             oldF = (HFONT)SelectObject(hdc, st->hFontBody);
             SetTextColor(hdc, Theme::SubText);
             RECT hintRc = { PAD, 48, rc.right - PAD, 48 + LABEL_H };
             DrawTextW(hdc,
-                st->createMode ? L"Придумайте PIN из 4–8 цифр" : L"Введите PIN для входа",
+                (st->createMode ? Tr(L"lng_choose_pin_4_8_digits")
+                                : Tr(L"lng_enter_pin_log")).c_str(),
                 -1, &hintRc, DT_SINGLELINE | DT_VCENTER | DT_LEFT | DT_NOPREFIX);
             SetTextColor(hdc, Theme::Text);
             if (st->errorShown) {
                 SetTextColor(hdc, Theme::StatusErrorText);
                 RECT errRc = { PAD, 148, rc.right - PAD, 148 + LABEL_H };
-                DrawTextW(hdc, L"Неверный PIN-код", -1, &errRc,
+                DrawTextW(hdc, Tr(L"lng_invalid_pin").c_str(), -1, &errRc,
                     DT_SINGLELINE | DT_VCENTER | DT_LEFT | DT_NOPREFIX);
                 SetTextColor(hdc, Theme::Text);
             }
@@ -553,8 +555,7 @@ namespace {
                 if (g_pinSalt.empty()) {
                     // BCryptGenRandom недоступен: корректную соль создать нельзя,
                     // а писать в настройки заведомо неверную — нельзя тем более.
-                    OutputDebugStringW(L"[PinDialog] не удалось создать соль PIN "
-                        L"(BCryptGenRandom)\n");
+                    OutputDebugStringW(L"[PinDialog] failed to create PIN salt (BCryptGenRandom)\n");
                     st->errorShown = true;
                     InvalidateRect(hwnd, nullptr, FALSE);
                     return 0;

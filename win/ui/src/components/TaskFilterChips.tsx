@@ -1,6 +1,7 @@
 import React,{useMemo} from 'react';
 import {useTasks} from '../store/tasks';
 import {todayYMD} from '../lib/calendar';
+import {t} from '../i18n';
 
 export type TaskFilterType='all'|'overdue'|'today'|'tomorrow'|'recent';
 
@@ -37,31 +38,31 @@ const TaskFilterChips: React.FC<Props>=({activeFilter,onFilterChange}) => {
                 className={`filter-chip ${activeFilter==='all'? 'active':''}`}
                 onClick={() => onFilterChange('all')}
             >
-                Все {counts.all}
+                {t('lng_all',{count:counts.all})}
             </button>
             <button
                 className={`filter-chip ${activeFilter==='overdue'? 'active':''}`}
                 onClick={() => onFilterChange('overdue')}
             >
-                Просроченные {counts.overdue}
+                {t('lng_overdue',{count:counts.overdue})}
             </button>
             <button
                 className={`filter-chip ${activeFilter==='today'? 'active':''}`}
                 onClick={() => onFilterChange('today')}
             >
-                Сегодня {counts.today}
+                {t('lng_today_2',{count:counts.today})}
             </button>
             <button
                 className={`filter-chip ${activeFilter==='tomorrow'? 'active':''}`}
                 onClick={() => onFilterChange('tomorrow')}
             >
-                Завтра {counts.tomorrow}
+                {t('lng_tomorrow_2',{count:counts.tomorrow})}
             </button>
             <button
                 className={`filter-chip ${activeFilter==='recent'? 'active':''}`}
                 onClick={() => onFilterChange('recent')}
             >
-                Последние
+                {t('lng_recent')}
             </button>
         </div>
     );

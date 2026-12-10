@@ -1,16 +1,18 @@
 import React,{useEffect,useRef,useState} from 'react';
 import Modal from './Modal';
 import {SettingsPayload,SettingsSavePayload,isSETTINGS,isSERVER_TEST_RESULT} from '../../ipc/types';
+import type {LanguageInfo} from '../../i18n';
+import {t} from '../../i18n';
 import {sendMessage,onMessage} from '../../ipc';
 import './dialogs.css';
 
 type Tab='general'|'markdown'|'server';
 
 const INTERVALS=[
-    {label: 'Автосохранение выключено',minutes: 0},
-    {label: 'Каждые 3 минуты',minutes: 3},
-    {label: 'Каждые 10 минут',minutes: 10},
-    {label: 'Каждый 1 час',minutes: 60},
+    {label: 'lng_autosave_off',minutes: 0},
+    {label: 'lng_every_3_minutes',minutes: 3},
+    {label: 'lng_every_10_minutes',minutes: 10},
+    {label: 'lng_every_1_hour',minutes: 60},
 ];
 
 // Сколько ждём SERVER_TEST_RESULT и подтверждение SAVE_SETTINGS.
@@ -18,6 +20,9 @@ const SERVER_TEST_TIMEOUT_MS=20000;
 const APPLY_TIMEOUT_MS=10000;
 // Сколько держим подтверждение «Отменить без сохранения».
 const CANCEL_CONFIRM_MS=5000;
+
+// Служебный режим: показывать lng_* ID вместо переводов. В JSON его нет.
+const DEBUG_LANGUAGE: LanguageInfo={code: 'debug',name: '\\debug'};
 
 const SettingsDialog: React.FC<{onClose: () => void}>=({onClose}) => {
     const [tab,setTab]=useState<Tab>('general');
@@ -27,6 +32,9 @@ const SettingsDialog: React.FC<{onClose: () => void}>=({onClose}) => {
     const [saveOnExit,setSaveOnExit]=useState(true);
     const [hideCompleted,setHideCompleted]=useState(false);
     const [sync,setSync]=useState(2);
+    // Язык интерфейса: применяется только по кнопке «Применить».
+    const [languageCode,setLanguageCode]=useState('ru');
+    const [languageAvailable,setLanguageAvailable]=useState<LanguageInfo[]>([]);
     const [themeCurrent,setThemeCurrent]=useState('');
     const [themeNames,setThemeNames]=useState<string[]>([]);
     const [cssFiles,setCssFiles]=useState('');
@@ -67,6 +75,7 @@ const SettingsDialog: React.FC<{onClose: () => void}>=({onClose}) => {
             login: serverLogin,
             ...(serverPassword.length>0? {password: serverPassword}: {}),
         },
+        language: {code: languageCode},
         themes: {current: themeCurrent,names: themeNames},
     });
 
@@ -90,6 +99,11 @@ const SettingsDialog: React.FC<{onClose: () => void}>=({onClose}) => {
             url: p.server?.url ?? '',
             login: p.server?.login ?? '',
         },
+        language: {
+            code: (typeof p.language?.code==='string'&&p.language.code.trim()!=='')
+                ? p.language.code
+                : 'ru',
+        },
         themes: {current: p.themes.current,names: p.themes.names},
     });
 
@@ -106,6 +120,17 @@ const SettingsDialog: React.FC<{onClose: () => void}>=({onClose}) => {
         setJsFiles(p.markdown.JsFiles);
         // Если поля JsEnabled нет в SETTINGS — считаем, что JS запрещён.
         setJsEnabled(p.markdown.JsEnabled===true);
+        // Язык: из SETTINGS берём только code и available; strings нужны
+        // i18n-слою, в форме настроек они не участвуют.
+        const language=p.language;
+        const languageCode=(typeof language?.code==='string'&&language.code.trim()!=='')
+            ? language.code
+            : 'ru';
+        const languageAvailable=(Array.isArray(language?.available)&&language.available.length>0)
+            ? language.available
+            : [];
+        setLanguageCode(languageCode);
+        setLanguageAvailable(languageAvailable);
         setThemeCurrent(p.themes.current);
         setThemeNames(p.themes.names);
         // Сервер Taskas: секция необязательна. Сохранённый пароль native-слой
@@ -213,7 +238,7 @@ const SettingsDialog: React.FC<{onClose: () => void}>=({onClose}) => {
             setServerTesting(false);
             setServerTest({
                 ok: false,
-                message: `Сервер не ответил за ${Math.round(SERVER_TEST_TIMEOUT_MS/1000)} секунд. Проверьте адрес и сеть.`,
+                message: t('lng_server_respond_seconds_check_address_network',{seconds:Math.round(SERVER_TEST_TIMEOUT_MS/1000)}),
             });
         },SERVER_TEST_TIMEOUT_MS);
     };
@@ -228,7 +253,7 @@ const SettingsDialog: React.FC<{onClose: () => void}>=({onClose}) => {
             applyTimerRef.current=null;
             applyingRef.current=false;
             setApplying(false);
-            setApplyError('Настройки не подтверждены приложением (нет ответа). Проверьте, что локальное хранилище доступно для записи, и повторите.');
+            setApplyError(t('lng_settings_confirmed_application_no_response_check_local'));
         },APPLY_TIMEOUT_MS);
     };
 
@@ -250,36 +275,44 @@ const SettingsDialog: React.FC<{onClose: () => void}>=({onClose}) => {
 
     const autoSaveOptions=INTERVALS.some((iv) => iv.minutes===autoSave)
         ? INTERVALS
-        : [{label: `${autoSave} мин (текущее значение)`,minutes: autoSave},...INTERVALS];
+        : [{label: 'lng_min_current_value',minutes: autoSave},...INTERVALS];
     const syncOptions=[0,2].indexOf(sync)>=0
         ? null
-        : {value: sync,label: `Режим ${sync} (текущее значение)`};
+        : {value: sync,label: 'lng_mode_current_value'};
+    const languageOptionsBase=languageAvailable.some((l) => l.code===languageCode)
+        ? languageAvailable
+        : [{code: languageCode,name: languageCode},...languageAvailable];
+    // \debug всегда последним; из available убираем возможный дубль.
+    const languageOptions=[
+        ...languageOptionsBase.filter((l) => l.code!==DEBUG_LANGUAGE.code),
+        DEBUG_LANGUAGE,
+    ];
 
     return (
         <Modal
-            title="Настройки"
+            title={t('lng_settings')}
             className="settings-modal"
             onClose={handleCancel}
             footer={
                 <>
                     <button className="modal-btn" onClick={handleCancel} disabled={applying}>
-                        {confirmCancel? 'Точно отменить?':'Отмена'}
+                        {confirmCancel? t('lng_really_cancel'):t('lng_cancel')}
                     </button>
                     <button
                         className="modal-btn primary"
                         onClick={handleApply}
                         disabled={loading||applying}
                     >
-                        {applying? 'Применение...':'Применить'}
+                        {applying? t('lng_applying'):t('lng_apply')}
                     </button>
                 </>
             }
         >
             <div className="settings-layout">
-                <nav className="dlg-tabs" role="tablist" aria-label="Разделы настроек">
-                    <button role="tab" aria-selected={tab==='general'} className={`dlg-tab${tab==='general'? ' active':''}`} onClick={() => setTab('general')}>Общие</button>
+                <nav className="dlg-tabs" role="tablist" aria-label={t('lng_settings_sections')}>
+                    <button role="tab" aria-selected={tab==='general'} className={`dlg-tab${tab==='general'? ' active':''}`} onClick={() => setTab('general')}>{t('lng_general')}</button>
                     <button role="tab" aria-selected={tab==='markdown'} className={`dlg-tab${tab==='markdown'? ' active':''}`} onClick={() => setTab('markdown')}>Markdown</button>
-                    <button role="tab" aria-selected={tab==='server'} className={`dlg-tab${tab==='server'? ' active':''}`} onClick={() => setTab('server')}>Сервер Taskas</button>
+                    <button role="tab" aria-selected={tab==='server'} className={`dlg-tab${tab==='server'? ' active':''}`} onClick={() => setTab('server')}>{t('lng_taskas_server')}</button>
                 </nav>
 
                 <div className="settings-content">
@@ -288,13 +321,13 @@ const SettingsDialog: React.FC<{onClose: () => void}>=({onClose}) => {
                 )}
 
                 {loading? (
-                    <div className="modal-label">Загрузка...</div>
+                    <div className="modal-label">{t('lng_loading')}</div>
                 ) : (
                     <>
                     {tab==='general'&&(
                         <>
                             <div className="modal-field">
-                                <label className="modal-label" htmlFor="taskas-set-autosave">Интервал автосохранения: </label>
+                                <label className="modal-label" htmlFor="taskas-set-autosave">{t('lng_autosave_interval')}</label>
                                 <select
                                     id="taskas-set-autosave"
                                     className="modal-input"
@@ -302,37 +335,50 @@ const SettingsDialog: React.FC<{onClose: () => void}>=({onClose}) => {
                                     onChange={(e) => setAutoSave(parseInt(e.target.value,10))}
                                 >
                                     {autoSaveOptions.map((iv) => (
-                                        <option key={iv.minutes} value={iv.minutes}>{iv.label}</option>
+                                        <option key={iv.minutes} value={iv.minutes}>{t(iv.label,{minutes:iv.minutes})}</option>
                                     ))}
                                 </select>
                             </div>
                             <div className="modal-field-row">
                                 <label className="modal-checkbox">
                                     <input type="checkbox" checked={saveOnExit} onChange={(e) => setSaveOnExit(e.target.checked)} />
-                                    Сохранять при выходе
+                                    {t('lng_save_exit')}
                                 </label>
                             </div>
                             <div className="modal-field-row">
                                 <label className="modal-checkbox">
                                     <input type="checkbox" checked={hideCompleted} onChange={(e) => setHideCompleted(e.target.checked)} />
-                                    Скрывать выполненные задачи
+                                    {t('lng_hide_completed_tasks')}
                                 </label>
                             </div>
                             <div className="modal-field">
-                                <label className="modal-label" htmlFor="taskas-set-sync">Синхронизация: </label>
+                                <label className="modal-label" htmlFor="taskas-set-sync">{t('lng_sync_2')}</label>
                                 <select
                                     id="taskas-set-sync"
                                     className="modal-input"
                                     value={sync}
                                     onChange={(e) => setSync(parseInt(e.target.value,10))}
                                 >
-                                    {syncOptions&&<option value={syncOptions.value}>{syncOptions.label}</option>}
-                                    <option value={0}>Оффлайн(локальная копия)</option>
-                                    <option value={2}>Сервер Taskas</option>
+                                    {syncOptions&&<option value={syncOptions.value}>{t(syncOptions.label,{n:syncOptions.value})}</option>}
+                                    <option value={0}>{t('lng_offline_local_copy')}</option>
+                                    <option value={2}>{t('lng_taskas_server')}</option>
                                 </select>
                             </div>
                             <div className="modal-field">
-                                <label className="modal-label" htmlFor="taskas-set-theme">Тема оформления: </label>
+                                <label className="modal-label" htmlFor="taskas-set-language">{t('lng_language')}</label>
+                                <select
+                                    id="taskas-set-language"
+                                    className="modal-input"
+                                    value={languageCode}
+                                    onChange={(e) => setLanguageCode(e.target.value)}
+                                >
+                                    {languageOptions.map((l) => (
+                                        <option key={l.code} value={l.code}>{l.name}</option>
+                                    ))}
+                                </select>
+                            </div>
+                            <div className="modal-field">
+                                <label className="modal-label" htmlFor="taskas-set-theme">{t('lng_theme')}</label>
                                 <select
                                     id="taskas-set-theme"
                                     className="modal-input"
@@ -348,7 +394,7 @@ const SettingsDialog: React.FC<{onClose: () => void}>=({onClose}) => {
                     {tab==='markdown'&&(
                         <>
                             <div className="modal-field">
-                                <label className="modal-label" htmlFor="taskas-set-css">Дополнительные файлы CSS (через запятую): </label>
+                                <label className="modal-label" htmlFor="taskas-set-css">{t('lng_additional_css_files_comma_separated')}</label>
                                 <input
                                     id="taskas-set-css"
                                     className="modal-input"
@@ -357,12 +403,11 @@ const SettingsDialog: React.FC<{onClose: () => void}>=({onClose}) => {
                                     placeholder="my.css,notes.css"
                                 />
                                 <div className="modal-hint">
-                                    Файлы ищутся в папке программы (рядом с .exe). Применяются
-                                    ко всему интерфейсу, включая просмотр заметок.
+                                    {t('lng_files_looked_up_program_folder_next_exe_apply')}
                                 </div>
                             </div>
                             <div className="modal-field">
-                                <label className="modal-label" htmlFor="taskas-set-js">Дополнительные файлы JS (через запятую): </label>
+                                <label className="modal-label" htmlFor="taskas-set-js">{t('lng_additional_js_files_comma_separated')}</label>
                                 <input
                                     id="taskas-set-js"
                                     className="modal-input"
@@ -378,15 +423,11 @@ const SettingsDialog: React.FC<{onClose: () => void}>=({onClose}) => {
                                         checked={jsEnabled}
                                         onChange={(e) => setJsEnabled(e.target.checked)}
                                     />
-                                    Разрешить выполнение JS из файлов
+                                    {t('lng_allow_running_js_files')}
                                 </label>
                             </div>
                             <div className="modal-hint">
-                                Пользовательский JS исполняется внутри приложения с полным
-                                доступом к его IPC: он может читать настройки (включая
-                                пароль сервера) и изменять задачи/заметки.
-                                Подключайте только доверенные файлы. Пока галочка снята,
-                                скрипты не выполняются.
+                                {t('lng_custom_js_runs_inside_application_full_access_ipc')}
                             </div>
                         </>
                     )}
@@ -394,7 +435,7 @@ const SettingsDialog: React.FC<{onClose: () => void}>=({onClose}) => {
                     {tab==='server'&&(
                         <>
                             <div className="modal-field">
-                                <label className="modal-label" htmlFor="taskas-set-serverurl">Адрес сервера: </label>
+                                <label className="modal-label" htmlFor="taskas-set-serverurl">{t('lng_server_address')}</label>
                                 <input
                                     id="taskas-set-serverurl"
                                     className="modal-input"
@@ -408,12 +449,11 @@ const SettingsDialog: React.FC<{onClose: () => void}>=({onClose}) => {
                                     }}
                                 />
                                 <div className="modal-hint">
-                                    Корень сервера. Можно указать путь: например,
-                                    https://example.com/taskas — API добавится автоматически (/api/).
+                                    {t('lng_server_root_path_specified_example_https_example_com')}
                                 </div>
                             </div>
                             <div className="modal-field">
-                                <label className="modal-label" htmlFor="taskas-set-serverlogin">Логин: </label>
+                                <label className="modal-label" htmlFor="taskas-set-serverlogin">{t('lng_login')}</label>
                                 <input
                                     id="taskas-set-serverlogin"
                                     className="modal-input"
@@ -427,15 +467,15 @@ const SettingsDialog: React.FC<{onClose: () => void}>=({onClose}) => {
                                 />
                             </div>
                             <div className="modal-field">
-                                <label className="modal-label" htmlFor="taskas-set-serverpass">Пароль: </label>
+                                <label className="modal-label" htmlFor="taskas-set-serverpass">{t('lng_password')}</label>
                                 <input
                                     id="taskas-set-serverpass"
                                     className="modal-input"
                                     type="password"
                                     value={serverPassword}
                                     placeholder={serverPasswordSet
-                                        ? 'Пароль задан — введите новый, чтобы заменить'
-                                        : 'Пароль не задан'}
+                                        ? t('lng_password_set_enter_new_one_replace')
+                                        : t('lng_no_password_set')}
                                     autoComplete="new-password"
                                     spellCheck={false}
                                     data-1p-ignore
@@ -446,15 +486,13 @@ const SettingsDialog: React.FC<{onClose: () => void}>=({onClose}) => {
                                 />
                                 <div className="modal-hint">
                                     {serverPasswordSet
-                                        ? 'Пароль уже задан. Оставьте поле пустым, чтобы сохранить текущий'
-                                            +' (проверка подключения тоже использует сохранённый),'
-                                            +' или введите новый пароль для замены.'
-                                        : 'Пароль не задан. Введите пароль сервера Taskas.'}
+                                        ? t('lng_password_already_set_leave_field_empty_keep_current')
+                                        : t('lng_no_password_set_enter_taskas_server_password')}
                                 </div>
                             </div>
                             <div className="modal-field">
                                 <button className="modal-btn" onClick={handleTest} disabled={serverTesting} aria-busy={serverTesting}>
-                                    {serverTesting? 'Проверка...' : 'Проверить подключение'}
+                                    {serverTesting? t('lng_checking') : t('lng_test_connection')}
                                 </button>
                                 {serverTest&&(
                                     <div
@@ -467,7 +505,7 @@ const SettingsDialog: React.FC<{onClose: () => void}>=({onClose}) => {
                                 )}
                             </div>
                             <div className="modal-hint">
-                                Пароль хранится в локальной базе SQLite открытым текстом — ограничьте доступ к папке программы.
+                                {t('lng_password_stored_local_sqlite_database_plain_text_restrict')}
                             </div>
                         </>
                     )}

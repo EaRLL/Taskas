@@ -1,6 +1,7 @@
 // UiHtml.cpp — см. UiHtml.h.
 #define NOMINMAX
 #include "UiHtml.h"
+#include "Lang.h"
 
 #include <windows.h>
 #include <string>
@@ -179,7 +180,7 @@ bool UiHtml::Build(const Options& opt, std::string& outHtml,
     outError.clear();
 
     if (opt.indexHtmlPath.empty()) {
-        outError = L"Путь к ui\\index.html не задан";
+        outError = Tr(L"lng_path_ui_index_html_set");
         return false;
     }
 
@@ -192,20 +193,23 @@ bool UiHtml::Build(const Options& opt, std::string& outHtml,
     std::string html;
     DWORD err = 0;
     if (!ReadWholeFileUtf8(opt.indexHtmlPath, html, &err)) {
-        outError = L"Не удалось прочитать " + opt.indexHtmlPath +
-            L" (Win32 error " + std::to_wstring(err) + L")";
+        outError = Lang_Format(
+            Tr(L"lng_failed_read_win32_error"),
+            {{L"path", opt.indexHtmlPath}, {L"code", std::to_wstring(err)}});
         return false;
     }
 
     std::vector<std::wstring> cssFiles, jsFiles;
     FindAssets(assetsDir, L".css", cssFiles);
     if (cssFiles.empty()) {
-        outError = L"В папке нет *.css: " + assetsDir;
+        outError = Lang_Format(Tr(L"lng_no_css_files_folder"),
+            {{L"path", assetsDir}});
         return false;
     }
     FindAssets(assetsDir, L".js", jsFiles);
     if (jsFiles.empty()) {
-        outError = L"В папке нет *.js: " + assetsDir;
+        outError = Lang_Format(Tr(L"lng_no_js_files_folder"),
+            {{L"path", assetsDir}});
         return false;
     }
 
@@ -219,8 +223,8 @@ bool UiHtml::Build(const Options& opt, std::string& outHtml,
         if (ReadWholeFileUtf8(p, part, &err)) js += "\n;\n" + part;
     }
     if (css.empty() || js.empty()) {
-        outError = L"Не удалось прочитать ассеты (Win32 error " +
-            std::to_wstring(err) + L")";
+        outError = Lang_Format(Tr(L"lng_failed_read_assets_win32_error"),
+            {{L"code", std::to_wstring(err)}});
         return false;
     }
 
@@ -260,18 +264,17 @@ bool UiHtml::Build(const Options& opt, std::string& outHtml,
     scripts += "<script>\n" + SafeInlineScript(js) + "\n</script>\n";
 
     if (html.find("</body>") == std::string::npos) {
-        outError = L"В index.html нет </body>";
+        outError = Tr(L"lng_no_body_index_html");
         return false;
     }
     ReplaceOnce(html, "</body>", scripts + "</body>");
 
     if (html.size() > opt.maxChars) {
         // Внятная диагностика — какой размер, какой лимит и что делать.
-        outError = L"Собранный HTML больше допустимого размера NavigateToString: " +
-            std::to_wstring(html.size()) + L" Б при лимите " +
-            std::to_wstring(opt.maxChars) + L" Б. " +
-            L"Уменьшите бандл UI (или перейдите на "
-            L"SetVirtualHostNameToFolderMapping) — иначе интерфейс не откроется.";
+        outError = Lang_Format(
+            Tr(L"lng_assembled_html_exceeds_allowed_navigatetostring_size_b_limit"),
+            {{L"actual", std::to_wstring(html.size())},
+             {L"limit", std::to_wstring(opt.maxChars)}});
         return false;
     }
 
@@ -301,7 +304,7 @@ std::wstring UiHtml::BuildDiagnosticPage(const std::wstring& message) {
         L"background:#2d2d30;border:1px solid #3f3f46;border-radius:8px;padding:16px;}"
         L".t{color:#e05050;font-weight:600;margin-bottom:8px;}</style></head><body>"
         L"<div class=\"wrap\"><div class=\"box\">"
-        L"<div class=\"t\">Taskas: UI не загрузился</div>" +
+        L"<div class=\"t\">" + Tr(L"lng_taskas_ui_failed_load") + L"</div>" +
         esc(message) +
         L"</div></div></body></html>";
 }

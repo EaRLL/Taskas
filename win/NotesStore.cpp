@@ -78,11 +78,11 @@ bool NotesStore_LoadLocal() {
     g_deletedNoteFolders.clear();
 
     if (!SqlStore::IsReady()) {
-        OutputDebugStringW(L"[NotesStore] Load: БД недоступна\n");
+        OutputDebugStringW(L"[NotesStore] Load: DB unavailable\n");
         return false;
     }
     if (!SqlStore::LoadNotesIntoMemory()) {
-        OutputDebugStringW(L"[NotesStore] Load: ошибка чтения SQLite\n");
+        OutputDebugStringW(L"[NotesStore] Load: SQLite read error\n");
         return false;
     }
     return true;

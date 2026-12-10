@@ -1,5 +1,10 @@
 // calendar.ts — утилиты календаря: дни в месяце и день недели.
 // month: 1..12, day: 1..31, year: >= 1900.
+//
+// Названия месяцев/дней и форматы дат строятся через Intl по текущему
+// языку UI (i18n); сами расчёты от языка не зависят.
+
+import {getLanguagePayload,t} from '../i18n';
 
 export interface YMD {
     year: number;
@@ -32,19 +37,96 @@ export function dayOfWeek(d: number,m: number,y: number): number {
     return ((h+6)%7+7)%7;
 }
 
-export const MONTHS_RU=[
-    'Январь','Февраль','Март','Апрель','Май','Июнь',
-    'Июль','Август','Сентябрь','Октябрь','Ноябрь','Декабрь',
+/** BCP-47 локаль текущего языка UI; неизвестные языки — ru-RU. */
+export function currentLocale(): string {
+    const code=getLanguagePayload().code.toLowerCase();
+    if(code==='debug'||code==='en') return 'en-US';
+    return 'ru-RU';
+}
+
+function capitalize(value: string): string {
+    return value.length>0? value.charAt(0).toLocaleUpperCase(currentLocale())+value.slice(1):value;
+}
+
+function isDebugLanguage(): boolean {
+    return getLanguagePayload().code==='debug';
+}
+
+// Названия месяцев — из JSON по ключам; сам код русских названий не хранит.
+const MONTH_KEYS=[
+    'lng_month_january','lng_month_february','lng_month_march',
+    'lng_month_april','lng_month_may','lng_month_june',
+    'lng_month_july','lng_month_august','lng_month_september',
+    'lng_month_october','lng_month_november','lng_month_december',
 ];
 
-// Родительный падеж для заголовков повестки: «6 декабря».
-export const MONTHS_RU_GEN=[
-    'января','февраля','марта','апреля','мая','июня',
-    'июля','августа','сентября','октября','ноября','декабря',
-];
+// Кэш Intl-форматтеров/массивов по локали: язык меняется только через
+// перемонтирование дерева, но кэш всё равно ключуется локалью.
+const weekdayShortCache=new Map<string,string[]>();
+const weekdayFullCache=new Map<string,string[]>();
 
-export const WEEKDAYS_RU=['Пн','Вт','Ср','Чт','Пт','Сб','Вс'];
+/** Названия месяцев в именительном падеже (для заголовков/сетки года). */
+export function monthNames(): string[] {
+    if(getLanguagePayload().code==='debug') return MONTH_KEYS.slice();
+    return MONTH_KEYS.map((key) => t(key));
+}
 
-export const WEEKDAYS_FULL_RU=[
-    'понедельник','вторник','среда','четверг','пятница','суббота','воскресенье',
-];
+/** Короткие названия дней недели, 0 = Пн ... 6 = Вс. */
+export function weekdayShortNames(): string[] {
+    const locale=currentLocale();
+    const cached=weekdayShortCache.get(locale);
+    if(cached) return cached;
+    const fmt=new Intl.DateTimeFormat(locale,{weekday: 'short'});
+    // 2026-01-05 — понедельник.
+    const names=Array.from({length: 7},(_,i) =>
+        capitalize(fmt.format(new Date(2026,0,5+i))));
+    weekdayShortCache.set(locale,names);
+    return names;
+}
+
+/** Полное название дня недели, 0 = Пн ... 6 = Вс. */
+export function weekdayFullName(index: number): string {
+    const locale=currentLocale();
+    let names=weekdayFullCache.get(locale);
+    if(!names) {
+        const fmt=new Intl.DateTimeFormat(locale,{weekday: 'long'});
+        names=Array.from({length: 7},(_,i) => fmt.format(new Date(2026,0,5+i)));
+        weekdayFullCache.set(locale,names);
+    }
+    return names[index]??'';
+}
+
+function dateFor(y: number,m: number,d: number): Date {
+    return new Date(y,m-1,d);
+}
+
+/** Короткая дата (ru: 10.12.2026, en: 12/10/2026). */
+export function formatDateShort(y: number,m: number,d: number): string {
+    return new Intl.DateTimeFormat(currentLocale(),{
+        year: 'numeric',month: '2-digit',day: '2-digit',
+    }).format(dateFor(y,m,d));
+}
+
+/** Месяц + год для заголовка (ru: Декабрь 2026 г., en: December 2026). */
+export function formatMonthYear(y: number,m: number): string {
+    if(isDebugLanguage()) return t('lng_format_month_year');
+    return capitalize(new Intl.DateTimeFormat(currentLocale(),{
+        month: 'long',year: 'numeric',
+    }).format(dateFor(y,m,1)));
+}
+
+/** День + месяц + год без дня недели (с учётом порядка слов в локали). */
+export function formatDayMonthYear(y: number,m: number,d: number): string {
+    if(isDebugLanguage()) return t('lng_format_date_long');
+    return new Intl.DateTimeFormat(currentLocale(),{
+        day: 'numeric',month: 'long',year: 'numeric',
+    }).format(dateFor(y,m,d));
+}
+
+/** Дата повестки без года: «понедельник, 6 декабря» / «Monday, December 6». */
+export function formatDayMonthWeekday(y: number,m: number,d: number): string {
+    if(isDebugLanguage()) return t('lng_format_date_long_weekday');
+    return capitalize(new Intl.DateTimeFormat(currentLocale(),{
+        weekday: 'long',day: 'numeric',month: 'long',
+    }).format(dateFor(y,m,d)));
+}

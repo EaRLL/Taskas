@@ -21,6 +21,7 @@
 // корректно для обоих форматов), но только внутри одного формата.
 #define NOMINMAX
 #include "ServerSync.h"
+#include "Lang.h"
 #include "AppSettings.h"
 #include "SqlStore.h"
 #include "UtfConv.h"
@@ -381,11 +382,11 @@ bool ParseSyncResponse(const std::string& body, Accumulator& acc,
         j = json::parse(body);
     }
     catch (...) {
-        error = L"Сервер вернул некорректный JSON";
+        error = Tr(L"lng_server_returned_invalid_json");
         return false;
     }
     if (!j.is_object()) {
-        error = L"Сервер вернул неожиданный ответ";
+        error = Tr(L"lng_server_returned_unexpected_response");
         return false;
     }
 
@@ -394,13 +395,17 @@ bool ParseSyncResponse(const std::string& body, Accumulator& acc,
     if (itErr != j.end() && itErr->is_object()) {
         const std::wstring code = JsonStr(*itErr, "code");
         const std::wstring msg = JsonStr(*itErr, "message");
-        error = L"Сервер: " + (msg.empty() ? code : msg);
-        if (error == L"Сервер: ") error = L"Сервер вернул ошибку";
+        const std::wstring detail = msg.empty() ? code : msg;
+        error = detail.empty()
+            ? Tr(L"lng_server_returned_error")
+            : Lang_Format(Tr(L"lng_server"), {{L"error", detail}});
         return false;
     }
     if (j.contains("ok") && j["ok"].is_boolean() && !j["ok"].get<bool>()) {
         const std::wstring msg = JsonStr(j, "message");
-        error = msg.empty() ? L"Сервер сообщил об ошибке" : (L"Сервер: " + msg);
+        error = msg.empty()
+            ? Tr(L"lng_server_reported_error")
+            : Lang_Format(Tr(L"lng_server"), {{L"error", msg}});
         return false;
     }
 
@@ -910,9 +915,9 @@ void RestoreFromStore() {
         }
         if (r.generation > g_dirtyGen) g_dirtyGen = r.generation;
     }
-    OutputDebugStringW((L"[ServerSync] outbox восстановлен: задач=" +
-        std::to_wstring((int)g_taskDirty.size()) + L", заметок=" +
-        std::to_wstring((int)g_noteDirty.size()) + L", папок=" +
+    OutputDebugStringW((L"[ServerSync] outbox restored: tasks=" +
+        std::to_wstring((int)g_taskDirty.size()) + L", notes=" +
+        std::to_wstring((int)g_noteDirty.size()) + L", folders=" +
         std::to_wstring((int)g_folderDirty.size()) + L"\n").c_str());
 }
 
@@ -995,7 +1000,7 @@ bool PullFrom(const taskas_server::Config& cfg, const std::wstring& baseRev,
         std::string body;
         std::wstring err;
         if (!taskas_server::Sync(cfg, req.dump(), body, err)) {
-            out.error = err.empty() ? L"Ошибка сети при синхронизации" : err;
+            out.error = err.empty() ? Tr(L"lng_network_error_sync") : err;
             return false;
         }
 
@@ -1017,7 +1022,7 @@ bool PullFrom(const taskas_server::Config& cfg, const std::wstring& baseRev,
 
         if (hasMore) {
             if (revInt <= baseInt) {
-                out.error = L"Сервер вернул некорректное окно ревизий";
+                out.error = Tr(L"lng_server_returned_invalid_revision_window");
                 return false;
             }
             baseInt = revInt;
@@ -1072,14 +1077,14 @@ bool Push(const taskas_server::Config& cfg, const DirtySets& dirty,
     // ниже обязана сначала записать id сюда.
     SkippedIds skipped;
     auto skipId = [&skipped](std::vector<std::wstring>& dst, const std::wstring& id,
-        const wchar_t* why) {
+        const std::wstring& why) {
         dst.push_back(id);
         if (skipped.reason.empty()) skipped.reason = why;
         };
 
     for (const auto& id : dirty.taskIds) {
         if (!IsValidEntityId(id)) {
-            skipId(skipped.taskIds, id, L"недопустимый идентификатор");
+            skipId(skipped.taskIds, id, Tr(L"lng_invalid_identifier"));
             continue;
         }
         auto live = taskById.find(id);
@@ -1093,11 +1098,11 @@ bool Push(const taskas_server::Config& cfg, const DirtySets& dirty,
             continue;
         }
         // Ни живой записи, ни надгробия — отправлять нечего.
-        skipId(skipped.taskIds, id, L"запись отсутствует в локальном снимке");
+        skipId(skipped.taskIds, id, Tr(L"lng_record_missing_local_snapshot"));
     }
     for (const auto& id : dirty.folderIds) {
         if (!IsValidEntityId(id)) {
-            skipId(skipped.folderIds, id, L"недопустимый идентификатор");
+            skipId(skipped.folderIds, id, Tr(L"lng_invalid_identifier"));
             continue;
         }
         auto live = folderById.find(id);
@@ -1110,11 +1115,11 @@ bool Push(const taskas_server::Config& cfg, const DirtySets& dirty,
             changes["note_folders"].push_back(DeletedNoteFolderToServerJson(*del->second));
             continue;
         }
-        skipId(skipped.folderIds, id, L"запись отсутствует в локальном снимке");
+        skipId(skipped.folderIds, id, Tr(L"lng_record_missing_local_snapshot"));
     }
     for (const auto& id : dirty.noteIds) {
         if (!IsValidEntityId(id)) {
-            skipId(skipped.noteIds, id, L"недопустимый идентификатор");
+            skipId(skipped.noteIds, id, Tr(L"lng_invalid_identifier"));
             continue;
         }
         auto live = noteById.find(id);
@@ -1123,7 +1128,7 @@ bool Push(const taskas_server::Config& cfg, const DirtySets& dirty,
             // отправляем, чтобы не терять её из dirty молча (сравнение по
             // длине wstring консервативно: не пропускает то, что сервер принял бы).
             if (live->second->text.size() > kServerMaxNoteTextBytes) {
-                skipId(skipped.noteIds, id, L"превышен лимит размера заметки (1 МиБ)");
+                skipId(skipped.noteIds, id, Tr(L"lng_note_size_limit_exceeded_1_mib"));
                 continue;
             }
             changes["notes"].push_back(NoteToServerJson(*live->second));
@@ -1135,7 +1140,7 @@ bool Push(const taskas_server::Config& cfg, const DirtySets& dirty,
             changes["notes"].push_back(DeletedNoteToServerJson(*del->second));
             continue;
         }
-        skipId(skipped.noteIds, id, L"запись отсутствует в локальном снимке");
+        skipId(skipped.noteIds, id, Tr(L"lng_record_missing_local_snapshot"));
     }
     if (out) out->skipped = std::move(skipped);
 
@@ -1177,7 +1182,7 @@ bool Push(const taskas_server::Config& cfg, const DirtySets& dirty,
         std::string body;
         std::wstring err;
         if (!taskas_server::Sync(cfg, requestJson, body, err)) {
-            outError = err.empty() ? L"Ошибка сети при отправке изменений" : err;
+            outError = err.empty() ? Tr(L"lng_network_error_sending_changes") : err;
             if (resetSeen) SetBaseRev(baseRevBefore);
             return false;
         }
@@ -1196,9 +1201,7 @@ bool Push(const taskas_server::Config& cfg, const DirtySets& dirty,
             // не используем — перечитываем полный снимок сервера.
             if (resetRetries >= kMaxResetRetries) {
                 SetBaseRev(baseRevBefore);
-                outError = L"Сервер повторно отклонил изменения (reset_required). "
-                    L"Локальные правки сохранены и будут отправлены при следующей "
-                    L"синхронизации";
+                outError = Tr(L"lng_server_rejected_changes_reset_required_local_edits_saved");
                 return false;
             }
             ++resetRetries;
@@ -1209,7 +1212,7 @@ bool Push(const taskas_server::Config& cfg, const DirtySets& dirty,
             if (!PullFrom(cfg, L"0", full)) {
                 SetBaseRev(baseRevBefore);
                 outError = full.error.empty()
-                    ? L"Не удалось перезагрузить данные после reset_required"
+                    ? Tr(L"lng_failed_reload_data_reset_required")
                     : full.error;
                 return false;
             }

@@ -30,6 +30,9 @@ namespace Ipc {
     // Отправить в JS актуальный статус синхронизации (SYNC_STATUS).
     void NotifySyncStatus();
 
+    // Разослать LANG_CHANGED: главный UI (IPC) и окна заметок (свои WebView2).
+    void NotifyLangChanged();
+
     // Отправить в JS состояние окна (WINDOW_STATE: maximized).
     void NotifyWindowState();
 

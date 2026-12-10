@@ -5,6 +5,7 @@ import {sendMessage,onMessage} from '../../ipc';
 import {useTasks} from '../../store/tasks';
 import {makeTaskId} from '../../lib/makeTaskId';
 import {daysInMonth} from '../../lib/calendar';
+import {t} from '../../i18n';
 import './dialogs.css';
 
 interface Props {
@@ -107,16 +108,17 @@ function insertTagAtCursor(
 }
 
 const PRIORITY_LABELS: Record<number,string>={
-    [-1]: 'без приоритета',
-    0: 'информационный',
-    1: 'важный',
-    2: 'срочный',
-    3: 'средний',
-    4: 'низкий',
+    [-1]: 'lng_no_priority',
+    0: 'lng_informational',
+    1: 'lng_important_2',
+    2: 'lng_urgent',
+    3: 'lng_medium',
+    4: 'lng_low',
 };
 
 function priorityAriaLabel(v: TaskPriority): string {
-    return `Приоритет: ${PRIORITY_LABELS[v]??v}`;
+    const label=PRIORITY_LABELS[v];
+    return t('lng_priority_2',{value:label? t(label):String(v)});
 }
 
 const AddEditTaskDialog: React.FC<Props>=({initial,initialDueDate,onClose}) => {
@@ -140,6 +142,23 @@ const AddEditTaskDialog: React.FC<Props>=({initial,initialDueDate,onClose}) => {
 
     const textareaRef=useRef<HTMLTextAreaElement|null>(null);
     const labelsInputRef=useRef<HTMLInputElement|null>(null);
+    const dateInputRef=useRef<HTMLInputElement|null>(null);
+
+    const openDatePicker=() => {
+        const input=dateInputRef.current;
+        if(!input||!hasDue) return;
+        const withPicker=input as HTMLInputElement & {showPicker?: () => void};
+        if(typeof withPicker.showPicker==='function') {
+            try {
+                withPicker.showPicker();
+                return;
+            } catch {
+                // WebView2 может запретить showPicker — ниже fallback.
+            }
+        }
+        input.focus();
+        input.click();
+    };
 
     useEffect(() => {
         const off=onMessage((msg) => {
@@ -169,7 +188,7 @@ const AddEditTaskDialog: React.FC<Props>=({initial,initialDueDate,onClose}) => {
     const handleSave=() => {
         const trimmed=text.trim();
         if(!trimmed) {
-            setError('Текст задачи пуст.');
+            setError(t('lng_task_text_empty'));
             return;
         }
         let parsedDate: {y: number; m: number; d: number}|null=null;
@@ -177,8 +196,8 @@ const AddEditTaskDialog: React.FC<Props>=({initial,initialDueDate,onClose}) => {
             parsedDate=parseInputDate(dueDate);
             if(!parsedDate) {
                 setError(dueDate
-                    ? 'Некорректная дата. Укажите существующую дату в формате ГГГГ-ММ-ДД.'
-                    : 'Укажите срок (или снимите галочку).');
+                    ? t('lng_invalid_date_enter_existing_date_yyyy_mm_dd')
+                    : t('lng_specify_due_date_clear_checkbox'));
                 return;
             }
         }
@@ -195,7 +214,7 @@ const AddEditTaskDialog: React.FC<Props>=({initial,initialDueDate,onClose}) => {
             wasRed=important;
         }
 
-        const t: Task={
+        const taskDraft: Task={
             id,
             text: trimmed,
             state,
@@ -209,12 +228,12 @@ const AddEditTaskDialog: React.FC<Props>=({initial,initialDueDate,onClose}) => {
             extra5: base?.extra5??'',
         };
         if(parsedDate) {
-            t.due_year=parsedDate.y;
-            t.due_month=parsedDate.m;
-            t.due_day=parsedDate.d;
+            taskDraft.due_year=parsedDate.y;
+            taskDraft.due_month=parsedDate.m;
+            taskDraft.due_day=parsedDate.d;
         }
 
-        saveTask(t);
+        saveTask(taskDraft);
         onClose();
     };
 
@@ -258,7 +277,7 @@ const AddEditTaskDialog: React.FC<Props>=({initial,initialDueDate,onClose}) => {
 
     return (
         <Modal
-            title={isEdit? 'Редактирование задачи': 'Новая задача'}
+            title={isEdit? t('lng_edit_task'): t('lng_new_task')}
     onClose={onClose}
     footer={
                 <>
@@ -266,12 +285,12 @@ const AddEditTaskDialog: React.FC<Props>=({initial,initialDueDate,onClose}) => {
         isEdit&&(
             <button className={`modal-btn danger${confirmDelete? ' confirm':''}`}
                 onClick={handleDelete}>
-                {confirmDelete? 'Точно удалить?':'Удалить'}
+                {confirmDelete? t('lng_really_delete'):t('lng_delete')}
                 </button>
                     )}
-<button className="modal-btn" onClick={onClose}>Отмена</button>
+<button className="modal-btn" onClick={onClose}>{t('lng_cancel')}</button>
     <button className="modal-btn primary" onClick={handleSave}>
-    {isEdit? 'Сохранить': 'Добавить'}
+    {isEdit? t('lng_save'): t('lng_add')}
         </button>
         </>
             }
@@ -282,8 +301,8 @@ const AddEditTaskDialog: React.FC<Props>=({initial,initialDueDate,onClose}) => {
 className="modal-textarea"
 value={text}
 onChange={(e) => {setText(e.target.value); setError(null);}}
-placeholder="Текст задачи..."
-aria-label="Текст задачи"
+placeholder={t('lng_task_text_2')}
+aria-label={t('lng_task_text')}
 rows={4}
     />
 {error &&<div className="modal-error" role="alert">{error}</div>}
@@ -292,7 +311,7 @@ rows={4}
 {
     tags.hashtags.length>0&&(
         <div className="dlg-tag-section">
-            <div className="dlg-tag-title">Популярные хештеги: </div>
+            <div className="dlg-tag-title">{t('lng_popular_hashtags')}</div>
                 <div className="dlg-tag-list">
                 {
                     tags.hashtags.map((h) => (
@@ -311,7 +330,7 @@ rows={4}
             )}
 
 <div className="modal-field">
-    <label className="modal-label">Приоритет: </label>
+    <label className="modal-label">{t('lng_priority')}</label>
         <div className="dlg-priority-row">
         {
             PRIORITY_OPTIONS.map((opt,i) => (
@@ -343,28 +362,45 @@ onClick={() => setPriority(opt.value)}
     <div className="modal-field-row">
         <label className="modal-checkbox">
             <input type="checkbox" checked={important} onChange={(e) => setImportant(e.target.checked)} />
-Важно
+{t('lng_important')}
     </label>
     </div>
 
     <div className="modal-field-row">
         <label className="modal-checkbox">
             <input type="checkbox" checked={hasDue} onChange={(e) => setHasDue(e.target.checked)} />
-                    Указать срок
+                    {t('lng_set_due_date')}
     </label>
-    <input
-className="modal-input"
+    <div className="task-date-wrap">
+        <input
+ref={dateInputRef}
+className="modal-input task-date-input"
 type="date"
-aria-label="Срок задачи"
+aria-label={t('lng_task_due_date')}
 value={dueDate}
 onChange={(e) => setDueDate(e.target.value)}
 disabled={!hasDue}
-style={{width: 150,marginLeft: 10,padding: '3px 8px',height: 30}}
                 />
+        <button
+            type="button"
+            className="task-date-picker-btn"
+            title={t('lng_show_date_picker')}
+            aria-label={t('lng_show_date_picker')}
+            onClick={openDatePicker}
+            disabled={!hasDue}
+        >
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none"
+                stroke="currentColor" strokeWidth="1.9" strokeLinecap="round"
+                strokeLinejoin="round" aria-hidden="true">
+                <rect x="3" y="5" width="18" height="16" rx="2" />
+                <path d="M8 3v4M16 3v4M3 10h18" />
+            </svg>
+        </button>
+    </div>
     </div>
 
     <div className="modal-field">
-        <label className="modal-label" htmlFor="taskas-task-labels">Метки (через пробел): </label>
+        <label className="modal-label" htmlFor="taskas-task-labels">{t('lng_labels_space_separated')}</label>
             <input
 ref={labelsInputRef}
 id="taskas-task-labels"
@@ -372,14 +408,14 @@ className="modal-input"
 type="text"
 value={labels}
 onChange={(e) => setLabels(e.target.value)}
-placeholder="Например: метка1 метка2"
+placeholder={t('lng_example_label1_label2')}
     />
     </div>
 
 {
     tags.labels.length>0&&(
         <div className="dlg-tag-section">
-            <div className="dlg-tag-title">Популярные метки: </div>
+            <div className="dlg-tag-title">{t('lng_popular_labels')}</div>
                 <div className="dlg-tag-list">
                 {
                     tags.labels.map((l) => (

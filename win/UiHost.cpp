@@ -1,6 +1,7 @@
 // UiHost.cpp — реализация RAII-обёртки WebView2.
 #define NOMINMAX
 #include "UiHost.h"
+#include "Lang.h"
 #include "AppSettings.h"
 #include "UiHtml.h"
 #include "ThemeStore.h"
@@ -86,7 +87,7 @@ namespace UiHost {
                 L"padding:16px;}"
                 L".t{color:#e05050;font-weight:600;margin-bottom:8px;}"
                 L"</style></head><body><div class=\"wrap\"><div class=\"box\">"
-                L"<div class=\"t\">UiHost: не удалось загрузить UI</div>"
+                L"<div class=\"t\">" + Tr(L"lng_uihost_failed_load_ui") + L"</div>"
                 + text +
                 L"</div></div></body></html>";
             g_state.webview->NavigateToString(html.c_str());
@@ -147,7 +148,7 @@ namespace UiHost {
             if (args) args->get_IsSuccess(&ok);
             if (ok) {
                 g_state.ready = true;
-                OutputDebugStringW(L"[UiHost] NavigateToString завершён, UI готов\n");
+                OutputDebugStringW(L"[UiHost] NavigateToString completed, UI ready\n");
             }
             else if (g_state.cancelledNavigations.load() > 0) {
                 // Это мы отменили переход по внешней ссылке — не ошибка.
@@ -158,7 +159,7 @@ namespace UiHost {
                 COREWEBVIEW2_WEB_ERROR_STATUS status =
                     COREWEBVIEW2_WEB_ERROR_STATUS_UNKNOWN;
                 if (args) args->get_WebErrorStatus(&status);
-                std::wstring logMsg = L"[UiHost] Навигация не удалась, status="
+                std::wstring logMsg = L"[UiHost] navigation failed, status="
                     + std::to_wstring((int)status) + L"\n";
                 OutputDebugStringW(logMsg.c_str());
             }
@@ -210,7 +211,7 @@ namespace UiHost {
                 ShellExecuteW(nullptr, L"open", u.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
             }
             else {
-                OutputDebugStringW((L"[UiHost] внешняя схема отклонена: " + u + L"\n").c_str());
+                OutputDebugStringW((L"[UiHost] external scheme rejected: " + u + L"\n").c_str());
             }
             return S_OK;
         }

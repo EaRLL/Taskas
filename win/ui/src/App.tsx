@@ -20,6 +20,7 @@ import SettingsDialog from './components/dialogs/SettingsDialog';
 import {TabItem} from './components/Tabs';
 import {Task,isSETTINGS,isWINDOW_STATE,isMARKDOWN_EXTRAS,MarkdownAsset} from './ipc/types';
 import {YMD} from './lib/calendar';
+import {t} from './i18n';
 
 type Tab='tasks'|'notes'|'calendar'|'tags'|'share';
 
@@ -44,13 +45,13 @@ const StandaloneNoteWindow: React.FC<{noteId: string}>=({noteId}) => {
 
     if(!note) {
         if(loading&&!waitedTooLong) {
-            return <div style={{padding: 20,color: 'var(--taskas-text)'}}>Загрузка...</div>;
+            return <div style={{padding: 20,color: 'var(--taskas-text)'}}>{t('lng_loading')}</div>;
         }
         return (
             <div style={{padding: 20,color: 'var(--taskas-text)'}}>
-                <div>Заметка не найдена (возможно, она удалена).</div>
+                <div>{t('lng_note_found_may_deleted')}</div>
                 <button className="modal-btn" style={{marginTop: 12}} onClick={() => window.close()}>
-                    Закрыть
+                    {t('lng_close')}
                 </button>
             </div>
         );
@@ -150,7 +151,7 @@ const MarkdownExtras: React.FC<{onIssue: (issue: ScriptIssue) => void}>=({onIssu
     useEffect(() => {
         const onUserJsError=(e: Event) => {
             const detail=(e as CustomEvent<{message?: string}>).detail;
-            onIssueRef.current({name: 'markdown',message: detail?.message||'ошибка исполнения'});
+            onIssueRef.current({name: 'markdown',message: detail?.message||t('lng_execution_error')});
         };
         window.addEventListener('taskas-userjs-error',onUserJsError);
 
@@ -275,7 +276,7 @@ const AppInner: React.FC=() => {
         return <StandaloneNoteWindow noteId={noteIdFromUrl} />;
     }
 
-    const stageHint=syncStatus?.stage ? `Стадия ${syncStatus.stage}` : '';
+    const stageHint=syncStatus?.stage ? t('lng_stage',{stage:syncStatus.stage}) : '';
 
     const handleHeaderMouseDown=(e: React.MouseEvent<HTMLElement>) => {
         if(e.button!==0) return;
@@ -300,12 +301,12 @@ const AppInner: React.FC=() => {
                     </div>
                 </div>
 
-                <nav className="top-tabs" role="tablist" aria-label="Разделы приложения">
-                    <TabItem label="Задачи" isActive={tab==='tasks'} onClick={() => setTab('tasks')} />
-                    <TabItem label="Заметки" isActive={tab==='notes'} onClick={() => setTab('notes')} />
-                    <TabItem label="Календарь" isActive={tab==='calendar'} onClick={() => setTab('calendar')} />
-                    <TabItem label="Метки/хештеги" isActive={tab==='tags'} onClick={() => setTab('tags')} />
-                    <TabItem label="Обмен" isActive={tab==='share'} onClick={() => setTab('share')} />
+                <nav className="top-tabs" role="tablist" aria-label={t('lng_application_sections')}>
+                    <TabItem label={t('lng_tasks')} isActive={tab==='tasks'} onClick={() => setTab('tasks')} />
+                    <TabItem label={t('lng_notes')} isActive={tab==='notes'} onClick={() => setTab('notes')} />
+                    <TabItem label={t('lng_calendar')} isActive={tab==='calendar'} onClick={() => setTab('calendar')} />
+                    <TabItem label={t('lng_labels_hashtags')} isActive={tab==='tags'} onClick={() => setTab('tags')} />
+                    <TabItem label={t('lng_share')} isActive={tab==='share'} onClick={() => setTab('share')} />
                 </nav>
 
                 <div className="top-actions">
@@ -314,8 +315,12 @@ const AppInner: React.FC=() => {
                         onClick={() => sendMessage('MANUAL_SYNC')}
                         disabled={isSyncing&&!syncStuck}
                         aria-busy={isSyncing}
-                        aria-label={isSyncing? 'Синхронизация выполняется':'Синхронизировать'}
-                        title={isSyncing? `Синхронизация выполняется${stageHint? ' ('+stageHint+')':''}`: 'Синхронизировать'}
+                        aria-label={isSyncing? t('lng_syncing'):t('lng_sync')}
+                        title={isSyncing
+                            ? (stageHint
+                                ? t('lng_syncing_3',{stage:stageHint})
+                                : t('lng_syncing'))
+                            : t('lng_sync')}
                     >
                         <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
                             <polyline points="23 4 23 10 17 10"></polyline>
@@ -326,8 +331,8 @@ const AppInner: React.FC=() => {
                     <button
                         className="top-tab top-tab-settings"
                         onClick={() => setShowSettings(true)}
-                        title="Настройки"
-                        aria-label="Настройки"
+                        title={t('lng_settings')}
+                        aria-label={t('lng_settings')}
                     >
                         <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
                             <circle cx="12" cy="12" r="3"></circle>
@@ -335,20 +340,20 @@ const AppInner: React.FC=() => {
                         </svg>
                     </button>
                     <span className="win-sep" aria-hidden="true" />
-                    <div className="window-controls" role="group" aria-label="Окно">
+                    <div className="window-controls" role="group" aria-label={t('lng_window')}>
                         <button
                             className="win-btn"
                             onClick={() => sendMessage('WINDOW_MINIMIZE')}
-                            title="Свернуть окно"
-                            aria-label="Свернуть окно"
+                            title={t('lng_minimize_window')}
+                            aria-label={t('lng_minimize_window')}
                         >
                             <svg width="10" height="10" viewBox="0 0 10 10" fill="none" stroke="currentColor" strokeWidth="1.25" strokeLinecap="round"><path d="M2 5h6" /></svg>
                         </button>
                         <button
                             className="win-btn"
                             onClick={() => sendMessage('WINDOW_TOGGLE_MAXIMIZE')}
-                            title={maximized? 'Восстановить окно':'Развернуть окно'}
-                            aria-label={maximized? 'Восстановить окно':'Развернуть окно'}
+                            title={maximized? t('lng_restore_window'):t('lng_maximize_window')}
+                            aria-label={maximized? t('lng_restore_window'):t('lng_maximize_window')}
                         >
                             {maximized?(
                                 <svg width="10" height="10" viewBox="0 0 10 10" fill="none" stroke="currentColor" strokeWidth="1.15"><rect x="1.5" y="3.5" width="5" height="5" rx="0.4" /><path d="M3.5 3.5v-2h5v5h-2" /></svg>
@@ -359,8 +364,8 @@ const AppInner: React.FC=() => {
                         <button
                             className="win-btn close"
                             onClick={() => sendMessage('WINDOW_CLOSE')}
-                            title="Закрыть окно"
-                            aria-label="Закрыть окно"
+                            title={t('lng_close_window')}
+                            aria-label={t('lng_close_window')}
                         >
                             <svg width="10" height="10" viewBox="0 0 10 10" fill="none" stroke="currentColor" strokeWidth="1.25" strokeLinecap="round"><path d="M2.2 2.2l5.6 5.6M7.8 2.2 2.2 7.8" /></svg>
                         </button>
@@ -371,7 +376,7 @@ const AppInner: React.FC=() => {
             {(syncStuck)&&(
                 <div className="app-alerts">
                     <div className="app-alert" role="status">
-                        Синхронизация не отвечает — работа продолжается. Нажмите «Синхронизировать» ещё раз или проверьте сеть.
+                        {t('lng_sync_responding_work_continues_press_sync_check_network')}
                     </div>
                 </div>
             )}
@@ -446,12 +451,12 @@ const App: React.FC=() => {
                 <div className="app-alerts app-alerts-global">
                     {scriptIssues.map((issue,i) => (
                         <div className="app-alert" role="alert" key={`${issue.name}-${i}`}>
-                            Пользовательский JS ({issue.name}): {issue.message}
+                            {t('lng_custom_js',{name:issue.name,message:issue.message})}
                             <button
                                 className="app-alert-close"
                                 onClick={() => setScriptIssues((prev) => prev.filter((_,j) => j!==i))}
-                                title="Скрыть"
-                                aria-label="Скрыть сообщение"
+                                title={t('lng_hide')}
+                                aria-label={t('lng_hide_message')}
                             >×</button>
                         </div>
                     ))}

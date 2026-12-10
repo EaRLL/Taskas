@@ -1,6 +1,6 @@
 import React,{useMemo} from 'react';
 import {useTasks} from '../store/tasks';
-import {MONTHS_RU} from '../lib/calendar';
+import {monthNames} from '../lib/calendar';
 import './calendar.css';
 
 interface Props {
@@ -29,7 +29,7 @@ const CalendarYear: React.FC<Props>=({year,onSelectMonth}) => {
     return (
         <div className="calendar-year">
         {
-            MONTHS_RU.map((name,i) => {
+            monthNames().map((name,i) => {
                 const info=monthInfo[i];
                 return (
                     <div key={name} className="calendar-year-cell" onClick={() => onSelectMonth(year,i+1)}>

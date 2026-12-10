@@ -54,7 +54,7 @@ export function onMessage(
     const bridge = getBridge();
     if (!bridge) {
         // eslint-disable-next-line no-console
-        console.log('[ipc:dev] onMessage: WebView2 нет, подписка — no-op');
+        console.log('[ipc:dev] onMessage: WebView2 is unavailable; subscription is a no-op');
         return () => { };
     }
     const cb = (e: { data: unknown }) => {
@@ -63,7 +63,7 @@ export function onMessage(
             handler(data as IpcMessage);
         } else {
             // eslint-disable-next-line no-console
-            console.warn('[ipc] Некорректное сообщение:', data);
+            console.warn('[ipc] Invalid message:', data);
         }
     };
     bridge.addEventListener('message', cb);

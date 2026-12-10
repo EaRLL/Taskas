@@ -1,6 +1,6 @@
 import React,{useMemo} from 'react';
 import {useTasks} from '../store/tasks';
-import {YMD,dayOfWeek,daysInMonth,todayYMD,WEEKDAYS_RU} from '../lib/calendar';
+import {YMD,dayOfWeek,daysInMonth,todayYMD,weekdayShortNames} from '../lib/calendar';
 import './calendar.css';
 
 interface Props {
@@ -88,7 +88,7 @@ const CalendarMonth: React.FC<Props>=({year,month,onSelectDay,selectedDate}) => 
 return (
     <div className="calendar-month">
     <div className="calendar-month-head">
-    {WEEKDAYS_RU.map((w) => (<div key={w}>{w}</div>))}
+    {weekdayShortNames().map((w) => (<div key={w}>{w}</div>))}
         </div>
         <div className="calendar-month-grid">{cells}</div>
             </div>

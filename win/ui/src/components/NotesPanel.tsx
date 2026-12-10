@@ -10,6 +10,7 @@ import {Note,NoteFolder} from '../ipc/types';
 import {sendMessage} from '../ipc';
 import NoteNameDialog from './dialogs/NoteNameDialog';
 import Modal from './dialogs/Modal';
+import {t,pluralCategory} from '../i18n';
 import './notes.css';
 import './notes-folders.css';
 
@@ -41,23 +42,24 @@ const FOLDER_COLORS=[
 ];
 
 function plural(n: number,one: string,few: string,many: string): string {
-    const n10=n%10;
-    const n100=n%100;
-    if(n10===1&&n100!==11) return one;
-    if(n10>=2&&n10<=4&&(n100<12||n100>14)) return few;
+    // Для ru Intl даёт one/few/many по тем же правилам, что были вручную;
+    // для en 1 → one, 2/21 → other → many.
+    const category=pluralCategory(n);
+    if(category==='one') return one;
+    if(category==='few') return few;
     return many;
 }
 function notesCount(n: number): string {
-    return `${n} ${plural(n,'заметка','заметки','заметок')}`;
+    return t('lng_count_unit',{count:n,unit:plural(n,t('lng_note'),t('lng_notes_2'),t('lng_notes_3'))});
 }
 function foldersCount(n: number): string {
-    return `${n} ${plural(n,'папка','папки','папок')}`;
+    return t('lng_count_unit',{count:n,unit:plural(n,t('lng_folder_2'),t('lng_folders_2'),t('lng_folders_3'))});
 }
 function countSummary(notes: number,folders: number): string {
     const parts: string[]=[];
     if(notes>0) parts.push(notesCount(notes));
     if(folders>0) parts.push(foldersCount(folders));
-    return parts.length>0? parts.join(' и '):'Пусто';
+    return parts.length>0? parts.join(t('lng_and')):t('lng_empty');
 }
 function maxSidebarWidth(): number {
     const split=Math.max(0,window.innerWidth-48);
@@ -182,16 +184,16 @@ const FolderEditor: React.FC<{
     },[]);
 
     const handleSubmit=() => {
-        const t=name.trim();
-        if(!t) {
-            setError('Название папки не может быть пустым.');
+        const trimmed=name.trim();
+        if(!trimmed) {
+            setError(t('lng_folder_name_cannot_empty'));
             return;
         }
-        if(t.length>64) {
-            setError('Название слишком длинное (максимум 64 символа).');
+        if(trimmed.length>64) {
+            setError(t('lng_name_too_long_maximum_64_characters'));
             return;
         }
-        onSubmit(t,normalizeHexColor(color));
+        onSubmit(trimmed,normalizeHexColor(color));
         onClose();
     };
 
@@ -199,10 +201,10 @@ const FolderEditor: React.FC<{
         <div className="folder-editor-layer" onMouseDown={onClose}>
             <div className="folder-popover" onMouseDown={(e) => e.stopPropagation()}>
                 <div className="folder-popover-title">
-                    {mode==='create'? 'Новая папка':'Папка'}
+                    {mode==='create'? t('lng_new_folder'):t('lng_folder')}
                 </div>
                 <div className="folder-popover-sub">{parentLabel}</div>
-                <label className="folder-form-label" htmlFor="taskas-folder-name">Название</label>
+                <label className="folder-form-label" htmlFor="taskas-folder-name">{t('lng_name')}</label>
                 <input
                     id="taskas-folder-name"
                     ref={inputRef}
@@ -214,8 +216,8 @@ const FolderEditor: React.FC<{
                     onKeyDown={(e) => {if(e.key==='Enter') handleSubmit();}}
                 />
                 {error&&<div className="folder-form-error" role="alert">{error}</div>}
-                <label className="folder-form-label">Цвет</label>
-                <div className="swatch-grid" role="group" aria-label="Цвет папки">
+                <label className="folder-form-label">{t('lng_color')}</label>
+                <div className="swatch-grid" role="group" aria-label={t('lng_folder_color')}>
                     {FOLDER_COLORS.map((c) => {
                         const value=c.slice(1).toUpperCase();
                         return (
@@ -225,16 +227,16 @@ const FolderEditor: React.FC<{
                                 className={`swatch${color===value? ' selected':''}`}
                                 style={{background:c}}
                                 title={value}
-                                aria-label={`Цвет ${value}`}
+                                aria-label={t('lng_color_2',{value})}
                                 onClick={() => setColor(value)}
                             />
                         );
                     })}
                 </div>
                 <div className="folder-popover-actions">
-                    <button className="modal-btn" onClick={onClose}>Отмена</button>
+                    <button className="modal-btn" onClick={onClose}>{t('lng_cancel')}</button>
                     <button className="modal-btn primary" onClick={handleSubmit}>
-                        {mode==='create'? 'Создать':'Сохранить'}
+                        {mode==='create'? t('lng_create'):t('lng_save')}
                     </button>
                 </div>
             </div>
@@ -351,8 +353,8 @@ const NotesPanel: React.FC<Props>=({disabled}) => {
     useEffect(() => {
         if(!folderMenuId) return;
         const onDown=(e: MouseEvent) => {
-            const t=e.target as HTMLElement|null;
-            if(t&&(t.closest('.folder-menu')||t.closest('.folder-menu-trigger'))) return;
+            const target=e.target as HTMLElement|null;
+            if(target&&(target.closest('.folder-menu')||target.closest('.folder-menu-trigger'))) return;
             setFolderMenuId(null);
         };
         document.addEventListener('mousedown',onDown,true);
@@ -472,7 +474,7 @@ const NotesPanel: React.FC<Props>=({disabled}) => {
         }
         if(draggedFolderId) {
             if(draggedFolderId===targetId||isFolderDescendant(draggedFolderId,targetId)) {
-                setActionError('Нельзя вложить папку в саму себя.');
+                setActionError(t('lng_folder_cannot_nested_itself'));
                 return;
             }
             moveFolder(draggedFolderId,targetId);
@@ -527,9 +529,9 @@ const NotesPanel: React.FC<Props>=({disabled}) => {
 
     const editorParentLabel=editor?.mode==='create'
         ? (editor.parentId&&byId.get(editor.parentId)
-            ? `В папке «${byId.get(editor.parentId)!.name}»`
-            : 'В корне')
-        : (editor?.folder? `«${editor.folder.name}»` : '');
+            ? t('lng_in_folder',{name:byId.get(editor.parentId)!.name})
+            : t('lng_at_root'))
+        : (editor?.folder? t('lng_quoted_name',{name:editor.folder.name}) : '');
 
     const directTargetNotes=deleteTarget
         ? notes.filter((n) => n.folderId===deleteTarget.id)
@@ -538,16 +540,16 @@ const NotesPanel: React.FC<Props>=({disabled}) => {
     const folderMenu=(f: NoteFolder) => (
         <div className="folder-menu" role="menu">
             <button role="menuitem" onClick={() => {setFolderMenuId(null); openCreateFolder(f.id);}}>
-                Новая подпапка
+                {t('lng_new_subfolder')}
             </button>
             <button role="menuitem" onClick={() => {setFolderMenuId(null); openEditFolder(f);}}>
-                Переименовать / цвет
+                {t('lng_rename_color')}
             </button>
             <button role="menuitem" className="danger" onClick={() => {
                 setFolderMenuId(null);
                 setDeleteTarget(f);
             }}>
-                Удалить папку
+                {t('lng_delete_folder')}
             </button>
         </div>
     );
@@ -577,7 +579,7 @@ const NotesPanel: React.FC<Props>=({disabled}) => {
                             type="button"
                             className="tree-chevron-btn"
                             onClick={(e) => {e.stopPropagation(); toggleFolder(f.id);}}
-                            aria-label={isOpen? 'Свернуть папку':'Развернуть папку'}
+                            aria-label={isOpen? t('lng_collapse_folder'):t('lng_expand_folder')}
                         >
                             <Chevron open={isOpen} />
                         </button>
@@ -593,8 +595,8 @@ const NotesPanel: React.FC<Props>=({disabled}) => {
                             selectFolder(f.id);
                             setFolderMenuId(f.id);
                         }}
-                        aria-label={`Действия с папкой ${f.name}`}
-                        title="Действия с папкой"
+                        aria-label={t('lng_actions_folder',{name:f.name})}
+                        title={t('lng_folder_actions')}
                     >⋯</button>
                 </div>
                 {children.length>0&&isOpen&&children.map((ch) => renderTreeFolder(ch,level+1))}
@@ -611,15 +613,15 @@ const NotesPanel: React.FC<Props>=({disabled}) => {
                     className="task-search-add"
                     onClick={handleSelect}
                     disabled={locked}
-                    title="Создать заметку"
+                    title={t('lng_create_note')}
                 >
-                    + Заметка
+                    {t('lng_note_2')}
                 </button>
                 <input
                     className="task-search-input"
                     type="search"
-                    placeholder="Поиск по названию заметки ..."
-                    aria-label="Поиск заметок по названию"
+                    placeholder={t('lng_search_note_name')}
+                    aria-label={t('lng_search_notes_name')}
                     autoComplete="off"
                     value={searchQuery}
                     onChange={(e) => setSearchQuery(e.target.value)}
@@ -638,8 +640,8 @@ const NotesPanel: React.FC<Props>=({disabled}) => {
                 style={{gridTemplateColumns: `${sidebarWidth}px ${SPLITTER}px minmax(0,1fr)`}}
             >
                 <aside className="notes-sidebar">
-                    <div className="notes-sidebar-title">Папки</div>
-                    <div className="notes-tree-scroll" role="tree" aria-label="Папки заметок">
+                    <div className="notes-sidebar-title">{t('lng_folders')}</div>
+                    <div className="notes-tree-scroll" role="tree" aria-label={t('lng_note_folders')}>
                         <div
                             className={`notes-tree-row root${view==='all'? ' active':''}`}
                             role="treeitem"
@@ -648,7 +650,7 @@ const NotesPanel: React.FC<Props>=({disabled}) => {
                         >
                             <span className="tree-spacer" />
                             <LayersIcon color="var(--taskas-text-muted)" />
-                            <span className="tree-name">Все заметки</span>
+                            <span className="tree-name">{t('lng_all_notes')}</span>
                             <span className="tree-count">{totalNotes}</span>
                         </div>
                         <div className="notes-tree-sep" />
@@ -665,7 +667,7 @@ const NotesPanel: React.FC<Props>=({disabled}) => {
                         >
                             <span className="tree-spacer" />
                             <FolderIcon color="var(--taskas-text-muted)" />
-                            <span className="tree-name">Без папки</span>
+                            <span className="tree-name">{t('lng_no_folder')}</span>
                             <span className="tree-count">{unfiledNotes.length}</span>
                         </div>
                     </div>
@@ -676,7 +678,7 @@ const NotesPanel: React.FC<Props>=({disabled}) => {
                         onClick={() => openCreateFolder(currentFolder? currentFolder.id:'')}
                     >
                         <PlusIcon />
-                        Новая папка
+                        {t('lng_new_folder')}
                     </button>
                 </aside>
 
@@ -690,7 +692,7 @@ const NotesPanel: React.FC<Props>=({disabled}) => {
                     tabIndex={0}
                     onPointerDown={handleSplitterDown}
                     onKeyDown={handleSplitterKey}
-                    title="Перетащите, чтобы изменить ширину"
+                    title={t('lng_drag_resize')}
                 >
                     <span className="notes-splitter-grip"><i /><i /><i /></span>
                 </div>
@@ -703,7 +705,7 @@ const NotesPanel: React.FC<Props>=({disabled}) => {
                                     <button
                                         className="breadcrumb-link"
                                         onClick={() => {setView('all'); setFolderMenuId(null);}}
-                                    >Все заметки</button>
+                                    >{t('lng_all_notes')}</button>
                                     {path.map((f,idx) => (
                                         <React.Fragment key={f.id}>
                                             <span className="breadcrumb-sep">/</span>
@@ -720,7 +722,7 @@ const NotesPanel: React.FC<Props>=({disabled}) => {
                                 </>
                             ):(
                                 <span className="breadcrumb-current">
-                                    {view==='unfiled'? 'Без папки':'Все заметки'}
+                                    {view==='unfiled'? t('lng_no_folder'):t('lng_all_notes')}
                                 </span>
                             )}
                         </div>
@@ -731,7 +733,7 @@ const NotesPanel: React.FC<Props>=({disabled}) => {
                                     ? <FolderIcon color="var(--taskas-text-muted)" className="folder-title-icon" />
                                     : <LayersIcon color="var(--taskas-text-muted)" />}
                             <span className="folder-title">
-                                {currentFolder? currentFolder.name:(view==='unfiled'? 'Без папки':'Все заметки')}
+                                {currentFolder? currentFolder.name:(view==='unfiled'? t('lng_no_folder'):t('lng_all_notes'))}
                             </span>
                             <span className="folder-title-count">
                                 {notesCount(currentCounts.notes)}
@@ -743,8 +745,8 @@ const NotesPanel: React.FC<Props>=({disabled}) => {
                                         type="button"
                                         className="folder-action folder-menu-trigger"
                                         onClick={() => setFolderMenuId((id) => id===currentFolder.id? null:currentFolder.id)}
-                                        title="Действия с папкой"
-                                        aria-label="Действия с папкой"
+                                        title={t('lng_folder_actions')}
+                                        aria-label={t('lng_folder_actions')}
                                     >⋯</button>
                                 </div>
                             )}
@@ -754,7 +756,7 @@ const NotesPanel: React.FC<Props>=({disabled}) => {
 
                     {currentFolder&&subfolders.length>0&&(
                         <>
-                            <div className="section-label">Подпапки</div>
+                            <div className="section-label">{t('lng_subfolders')}</div>
                             <div className="subfolder-cards">
                                 {subfolders.map((f) => {
                                     const c=counts.get(f.id)??{notes:0,folders:0};
@@ -792,7 +794,7 @@ const NotesPanel: React.FC<Props>=({disabled}) => {
                                     onClick={() => openCreateFolder(currentFolder.id)}
                                 >
                                     <PlusIcon />
-                                    Подпапка
+                                    {t('lng_subfolder')}
                                 </button>
                             </div>
                         </>
@@ -800,7 +802,7 @@ const NotesPanel: React.FC<Props>=({disabled}) => {
 
                     {currentFolder&&subfolders.length===0&&!searchQuery.trim()&&(
                         <>
-                            <div className="section-label">Подпапки</div>
+                            <div className="section-label">{t('lng_subfolders')}</div>
                             <div className="subfolder-cards">
                                 <button
                                     type="button"
@@ -809,26 +811,26 @@ const NotesPanel: React.FC<Props>=({disabled}) => {
                                     onClick={() => openCreateFolder(currentFolder.id)}
                                 >
                                     <PlusIcon />
-                                    Подпапка
+                                    {t('lng_subfolder')}
                                 </button>
                             </div>
                         </>
                     )}
 
                     <div className="section-label">
-                        Заметки
+                        {t('lng_notes')}
                         <span className="count">{directNotes.length}</span>
                     </div>
 
                     {loading? (
-                        <div className="notes-loading">Загрузка...</div>
+                        <div className="notes-loading">{t('lng_loading')}</div>
                     ):directNotes.length===0? (
                         <div className="notes-content-empty">
                             {searchQuery.trim()
-                                ? 'Ничего не найдено'
+                                ? t('lng_nothing_found')
                                 : directNotesAll.length===0&&(currentFolder? subfolders.length===0:true)
-                                    ? 'Заметок пока нет'
-                                    : 'Прямых заметок нет'}
+                                    ? t('lng_no_notes_yet')
+                                    : t('lng_no_direct_notes')}
                         </div>
                     ):(
                         <div className="notes-note-list">
@@ -853,13 +855,13 @@ const NotesPanel: React.FC<Props>=({disabled}) => {
                                             type="button"
                                             className={`note-item-del${confirmId===n.id? ' confirm':''}`}
                                             title={locked
-                                                ? 'Удаление недоступно во время синхронизации'
-                                                : (confirmId===n.id? 'Нажмите ещё раз, чтобы удалить':'Удалить заметку')}
-                                            aria-label={confirmId===n.id? 'Подтвердить удаление заметки':'Удалить заметку'}
+                                                ? t('lng_deletion_unavailable_sync')
+                                                : (confirmId===n.id? t('lng_click_delete'):t('lng_delete_note'))}
+                                            aria-label={confirmId===n.id? t('lng_confirm_note_deletion'):t('lng_delete_note')}
                                             disabled={locked}
                                             onClick={(e) => {e.stopPropagation(); handleDeleteNote(n);}}
                                             onDoubleClick={(e) => e.stopPropagation()}
-                                        >{confirmId===n.id? 'Точно?':'×'}</button>
+                                        >{confirmId===n.id? t('lng_sure'):'×'}</button>
                                     </div>
                                 );
                             })}
@@ -889,12 +891,12 @@ const NotesPanel: React.FC<Props>=({disabled}) => {
             {deleteTarget&&(
                 <Modal
                     title={folderHasChildren(deleteTarget.id)
-                        ? `Нельзя удалить папку «${deleteTarget.name}»`
-                        : `Удалить папку «${deleteTarget.name}»?`}
+                        ? t('lng_cannot_delete_folder',{name:deleteTarget.name})
+                        : t('lng_delete_folder_2',{name:deleteTarget.name})}
                     onClose={() => setDeleteTarget(null)}
                     footer={folderHasChildren(deleteTarget.id)? (
                         <button className="modal-btn primary" onClick={() => setDeleteTarget(null)}>
-                            Понятно
+                            {t('lng_got_it')}
                         </button>
                     ):directTargetNotes.length>0? (
                         <>
@@ -907,7 +909,7 @@ const NotesPanel: React.FC<Props>=({disabled}) => {
                                     deleteFolder(id,'delete_notes');
                                 }}
                             >
-                                Удалить вложенные заметки
+                                {t('lng_delete_nested_notes')}
                             </button>
                             <button
                                 className="modal-btn primary"
@@ -918,12 +920,12 @@ const NotesPanel: React.FC<Props>=({disabled}) => {
                                     deleteFolder(id,'move_up');
                                 }}
                             >
-                                Перенести на уровень выше
+                                {t('lng_move_one_level_up')}
                             </button>
                         </>
                     ):(
                         <>
-                            <button className="modal-btn" onClick={() => setDeleteTarget(null)}>Отмена</button>
+                            <button className="modal-btn" onClick={() => setDeleteTarget(null)}>{t('lng_cancel')}</button>
                             <button
                                 className="modal-btn danger"
                                 onClick={() => {
@@ -933,7 +935,7 @@ const NotesPanel: React.FC<Props>=({disabled}) => {
                                     deleteFolder(id,'delete_notes');
                                 }}
                             >
-                                Удалить папку
+                                {t('lng_delete_folder')}
                             </button>
                         </>
                     )}
@@ -941,27 +943,26 @@ const NotesPanel: React.FC<Props>=({disabled}) => {
                     {folderHasChildren(deleteTarget.id)? (
                         <>
                             <div className="folder-warning">
-                                В папке есть вложенные подпапки. Перед продолжением
-                                их необходимо освободить.
+                                {t('lng_folder_nested_subfolders_emptied_continuing_2')}
                             </div>
                             <div className="folder-warning-sub">
-                                Сначала удалите или перенесите вложенные папки,
-                                затем вернитесь к удалению «{deleteTarget.name}».
+                                {t('lng_first_delete_move_nested_folders_return_deleting',{name:deleteTarget.name})}
                             </div>
                         </>
                     ):(
                         <>
                             <div className="folder-dialog-text">
                                 {directTargetNotes.length>0
-                                    ? `В папке ${notesCount(directTargetNotes.length)}, вложенных папок нет. Выберите, что сделать с заметками перед удалением.`
-                                    : 'В папке нет заметок и вложенных папок.'}
+                                    ? t('lng_folder_contains_no_nested_folders_choose_what_notes',{summary:notesCount(directTargetNotes.length)})
+                                    : t('lng_folder_no_notes_nested_folders')}
                             </div>
                             {directTargetNotes.length>0&&(
                                 <div className="folder-dialog-note">
-                                    При переносе на уровень выше заметки перейдут
-                                    {deleteTarget.parentId&&byId.get(deleteTarget.parentId)
-                                        ? ` в «${byId.get(deleteTarget.parentId)!.name}».`
-                                        : ' в «Без папки».'}
+                                    {t('lng_moved_one_level_up_notes_go',{
+                                        name: deleteTarget.parentId&&byId.get(deleteTarget.parentId)
+                                            ? byId.get(deleteTarget.parentId)!.name
+                                            : t('lng_no_folder'),
+                                    })}
                                 </div>
                             )}
                         </>

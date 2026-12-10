@@ -28,7 +28,12 @@ void NativeNoteWindow_CloseByNoteId(const std::wstring& noteId, bool discard);
 // Сколько окон заметок сейчас открыто.
 int NativeNoteWindow_OpenCount();
 
+// Разослать LANG_CHANGED во все открытые окна заметок (в их WebView2).
+void NativeNoteWindow_BroadcastLangChanged();
+
 constexpr UINT WM_APP_NOTE_THEME_CHANGED = WM_APP + 700;
+// Смена языка интерфейса: окно рассылает LANG_CHANGED в свой WebView2.
+constexpr UINT WM_APP_NOTE_LANG_CHANGED = WM_APP + 706;
 // Инициализация WebView2 откладывается на отдельное сообщение: создавать
 // контроллер внутри WM_CREATE нельзя (окно ещё не досоздано).
 constexpr UINT WM_APP_NOTE_INIT_WEBVIEW = WM_APP + 701;

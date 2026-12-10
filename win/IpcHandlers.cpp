@@ -1,6 +1,7 @@
 // IpcHandlers.cpp — реализация IPC-обработчиков.
 #define NOMINMAX
 #include "IpcHandlers.h"
+#include "Lang.h"
 #include "UiHost.h"
 #include "AppSync.h"
 #include "version.h"
@@ -324,7 +325,7 @@ namespace Ipc {
         j["payload"]["unchanged"] = unchanged;
         if (!modified.empty()) j["payload"]["modified"] = W2U8(modified);
         if (!ok)
-            j["payload"]["error"] = W2U8(error.empty() ? L"Не удалось сохранить" : error);
+            j["payload"]["error"] = W2U8(error.empty() ? Tr(L"lng_failed_save") : error);
         Reply(j);
     }
 
@@ -437,6 +438,20 @@ namespace Ipc {
         Reply(j);
     }
 
+    void NotifyLangChanged() {
+        json j;
+        j["type"] = "LANG_CHANGED";
+        try {
+            j["payload"] = json::parse(Lang_BuildPayloadJson());
+        }
+        catch (...) {
+            j["payload"] = json::object();
+        }
+        Reply(j);
+        // Окна заметок живут в своих WebView2 — им нужен отдельный post.
+        NativeNoteWindow_BroadcastLangChanged();
+    }
+
     // ---- Settings ----
     static json BuildSettingsJson() {
         json s;
@@ -455,6 +470,15 @@ namespace Ipc {
         // только если пользователь явно разрешил это в настройках.
         md["JsEnabled"] = g_markdownJsEnabled;
         s["markdown"] = md;
+
+        // Язык интерфейса (L10N): текущий код/имя, список доступных словарей
+        // и сам словарь. Пустой strings — UI использует исходные строки.
+        try {
+            s["language"] = json::parse(Lang_BuildPayloadJson());
+        }
+        catch (...) {
+            s["language"] = json::object();
+        }
 
         // Сервер Taskas. Пароль НЕ пересекает границу native/WebView: UI
         // получает только признак «пароль задан», а новый пароль присылает
@@ -567,25 +591,25 @@ namespace Ipc {
             OPEN_EXISTING,
             FILE_ATTRIBUTE_NORMAL | FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
         if (h == INVALID_HANDLE_VALUE) {
-            outError = L"файл не найден";
+            outError = Tr(L"lng_file_found");
             return false;
         }
 
         BY_HANDLE_FILE_INFORMATION info{};
         if (!GetFileInformationByHandle(h, &info)) {
             CloseHandle(h);
-            outError = L"не удалось проверить файл";
+            outError = Tr(L"lng_failed_verify_file");
             return false;
         }
         if ((info.dwFileAttributes &
             (FILE_ATTRIBUTE_REPARSE_POINT | FILE_ATTRIBUTE_DIRECTORY)) != 0) {
             CloseHandle(h);
-            outError = L"недопустимый объект: символическая ссылка или каталог";
+            outError = Tr(L"lng_invalid_object_symbolic_link_directory");
             return false;
         }
         if (GetFileType(h) != FILE_TYPE_DISK) {
             CloseHandle(h);
-            outError = L"недопустимый объект: не обычный файл";
+            outError = Tr(L"lng_invalid_object_regular_file");
             return false;
         }
         {
@@ -598,7 +622,7 @@ namespace Ipc {
                     dir.c_str(), (int)dir.size(), TRUE) == CSTR_EQUAL;
             if (!contained) {
                 CloseHandle(h);
-                outError = L"файл вне каталога приложения";
+                outError = Tr(L"lng_file_outside_application_directory");
                 return false;
             }
         }
@@ -608,7 +632,7 @@ namespace Ipc {
         if (!GetFileSizeEx(h, &li) || li.QuadPart < 0 ||
             (uint64_t)li.QuadPart > kMaxBytes) {
             CloseHandle(h);
-            outError = L"слишком большой файл (лимит 512 КБ)";
+            outError = Tr(L"lng_file_too_large_limit_512_kb");
             return false;
         }
         out.resize((size_t)li.QuadPart);
@@ -618,7 +642,8 @@ namespace Ipc {
              read != (DWORD)out.size())) {
             DWORD err = GetLastError();
             CloseHandle(h);
-            outError = L"ошибка чтения (Win32 " + std::to_wstring(err) + L")";
+            outError = Lang_Format(Tr(L"lng_read_error_win32"),
+                {{L"code", std::to_wstring(err)}});
             return false;
         }
         CloseHandle(h);
@@ -715,15 +740,15 @@ namespace Ipc {
             json entry;
             entry["name"] = W2U8(item);
             if (!EndsWithNoCase(item, requiredExt)) {
-                entry["error"] = "ожидается расширение " + W2U8(requiredExt);
+                entry["error"] = W2U8(Lang_Format(Tr(L"lng_markdown_expected_extension"),
+                    { { L"ext", requiredExt } }));
                 arr.push_back(entry);
                 continue;
             }
 
             std::wstring full;
             if (!ResolveAssetPath(item, full)) {
-                entry["error"] = "недопустимое имя файла: разрешены только имена "
-                    "файлов в каталоге .exe (без путей и \"..\")";
+                entry["error"] = W2U8(Tr(L"lng_markdown_invalid_asset_name"));
                 arr.push_back(entry);
                 continue;
             }
@@ -740,6 +765,14 @@ namespace Ipc {
         }
         return arr;
     }
+
+    // Фильтр диалогов «Все файлы»: Win32 ждёт пары «описание\0маска\0» и
+    // двойной NUL в конце. Tr переводит только описание.
+    static std::wstring AllFilesFilter() {
+        return Tr(L"lng_all_files") + std::wstring(1, L'\0') + L"*.*" +
+               std::wstring(2, L'\0');
+    }
+
 
     static void ReplyMarkdownExtras() {
         json j;
@@ -915,7 +948,7 @@ namespace Ipc {
     }
 
     static std::wstring NotesSaveErrorText() {
-        return L"Не удалось сохранить заметки в локальное хранилище";
+        return Tr(L"lng_failed_save_notes_local_storage");
     }
 
     static void RequestNotesSyncAfterMutation(bool notesChanged) {
@@ -1044,9 +1077,11 @@ namespace Ipc {
         ofn.hwndOwner = g_hMainWnd;
         ofn.lpstrFile = pathBuf;
         ofn.nMaxFile = MAX_PATH;
-        ofn.lpstrFilter = L"Все файлы\0*.*\0";
+        const std::wstring filter = AllFilesFilter();
+        ofn.lpstrFilter = filter.c_str();
         ofn.Flags = OFN_OVERWRITEPROMPT | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR;
-        ofn.lpstrTitle = L"Сохранить файл как";
+        const std::wstring dlgTitle = Tr(L"lng_save_file");
+        ofn.lpstrTitle = dlgTitle.c_str();
         const bool picked = GetSaveFileNameW(&ofn) != FALSE;
 
         std::lock_guard<std::mutex> lk(req->mutex);
@@ -1273,7 +1308,7 @@ namespace Ipc {
             // и лимит на текст. Иначе задача с id вида "..\..\x" сохранялась
             // локально, но молча отбрасывалась при push (IsValidEntityId).
             if (!IsValidClientEntityId(incoming.id)) {
-                ReplyError("SAVE_TASK: invalid task id (недопустимые символы или длина > 64)");
+                ReplyError(W2U8(Tr(L"lng_save_task_invalid_task_id_latin_letters_digits")));
                 return;
             }
             if (incoming.text.size() > 65536) incoming.text = incoming.text.substr(0, 65536);
@@ -1376,6 +1411,34 @@ namespace Ipc {
                     ThemeStore::SetCurrentTheme(newName);
                 }
             }
+            // Язык интерфейса: принимаем только код из списка доступных словарей.
+            // При отсутствии файла Lang_Set откатывается на ru — сохраняем
+            // фактический язык (Lang_CurrentCode), а не запрошенный.
+            // Служебный "\debug" не сохраняется: он только переключает режим
+            // показа lng_* ключей, g_language/language.current остаются прежними.
+            const std::wstring oldLanguage = g_language;
+            const bool oldDebug = Lang_IsDebug();
+            if (p.contains("language") && p["language"].is_object()) {
+                const auto& lg = p["language"];
+                if (lg.contains("code") && lg["code"].is_string()) {
+                    const std::wstring code =
+                        TrimWs(U82W(lg.value("code", std::string{})));
+                    if (code == L"debug") {
+                        Lang_SetDebug(true);
+                    }
+                    else if (!code.empty()) {
+                        if (Lang_IsDebug()) Lang_SetDebug(false);
+                        if (code != g_language) {
+                            std::wstring langErr;
+                            if (!Lang_Set(code, langErr) && !langErr.empty()) {
+                                OutputDebugStringW((L"[Ipc] language '" + code +
+                                    L"': " + langErr + L"\n").c_str());
+                            }
+                            g_language = Lang_CurrentCode();
+                        }
+                    }
+                }
+            }
 
             AppSettings_Save();
 
@@ -1385,6 +1448,8 @@ namespace Ipc {
                 (oldServerLogin != g_serverLogin) ||
                 (oldServerPassword != g_serverPassword);
             bool themeChanged = (oldThemeName != ThemeStore::CurrentThemeName());
+            bool languageChanged = (oldLanguage != g_language) ||
+                (oldDebug != Lang_IsDebug());
 
             if (syncChanged || (g_syncMode == SyncMode::Server && serverChanged)) {
                 // Смена режима/кредов сервера: перезапускаем серверный цикл
@@ -1409,6 +1474,10 @@ namespace Ipc {
                 App_BroadcastThemeChanged();
                 ReplyTheme();
             }
+            if (languageChanged) {
+                // Обновляем UI и все открытые окна заметок без перезапуска.
+                NotifyLangChanged();
+            }
             return;
         }
         if (type == "GET_TAGS_FOR_DIALOG") {
@@ -1425,12 +1494,12 @@ namespace Ipc {
         }
         if (type == "GET_NOTE_TEXT") {
             if (!j.contains("payload") || !j["payload"].contains("id")) {
-                ReplyError("GET_NOTE_TEXT: missing payload.id", "note_text"); return;
+                ReplyError(W2U8(Tr(L"lng_failed_load_note_text")), "note_text"); return;
             }
             std::wstring id = U82W(j["payload"].value("id", std::string{}));
-            if (id.empty()) { ReplyError("GET_NOTE_TEXT: empty id", "note_text"); return; }
+            if (id.empty()) { ReplyError(W2U8(Tr(L"lng_invalid_note_id_2")), "note_text"); return; }
             if (!NotesStore_IsValidId(id)) {
-                ReplyError("GET_NOTE_TEXT: invalid id", "note_text", id); return;
+                ReplyError(W2U8(Tr(L"lng_invalid_note_id_2")), "note_text", id); return;
             }
             // Текст хранится в памяти (SQLite), отдельных .md нет.
             std::wstring text;
@@ -1458,21 +1527,21 @@ namespace Ipc {
                 !j["payload"].contains("id") ||
                 !j["payload"].contains("text"))
             {
-                ReplyError("SAVE_NOTE_TEXT: missing id/text", "note_save");
-                ReplyNoteSaveResult(L"", false, false, L"SAVE_NOTE_TEXT: missing id/text");
+                ReplyError(W2U8(Tr(L"lng_failed_save_note_no_text")), "note_save");
+                ReplyNoteSaveResult(L"", false, false, Tr(L"lng_failed_save_note_no_text"));
                 return;
             }
             std::wstring id = U82W(j["payload"].value("id", std::string{}));
             std::wstring title = U82W(j["payload"].value("title", std::string{}));
             std::wstring text = U82W(j["payload"].value("text", std::string{}));
             if (id.empty()) {
-                ReplyError("SAVE_NOTE_TEXT: empty id", "note_save");
-                ReplyNoteSaveResult(L"", false, false, L"SAVE_NOTE_TEXT: empty id");
+                ReplyError(W2U8(Tr(L"lng_invalid_note_id_2")), "note_save");
+                ReplyNoteSaveResult(L"", false, false, Tr(L"lng_invalid_note_id_2"));
                 return;
             }
             if (!NotesStore_IsValidId(id)) {
-                ReplyError("SAVE_NOTE_TEXT: invalid id", "note_save", id);
-                ReplyNoteSaveResult(id, false, false, L"Некорректный id заметки");
+                ReplyError(W2U8(Tr(L"lng_invalid_note_id_2")), "note_save", id);
+                ReplyNoteSaveResult(id, false, false, Tr(L"lng_invalid_note_id"));
                 return;
             }
             // Defense-in-depth: сохранение БЕЗ реального изменения текста
@@ -1487,7 +1556,7 @@ namespace Ipc {
                 }
                 const bool titleChanged = cur && !title.empty() && cur->title != title;
                 if (cur && cur->text == text && !titleChanged) {
-                    OutputDebugStringW(L"[Ipc] SAVE_NOTE_TEXT: без изменений — пропущено\n");
+                    OutputDebugStringW(L"[Ipc] SAVE_NOTE_TEXT: unchanged - skipped\n");
                     ReplyNoteSaveResult(id, true, false, L"", true, cur->modified);
                     return;
                 }
@@ -1517,10 +1586,8 @@ namespace Ipc {
             // Предупреждаем, если текст больше серверного лимита
             // (1 МиБ) — сервер такую заметку отклонит, останется только локально.
             if (saved && W2U8(text).size() > kServerMaxNoteTextBytes) {
-                App_SetStatus(L"Заметка больше 1 МиБ — сервер её не примет, "
-                    L"текст сохранён только локально", false);
-                OutputDebugStringW(L"[Ipc] SAVE_NOTE_TEXT: текст больше лимита "
-                    L"сервера (1 МиБ)\n");
+                App_SetStatus(Tr(L"lng_note_larger_1_mib_server_accept_text_saved"), false);
+                OutputDebugStringW(L"[Ipc] SAVE_NOTE_TEXT: text exceeds server limit (1 MiB)\n");
             }
             bool cloudPending = false;
             // Пометка в outbox ставится всегда — даже в оффлайне, чтобы при
@@ -1534,7 +1601,7 @@ namespace Ipc {
             // состояния «Сохранение...» (латентный разрыв контракта). Здесь
             // unchanged=false: текст/заголовок реально изменились.
             ReplyNoteSaveResult(id, saved, cloudPending,
-                saved ? L"" : L"Не удалось сохранить заметку",
+                saved ? L"" : Tr(L"lng_failed_save_note"),
                 false, newMod);
             ReplyNotes("NOTES_UPDATED");
             return;
@@ -1698,8 +1765,7 @@ namespace Ipc {
             NoteFolder* f = FindNoteFolder(id);
             if (!f) { ReplyError("DELETE_FOLDER: folder not found", "folder_delete", id); return; }
             if (FolderHasChildren(id)) {
-                ReplyError(W2U8(L"В папке есть вложенные подпапки. "
-                    L"Перед продолжением их необходимо освободить"),
+                ReplyError(W2U8(Tr(L"lng_folder_nested_subfolders_emptied_continuing")),
                     "folder_delete", id);
                 return;
             }
@@ -1747,9 +1813,11 @@ namespace Ipc {
             ofn.hwndOwner = g_hMainWnd;
             ofn.lpstrFile = buf;
             ofn.nMaxFile = MAX_PATH;
-            ofn.lpstrFilter = L"Все файлы\0*.*\0";
+            const std::wstring filter = AllFilesFilter();
+            ofn.lpstrFilter = filter.c_str();
             ofn.Flags = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR | OFN_EXPLORER;
-            ofn.lpstrTitle = L"Выберите файл";
+            const std::wstring dlgTitle = Tr(L"lng_select_file");
+            ofn.lpstrTitle = dlgTitle.c_str();
             if (!GetOpenFileNameW(&ofn)) {
                 ReplyPickedFile(false, L"", L"");
                 return;
@@ -1776,13 +1844,13 @@ namespace Ipc {
             // и никаких сетевых запросов.
             if (g_syncMode.load() == SyncMode::Offline) {
                 ReplyUploadDone(false, L"", L"", L"", originalName,
-                    L"Обмен файлами недоступен в оффлайн-режиме");
+                    Tr(L"lng_file_exchange_unavailable_offline_mode"));
                 return;
             }
             // Файлы «Обмена» идут ТОЛЬКО на собственный сервер Taskas.
             if (!IsServerFileMode()) {
                 ReplyUploadDone(false, L"", L"", L"", originalName,
-                    L"Укажите адрес, логин и пароль сервера Taskas в настройках");
+                    Tr(L"lng_enter_taskas_server_address_login_password_settings"));
                 return;
             }
             // Снимок кредов сервера на главном потоке — фоновый поток
@@ -1804,13 +1872,13 @@ namespace Ipc {
             // Оффлайн-режим — «Обмен» недоступен.
             if (g_syncMode.load() == SyncMode::Offline) {
                 ReplyDownloadDone(false, L"", L"",
-                    L"Обмен файлами недоступен в оффлайн-режиме", false,
+                    Tr(L"lng_file_exchange_unavailable_offline_mode"), false,
                     L"offline");
                 return;
             }
             if (!IsServerFileMode()) {
                 ReplyDownloadDone(false, L"", L"",
-                    L"Укажите адрес, логин и пароль сервера Taskas в настройках",
+                    Tr(L"lng_enter_taskas_server_address_login_password_settings"),
                     false, L"not_configured");
                 return;
             }
@@ -1820,7 +1888,7 @@ namespace Ipc {
                 const std::wstring code = ServerFiles::NormalizeFileCode(opId);
                 if (code.empty()) {
                     ReplyDownloadDone(false, L"", L"",
-                        L"Укажите 4-значный код файла (например, 0427)", false,
+                        Tr(L"lng_enter_4_digit_file_code_example_0427"), false,
                         L"bad_code");
                     return;
                 }
@@ -1869,15 +1937,15 @@ namespace Ipc {
                 };
 
             if (url.empty()) {
-                replyTest(false, L"Укажите адрес сервера", 0);
+                replyTest(false, Tr(L"lng_enter_server_address"), 0);
                 return;
             }
             if (login.empty()) {
-                replyTest(false, L"Укажите логин (аккаунт создаётся в админке сервера)", 0);
+                replyTest(false, Tr(L"lng_enter_login_account_created_server_admin_panel"), 0);
                 return;
             }
             if (password.empty()) {
-                replyTest(false, L"Укажите пароль", 0);
+                replyTest(false, Tr(L"lng_enter_password"), 0);
                 return;
             }
 
@@ -1898,7 +1966,7 @@ namespace Ipc {
                 if (!taskas_server::Ping(cfg, pingResult)) {
                     // Сетевая ошибка — текст уже по-русски для UI.
                     message = pingResult.error.empty()
-                        ? L"Сервер недоступен" : pingResult.error;
+                        ? Tr(L"lng_server_unavailable") : pingResult.error;
                     httpStatus = pingResult.httpStatus;
                 }
                 else {
@@ -1908,16 +1976,16 @@ namespace Ipc {
                     if (taskas_server::Login(cfg, userId, userLogin, loginError,
                         &loginStatus)) {
                         ok = true;
-                        message = L"Подключение успешно";
+                        message = Tr(L"lng_connection_successful");
                         httpStatus = loginStatus;
                     }
                     else if (loginStatus == 401) {
-                        message = L"Неверный логин или пароль";
+                        message = Tr(L"lng_invalid_login_password");
                         httpStatus = 401;
                     }
                     else {
                         message = loginError.empty()
-                            ? L"Не удалось выполнить вход на сервер" : loginError;
+                            ? Tr(L"lng_failed_log_server") : loginError;
                         httpStatus = loginStatus;
                     }
                 }

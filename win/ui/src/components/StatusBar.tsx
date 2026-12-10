@@ -1,30 +1,31 @@
 import React,{useEffect,useState} from 'react';
 import {useSyncStatus} from '../store/syncStatus';
+import {t} from '../i18n';
 import './status-bar.css';
 
 function formatAgo(seconds: number): string {
-    if(seconds<60) return `${seconds} сек назад`;
-    if(seconds<3600) return `${Math.floor(seconds/60)} мин назад`;
-    return `${Math.floor(seconds/3600)} ч назад`;
+    if(seconds<60) return t('lng_s_ago',{count:seconds});
+    if(seconds<3600) return t('lng_min_ago',{count:Math.floor(seconds/60)});
+    return t('lng_h_ago',{count:Math.floor(seconds/3600)});
 }
 
 function stageText(status: {stage: number; errorText: string; stageCur?: number; stageTotal?: number}): {text: string; isError: boolean} {
     switch(status.stage) {
-        case 1: return {text: 'Подключение ...',isError: false};
-        case 2: return {text: 'Успешное подключение',isError: false};
-        case 3: return {text: 'Синхронизация задач ...',isError: false};
-        case 4: return {text: 'Синхронизация задач ...',isError: false};
-        case 5: return {text: 'Синхронизация заметок ...',isError: false};
+        case 1: return {text: t('lng_connecting'),isError: false};
+        case 2: return {text: t('lng_connected_successfully'),isError: false};
+        case 3: return {text: t('lng_syncing_tasks'),isError: false};
+        case 4: return {text: t('lng_syncing_tasks'),isError: false};
+        case 5: return {text: t('lng_syncing_notes'),isError: false};
         case 6: {
             const cur=status.stageCur??0;
             const tot=status.stageTotal??0;
-            if(tot>0&&cur>0) return {text: `Синхронизация заметок ${cur}/${tot}`,isError: false};
-            return {text: 'Синхронизация заметок ...',isError: false};
+            if(tot>0&&cur>0) return {text: t('lng_syncing_notes_2',{cur,total:tot}),isError: false};
+            return {text: t('lng_syncing_notes'),isError: false};
         }
-        case 8: return {text: '⚠ '+(status.errorText||'Ошибка синхронизации'),isError: true};
+        case 8: return {text: '⚠ '+(status.errorText||t('lng_sync_error')),isError: true};
         // Неизвестная стадия: лучше показать, что синхронизация идёт,
         // чем пустую строку.
-        default: return {text: 'Синхронизация ...',isError: false};
+        default: return {text: t('lng_syncing_2'),isError: false};
     }
 }
 
@@ -67,11 +68,11 @@ const StatusBar: React.FC=() => {
     const unsentCount=typeof status.unsentCount==='number'&&Number.isFinite(status.unsentCount)
         ? Math.max(0,Math.trunc(status.unsentCount))
         : 0;
-    const unsentText=unsentCount>0? `Не подтверждено изменений: ${unsentCount}`:'';
+    const unsentText=unsentCount>0? t('lng_unconfirmed_changes',{count:unsentCount}):'';
     const syncWarning=errorText||unsentText;
 
     if(status.stage===8) {
-        text=syncWarning? `⚠ ${syncWarning}`:'⚠ Ошибка синхронизации';
+        text=syncWarning? `⚠ ${syncWarning}`:`⚠ ${t('lng_sync_error')}`;
         isError=true;
     } else if((status.stage===7||status.stage===0)&&syncWarning) {
         // stage Done, но остались неподтверждённые изменения/предупреждение:
@@ -79,7 +80,7 @@ const StatusBar: React.FC=() => {
         text=`⚠ ${syncWarning}`;
         isError=true;
     } else if(status.offline&&(status.stage===7||status.stage===0)) {
-        text='Оффлайн — данные хранятся в локальной базе';
+        text=t('lng_offline_data_stored_local_database');
     } else if(status.stage===7||status.stage===0) {
         if(status.haveLastSync&&status.lastSyncHms) {
             // Отсчёт — от реального времени последней синхронизации
@@ -89,10 +90,13 @@ const StatusBar: React.FC=() => {
                 ? status.lastSyncMs
                 : (syncTime??null);
             if(anchor===null) {
-                text=`Синхронизировано в ${status.lastSyncHms}`;
+                text=t('lng_synced_at',{time:status.lastSyncHms});
             } else {
                 const elapsedSec=Math.max(0,Math.floor((now-anchor)/1000));
-                text=`Синхронизировано в ${status.lastSyncHms} (${formatAgo(elapsedSec)})`;
+                text=t('lng_synced_at_2',{
+                    time:status.lastSyncHms,
+                    ago:formatAgo(elapsedSec),
+                });
             }
         }
     } else {

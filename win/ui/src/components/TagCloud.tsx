@@ -2,6 +2,8 @@ import React,{useMemo,useState} from 'react';
 import {useTasks} from '../store/tasks';
 import {Task} from '../ipc/types';
 import {findHashtags,splitLabels} from '../lib/hashtags';
+import {formatDateShort} from '../lib/calendar';
+import {t} from '../i18n';
 import './tag-cloud.css';
 
 interface Props {
@@ -27,8 +29,7 @@ function lastUsedFromTaskId(id: string): Date|null {
 
 function formatDate(d: Date|null): string {
     if(!d) return '—';
-    const pad=(n: number) => String(n).padStart(2,'0');
-    return `${pad(d.getDate())}.${pad(d.getMonth()+1)}.${d.getFullYear()}`;
+    return formatDateShort(d.getFullYear(),d.getMonth()+1,d.getDate());
 }
 
 function latestDate(stats: TagStat[]): Date|null {
@@ -66,7 +67,7 @@ const TagChip: React.FC<{
                 fontSize: `${size}px`,
                 padding: size>=19? '7px 13px':'5px 11px',
             }}
-            title={`${item.tag} — ${item.count} упоминаний`}
+            title={t('lng_mentions_2',{tag:item.tag,count:item.count})}
             onClick={onClick}
         >
             <span className="tag-catalog-chip-name">{item.tag}</span>
@@ -128,8 +129,8 @@ const TagCloud: React.FC<Props>=({onSelectTag}) => {
         <div className="tag-catalog">
             <header className="tag-catalog-head">
                 <div>
-                    <h1 className="tag-catalog-title">Метки и хештеги</h1>
-                    <div className="tag-catalog-subtitle">Каталог и статистика</div>
+                    <h1 className="tag-catalog-title">{t('lng_labels_hashtags_2')}</h1>
+                    <div className="tag-catalog-subtitle">{t('lng_catalog_statistics')}</div>
                 </div>
                 <div className="tag-catalog-search">
                     <svg width="17" height="17" viewBox="0 0 24 24" fill="none"
@@ -141,15 +142,15 @@ const TagCloud: React.FC<Props>=({onSelectTag}) => {
                         type="text"
                         value={query}
                         onChange={(e) => setQuery(e.target.value)}
-                        placeholder="Поиск по меткам и хештегам..."
-                        aria-label="Поиск по меткам и хештегам"
+                        placeholder={t('lng_search_labels_hashtags_2')}
+                        aria-label={t('lng_search_labels_hashtags')}
                         autoComplete="off"
                         spellCheck={false}
                     />
                     {query&&(
                         <button type="button" className="tag-catalog-search-clear"
-                            onClick={() => setQuery('')} title="Сбросить поиск"
-                            aria-label="Сбросить поиск">×</button>
+                            onClick={() => setQuery('')} title={t('lng_clear_search')}
+                            aria-label={t('lng_clear_search')}>×</button>
                     )}
                 </div>
             </header>
@@ -159,14 +160,14 @@ const TagCloud: React.FC<Props>=({onSelectTag}) => {
                     <div className="tag-catalog-stat-icon hashtag">#</div>
                     <div>
                         <div className="tag-catalog-stat-value">{hashtags.length}</div>
-                        <div className="tag-catalog-stat-label">хештегов</div>
+                        <div className="tag-catalog-stat-label">{t('lng_hashtags_2')}</div>
                     </div>
                 </div>
                 <div className="tag-catalog-stat">
                     <div className="tag-catalog-stat-icon label">@</div>
                     <div>
                         <div className="tag-catalog-stat-value">{labels.length}</div>
-                        <div className="tag-catalog-stat-label">меток</div>
+                        <div className="tag-catalog-stat-label">{t('lng_labels')}</div>
                     </div>
                 </div>
                 <div className="tag-catalog-stat">
@@ -180,14 +181,14 @@ const TagCloud: React.FC<Props>=({onSelectTag}) => {
                     </div>
                     <div>
                         <div className="tag-catalog-stat-value">{totalMentions}</div>
-                        <div className="tag-catalog-stat-label">упоминаний</div>
+                        <div className="tag-catalog-stat-label">{t('lng_mentions')}</div>
                     </div>
                 </div>
                 <div className="tag-catalog-most">
-                    <div className="tag-catalog-most-label">Чаще всего</div>
+                    <div className="tag-catalog-most-label">{t('lng_most_frequent')}</div>
                     <div className="tag-catalog-most-list">
                         {topTags.length===0? (
-                            <span className="tag-catalog-stat-label">пока нет</span>
+                            <span className="tag-catalog-stat-label">{t('lng_none_yet')}</span>
                         ):topTags.map((t) => (
                             <button key={t.tag} type="button"
                                 className={`tag-catalog-mini ${t.tag.startsWith('#')? 'hashtag':'label'}`}
@@ -203,13 +204,13 @@ const TagCloud: React.FC<Props>=({onSelectTag}) => {
                 <section className="tag-catalog-card">
                     <header className="tag-catalog-card-head">
                         <div className="tag-catalog-section-icon hashtag">#</div>
-                        <h2 className="tag-catalog-section-title">Хештеги</h2>
-                        <span className="tag-catalog-section-count">{hashtags.length} хештегов</span>
+                        <h2 className="tag-catalog-section-title">{t('lng_hashtags')}</h2>
+                        <span className="tag-catalog-section-count">{t('lng_hashtags_3',{count:hashtags.length})}</span>
                     </header>
 
                     {visibleHashtags.length===0? (
                         <div className="tag-catalog-empty">
-                            {q? 'Ничего не найдено':'Хештегов пока нет. Добавьте #тег в текст задачи.'}
+                            {q? t('lng_nothing_found'):t('lng_no_hashtags_yet_add_tag_task_text')}
                         </div>
                     ):(
                         <div className="tag-catalog-cloud">
@@ -223,10 +224,10 @@ const TagCloud: React.FC<Props>=({onSelectTag}) => {
                     <footer className="tag-catalog-card-footer">
                         <div className="tag-catalog-meter">
                             <div className="tag-catalog-meter-value">{sharePercent(hashtagMentions,totalMentions)}%</div>
-                            <div className="tag-catalog-meter-label">от всех упоминаний</div>
+                            <div className="tag-catalog-meter-label">{t('lng_of_all_mentions')}</div>
                         </div>
                         <div className="tag-catalog-last">
-                            <div className="tag-catalog-meter-label">Последнее упоминание</div>
+                            <div className="tag-catalog-meter-label">{t('lng_last_mention')}</div>
                             <div className="tag-catalog-last-date">{formatDate(latestDate(hashtags))}</div>
                         </div>
                     </footer>
@@ -235,13 +236,13 @@ const TagCloud: React.FC<Props>=({onSelectTag}) => {
                 <section className="tag-catalog-card">
                     <header className="tag-catalog-card-head">
                         <div className="tag-catalog-section-icon label">@</div>
-                        <h2 className="tag-catalog-section-title">@Метки</h2>
-                        <span className="tag-catalog-section-count">{labels.length} меток</span>
+                        <h2 className="tag-catalog-section-title">{t('lng_labels_2')}</h2>
+                        <span className="tag-catalog-section-count">{t('lng_labels_3',{count:labels.length})}</span>
                     </header>
 
                     {visibleLabels.length===0? (
                         <div className="tag-catalog-empty">
-                            {q? 'Ничего не найдено':'Меток пока нет. Добавьте метку в поле «Метки» задачи.'}
+                            {q? t('lng_nothing_found'):t('lng_no_labels_yet_add_label_task_labels_field')}
                         </div>
                     ):(
                         <div className="tag-catalog-cloud">
@@ -255,10 +256,10 @@ const TagCloud: React.FC<Props>=({onSelectTag}) => {
                     <footer className="tag-catalog-card-footer">
                         <div className="tag-catalog-meter">
                             <div className="tag-catalog-meter-value">{sharePercent(labelMentions,totalMentions)}%</div>
-                            <div className="tag-catalog-meter-label">от всех упоминаний</div>
+                            <div className="tag-catalog-meter-label">{t('lng_of_all_mentions')}</div>
                         </div>
                         <div className="tag-catalog-last">
-                            <div className="tag-catalog-meter-label">Последнее упоминание</div>
+                            <div className="tag-catalog-meter-label">{t('lng_last_mention')}</div>
                             <div className="tag-catalog-last-date">{formatDate(latestDate(labels))}</div>
                         </div>
                     </footer>

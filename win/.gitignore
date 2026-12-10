@@ -10,9 +10,11 @@
 
 # ── Артефакты MSBuild в Latest/ ───────────────────────────────
 Latest/obj/
-Latest/debug/
 Latest/WebView2/
-Latest/data/
+Latest/data/*
+!Latest/data/lng/
+Latest/data/lng/*
+!Latest/data/lng/*.json
 Latest/*.pdb
 Latest/*.ilk
 Latest/*.exp

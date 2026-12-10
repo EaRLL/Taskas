@@ -243,8 +243,8 @@
     .dlg-tab.active {
         color: var(--taskas-text);
         background: var(--taskas-panel);
-        border: 1px solid var(--taskas-border);
-        border-bottom: 1px solid var(--taskas-panel);
+        /*border: 1px solid var(--taskas-border);
+        border-bottom: 1px solid var(--taskas-panel);*/
         z-index: 2;
     }
     .dlg-tab:hover {

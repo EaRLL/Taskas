@@ -196,6 +196,7 @@ const AppInner: React.FC=() => {
     const [editingTaskId,setEditingTaskId]=useState<string|null>(null);
     const [appVersion,setAppVersion]=useState('');
     const [maximized,setMaximized]=useState(false);
+    const [headerChecked,setHeaderChecked]=useState(false);
 
     // Версия и состояние окна для кастомной шапки (без нативного заголовка).
     useEffect(() => {
@@ -281,7 +282,7 @@ const AppInner: React.FC=() => {
     const handleHeaderMouseDown=(e: React.MouseEvent<HTMLElement>) => {
         if(e.button!==0) return;
         const t=e.target as HTMLElement|null;
-        if(t&&t.closest('button, a, input, select, textarea, [role="tab"], .top-actions, .top-tabs')) {
+        if(t&&t.closest('button, a, input, select, textarea, [role="tab"], [role="checkbox"], .top-actions, .top-tabs')) {
             return;
         }
         sendMessage('WINDOW_DRAG');
@@ -291,10 +292,26 @@ const AppInner: React.FC=() => {
         <div className="app app-full">
             <header className="app-header" onMouseDown={handleHeaderMouseDown}>
                 <div className="top-brand" aria-label="Taskas">
-                    <svg className="top-brand-icon" width="30" height="30" viewBox="0 0 24 24"
-                        fill="currentColor" aria-hidden="true">
-                        <path d="M9.3 20.6 2 13.3l3.25-3.25 4.05 4.05L18.75 4.2 22 7.45 9.3 20.6Z" />
-                    </svg>
+                    <div className={`task-checkbox top-brand-checkbox${headerChecked? ' checked':''}`}
+                        role="checkbox"
+                        aria-checked={headerChecked}
+                        aria-label={headerChecked? t('lng_mark_done_3'):t('lng_mark_done')}
+                        tabIndex={0}
+                        onClick={() => setHeaderChecked((v) => !v)}
+                        onKeyDown={(e) => {
+                            if(e.key===' '||e.key==='Enter') {
+                                e.preventDefault();
+                                setHeaderChecked((v) => !v);
+                            }
+                        }}>
+                        {headerChecked&&(
+                            <svg width="14" height="14" viewBox="0 0 24 24" fill="none"
+                                stroke="currentColor" strokeWidth="3" strokeLinecap="round"
+                                strokeLinejoin="round">
+                                <polyline points="20 6 9 17 4 12" />
+                            </svg>
+                        )}
+                    </div>
                     <div className="top-brand-text">
                         {appVersion&&<span className="top-brand-version">v {appVersion}</span>}
                         <span className="top-brand-name">Taskas</span>

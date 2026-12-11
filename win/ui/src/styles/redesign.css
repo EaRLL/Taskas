@@ -44,9 +44,19 @@ html, body {
     user-select: none;
 }
 
-.top-brand-icon {
+.top-brand-checkbox {
     flex: 0 0 auto;
-    color: var(--taskas-text);
+}
+
+.top-brand-checkbox.checked {
+    border-color: var(--taskas-accent);
+    background: var(--taskas-accent);
+    color: var(--taskas-on-accent);
+}
+
+.top-brand-checkbox:focus-visible {
+    outline: 2px solid var(--taskas-accent);
+    outline-offset: 2px;
 }
 
 .top-brand-name {

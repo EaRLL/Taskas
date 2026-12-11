@@ -28,6 +28,16 @@ struct SqlOutboxRow {
     std::wstring       operation;   // "upsert" | "delete"
 };
 
+// Локальная активность заметок («Обзор»): хранится только в SQLite этого
+// клиента, не синхронизируется с сервером и не пишется в outbox.
+struct NoteActivityInfo {
+    std::wstring noteId;
+    long long    openedAt = 0;   // Unix ms последнего открытия
+    int          viewCount = 0;  // сколько раз открывали
+    int          scrollPos = 0;  // px прокрутки в режиме просмотра
+    int          scrollMax = 0;
+};
+
 namespace SqlStore {
 
     // =============================================================
@@ -101,5 +111,23 @@ namespace SqlStore {
     bool OutboxDeleteIfGeneration(const std::wstring& entity,
         const std::wstring& id, unsigned long long generation);
     bool OutboxLoad(std::vector<SqlOutboxRow>& out);
+
+    // =============================================================
+    // Активность заметок («Обзор») — только локально, без sync/outbox
+    // =============================================================
+    // Открытие заметки: upsert, last_opened_at=nowMs, view_count+1
+    // (текущие scroll_pos/scroll_max сохраняются).
+    bool NoteActivity_RecordOpen(const std::wstring& noteId, long long nowMs);
+    // Прокрутка: только scroll_pos/scroll_max, без инкремента и без
+    // изменения last_opened_at.
+    bool NoteActivity_UpdateScroll(const std::wstring& noteId, int pos, int maxPos);
+    // Активность конкретной заметки (только живые заметки, deleted=0).
+    bool NoteActivity_Get(const std::wstring& noteId, NoteActivityInfo& out);
+    // Последняя открытая заметка (History limit 1).
+    bool NoteActivity_Last(NoteActivityInfo& out);
+    // История просмотра: ORDER BY last_opened_at DESC, не больше 25.
+    bool NoteActivity_History(int limit, std::vector<NoteActivityInfo>& out);
+    // Часто просматриваемые: ORDER BY view_count DESC, last_opened_at DESC.
+    bool NoteActivity_Frequent(int limit, std::vector<NoteActivityInfo>& out);
 
 } // namespace SqlStore

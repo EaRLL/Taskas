@@ -10,6 +10,7 @@
 #include "SyncMode.h"      // для SyncMode::Server
 #include "ServerSync.h"    // для серверного режима Taskas
 #include "NotesStore.h"
+#include "SqlStore.h"
 #include "UtfConv.h"
 #include "WebView2.h"
 #include <wrl.h>
@@ -166,6 +167,86 @@ namespace {
         return html;
     }
 
+    // Fallback окна заметки: собрать HTML с внедрёнными CSS/JS и отдать в
+    // NavigateToString. Вызывается, только если виртуальный хост недоступен
+    // или не удалась регистрация скрипта с id заметки.
+    void NavigateNoteFallback(const std::shared_ptr<NoteState>& sp) {
+        if (!sp || !sp->alive.load() || !sp->webview) return;
+        std::wstring buildErr;
+        std::string html = BuildFullHtml(sp->id, sp->title, buildErr);
+        std::wstring htmlW;
+        if (html.empty()) {
+            // Вместо пустого окна — понятное сообщение.
+            OutputDebugStringW((L"[NativeNote] BuildFullHtml: " + buildErr +
+                L"\n").c_str());
+            htmlW = UiHtml::BuildDiagnosticPage(buildErr);
+        }
+        else {
+            htmlW = Utf8ToW(html);
+        }
+        sp->webview->NavigateToString(htmlW.c_str());
+        sp->initialized = true;
+    }
+
+    // Виртуальный хост окна заметки: https://taskas.local/ -> <ExeDir>\ui.
+    // id заметки внедряем через AddScriptToExecuteOnDocumentCreated (то же
+    // экранирование, что в BuildFullHtml). Навигацию начинаем ТОЛЬКО из
+    // успешного callback регистрации: AddScript асинхронный, и вызов Navigate
+    // сразу после него оставлял окно пустым (гонка). Callback удерживает
+    // shared_ptr на состояние окна и проверяет alive (destroy-safe).
+    // false — синхронный отказ API: вызывающий использует NavigateToString.
+    bool NavigateNoteVirtualHost(const std::shared_ptr<NoteState>& sp,
+        std::wstring& outError)
+    {
+        outError.clear();
+        if (!sp || !sp->webview) {
+            outError = L"no webview";
+            return false;
+        }
+        wil::com_ptr<ICoreWebView2_3> webview3;
+        if (FAILED(sp->webview->QueryInterface(IID_PPV_ARGS(&webview3))) ||
+            !webview3) {
+            outError = L"ICoreWebView2_3 unavailable";
+            return false;
+        }
+        const std::wstring uiDir = AppPaths::ExeDir() + L"ui";
+        if (FAILED(webview3->SetVirtualHostNameToFolderMapping(
+            L"taskas.local", uiDir.c_str(),
+            COREWEBVIEW2_HOST_RESOURCE_ACCESS_KIND_ALLOW))) {
+            outError = L"SetVirtualHostNameToFolderMapping failed";
+            return false;
+        }
+        const std::string script = "window.__taskas_note_id = '" +
+            EscapeJsSingleQuoted(W2U8(sp->id)) + "';";
+        const std::wstring scriptW = Utf8ToW(script);
+        const HRESULT scriptHr = sp->webview->AddScriptToExecuteOnDocumentCreated(
+            scriptW.c_str(),
+            Callback<ICoreWebView2AddScriptToExecuteOnDocumentCreatedCompletedHandler>(
+                [sp](HRESULT result, LPCWSTR scriptId) -> HRESULT {
+                    if (!sp->alive.load() || !sp->webview) return S_OK;
+                    if (SUCCEEDED(result) && scriptId && *scriptId) {
+                        if (SUCCEEDED(sp->webview->Navigate(
+                            L"https://taskas.local/index.html"))) {
+                            sp->initialized = true;
+                            return S_OK;
+                        }
+                        OutputDebugStringW(L"[NativeNote] virtual host Navigate "
+                            L"failed - NavigateToString fallback\n");
+                    }
+                    else {
+                        OutputDebugStringW(L"[NativeNote] AddScriptToExecute"
+                            L"OnDocumentCreated failed - NavigateToString fallback\n");
+                    }
+                    NavigateNoteFallback(sp);
+                    return S_OK;
+                }).Get());
+        if (FAILED(scriptHr)) {
+            outError = L"AddScriptToExecuteOnDocumentCreated failed";
+            return false;
+        }
+        return true;
+    }
+
     // Полный путь папки заметки: "Taskas / markdown / подпапка".
     // Папки в памяти — живые (без надгробий). Защита от цикла на всякий случай.
     std::wstring NoteFolderPath(const std::wstring& folderId) {
@@ -300,7 +381,36 @@ namespace {
             reply["payload"]["folderPath"] = W2U8(NoteFolderPath(folderId));
             // Поколение заметки: окно может сверять без лишних сохранений.
             if (!modified.empty()) reply["payload"]["modified"] = W2U8(modified);
+            // Позиция прокрутки в режиме просмотра (локальная активность).
+            int scrollPos = 0;
+            int scrollMax = 0;
+            NoteActivityInfo activity;
+            if (SqlStore::NoteActivity_Get(st->id, activity)) {
+                scrollPos = activity.scrollPos;
+                scrollMax = activity.scrollMax;
+            }
+            reply["payload"]["scrollPos"] = scrollPos;
+            reply["payload"]["scrollMax"] = scrollMax;
             PostJson(st, reply);
+            return S_OK;
+        }
+        if (type == "NOTE_SCROLL") {
+            // Прокрутка preview: сохраняем только позицию, без view_count.
+            int pos = 0;
+            int maxPos = 0;
+            if (j.contains("payload") && j["payload"].is_object()) {
+                const auto& p = j["payload"];
+                if (p.contains("pos") && p["pos"].is_number_integer())
+                    pos = p["pos"].get<int>();
+                if (p.contains("max") && p["max"].is_number_integer())
+                    maxPos = p["max"].get<int>();
+            }
+            if (pos < 0) pos = 0;
+            if (maxPos < 0) maxPos = 0;
+            if (!SqlStore::NoteActivity_UpdateScroll(st->id, pos, maxPos)) {
+                OutputDebugStringW((L"[NativeNote] note_activity scroll failed: " +
+                    SqlStore::LastError() + L"\n").c_str());
+            }
             return S_OK;
         }
         if (type == "SAVE_NOTE_TEXT") {
@@ -498,6 +608,8 @@ namespace {
     // иначе WebView уйдёт с локальной страницы и заменит весь интерфейс.
     bool IsExternalUri(const std::wstring& uri) {
         if (uri.empty()) return false;
+        // Виртуальный хост приложения — локальная страница, не внешняя ссылка.
+        if (uri.rfind(L"https://taskas.local/", 0) == 0) return false;
         if (uri.rfind(L"about:", 0) == 0) return false;
         if (uri.rfind(L"data:", 0) == 0) return false;
         if (uri.rfind(L"blob:", 0) == 0) return false;
@@ -629,20 +741,16 @@ namespace {
                                 }).Get(),
                                     &sp->navCompletedToken);
 
-                        std::wstring buildErr;
-                        std::string html = BuildFullHtml(st->id, st->title, buildErr);
-                        std::wstring htmlW;
-                        if (html.empty()) {
-                            // Вместо пустого окна — понятное сообщение.
-                            OutputDebugStringW((L"[NativeNote] BuildFullHtml: " +
-                                buildErr + L"\n").c_str());
-                            htmlW = UiHtml::BuildDiagnosticPage(buildErr);
+                        // Основной путь: виртуальный хост. Навигацию начинаем
+                        // только из успешного callback регистрации скрипта
+                        // (NavigateNoteVirtualHost); при синхронном отказе API
+                        // сразу идём в NavigateToString-фолбэк.
+                        std::wstring vhError;
+                        if (!NavigateNoteVirtualHost(sp, vhError)) {
+                            OutputDebugStringW((L"[NativeNote] virtual host unavailable (" +
+                                vhError + L") - NavigateToString fallback\n").c_str());
+                            NavigateNoteFallback(sp);
                         }
-                        else {
-                            htmlW = Utf8ToW(html);
-                        }
-                        st->webview->NavigateToString(htmlW.c_str());
-                        st->initialized = true;
                         return S_OK;
                     }).Get());
             });

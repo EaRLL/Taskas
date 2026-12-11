@@ -386,6 +386,15 @@ CREATE INDEX IF NOT EXISTS idx_folders_rev   ON note_folders(rev);
 CREATE INDEX IF NOT EXISTS idx_files_rev     ON files(rev);
 CREATE INDEX IF NOT EXISTS idx_notes_folder  ON notes(folder_id);
 CREATE INDEX IF NOT EXISTS idx_outbox_entity ON outbox(entity);
+CREATE TABLE IF NOT EXISTS note_activity(
+    note_id        TEXT PRIMARY KEY,
+    last_opened_at INTEGER NOT NULL DEFAULT 0,  -- Unix ms
+    view_count     INTEGER NOT NULL DEFAULT 0,
+    scroll_pos     INTEGER NOT NULL DEFAULT 0,  -- px in view mode
+    scroll_max     INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS idx_note_activity_opened ON note_activity(last_opened_at);
+CREATE INDEX IF NOT EXISTS idx_note_activity_views  ON note_activity(view_count);
 )SQL";
 
     bool ApplySchema() {
@@ -1213,6 +1222,139 @@ namespace SqlStore {
             out.push_back(std::move(r));
         }
         return rc == SQLITE_DONE;
+    }
+
+    // =============================================================
+    // Активность заметок («Обзор»): локальная таблица, без sync/outbox
+    // =============================================================
+    namespace {
+        constexpr int kNoteActivityLimit = 25;
+
+        // Общий SELECT: только живые заметки (notes.deleted=0).
+        const wchar_t* kActivitySelect =
+            L"SELECT a.note_id, a.last_opened_at, a.view_count, "
+            L"a.scroll_pos, a.scroll_max FROM note_activity a "
+            L"JOIN notes n ON n.id = a.note_id AND n.deleted = 0 ";
+
+        void ReadActivityRow(sqlite3_stmt* st, NoteActivityInfo& out) {
+            out.noteId = ColumnW(st, 0);
+            out.openedAt = ColumnLL(st, 1);
+            out.viewCount = (int)ColumnLL(st, 2);
+            out.scrollPos = (int)ColumnLL(st, 3);
+            out.scrollMax = (int)ColumnLL(st, 4);
+        }
+
+        int ClampActivityLimit(int limit) {
+            if (limit <= 0) return 0;
+            return limit > kNoteActivityLimit ? kNoteActivityLimit : limit;
+        }
+
+        bool ReadActivityList(const std::wstring& sql, int limit,
+            std::vector<NoteActivityInfo>& out)
+        {
+            out.clear();
+            Stmt st;
+            if (!st.Prepare(sql.c_str())) return false;
+            sqlite3_bind_int(st.get(), 1, limit);
+            int rc;
+            while ((rc = sqlite3_step(st.get())) == SQLITE_ROW) {
+                NoteActivityInfo r;
+                ReadActivityRow(st.get(), r);
+                out.push_back(std::move(r));
+            }
+            return rc == SQLITE_DONE;
+        }
+    }
+
+    bool NoteActivity_RecordOpen(const std::wstring& noteId, long long nowMs) {
+        std::lock_guard<std::recursive_mutex> lk(g_mutex);
+        if (!g_ready || noteId.empty()) return false;
+        Stmt st;
+        if (!st.Prepare(L"INSERT INTO note_activity"
+            L"(note_id,last_opened_at,view_count,scroll_pos,scroll_max) "
+            L"VALUES(?1,?2,1,0,0) "
+            L"ON CONFLICT(note_id) DO UPDATE SET "
+            L"last_opened_at = excluded.last_opened_at, "
+            L"view_count = note_activity.view_count + 1"))
+            return false;
+        BindText(st.get(), 1, noteId);
+        sqlite3_bind_int64(st.get(), 2, (sqlite3_int64)nowMs);
+        if (sqlite3_step(st.get()) != SQLITE_DONE) {
+            SetErrorDb(L"note_activity record open");
+            return false;
+        }
+        return true;
+    }
+
+    bool NoteActivity_UpdateScroll(const std::wstring& noteId, int pos, int maxPos) {
+        std::lock_guard<std::recursive_mutex> lk(g_mutex);
+        if (!g_ready || noteId.empty()) return false;
+        const int scrollPos = pos > 0 ? pos : 0;
+        const int scrollMax = maxPos > 0 ? maxPos : 0;
+        Stmt st;
+        if (!st.Prepare(L"INSERT INTO note_activity"
+            L"(note_id,last_opened_at,view_count,scroll_pos,scroll_max) "
+            L"VALUES(?1,0,0,?2,?3) "
+            L"ON CONFLICT(note_id) DO UPDATE SET "
+            L"scroll_pos = excluded.scroll_pos, "
+            L"scroll_max = excluded.scroll_max"))
+            return false;
+        BindText(st.get(), 1, noteId);
+        sqlite3_bind_int(st.get(), 2, scrollPos);
+        sqlite3_bind_int(st.get(), 3, scrollMax);
+        if (sqlite3_step(st.get()) != SQLITE_DONE) {
+            SetErrorDb(L"note_activity update scroll");
+            return false;
+        }
+        return true;
+    }
+
+    bool NoteActivity_Get(const std::wstring& noteId, NoteActivityInfo& out) {
+        std::lock_guard<std::recursive_mutex> lk(g_mutex);
+        out = NoteActivityInfo{};
+        if (!g_ready || noteId.empty()) return false;
+        const std::wstring sql = std::wstring(kActivitySelect) +
+            L"WHERE a.note_id = ?1";
+        Stmt st;
+        if (!st.Prepare(sql.c_str())) return false;
+        BindText(st.get(), 1, noteId);
+        if (sqlite3_step(st.get()) != SQLITE_ROW) return false;
+        ReadActivityRow(st.get(), out);
+        return true;
+    }
+
+    bool NoteActivity_Last(NoteActivityInfo& out) {
+        std::vector<NoteActivityInfo> rows;
+        if (!NoteActivity_History(1, rows) || rows.empty()) {
+            out = NoteActivityInfo{};
+            return false;
+        }
+        out = rows.front();
+        return true;
+    }
+
+    bool NoteActivity_History(int limit, std::vector<NoteActivityInfo>& out) {
+        std::lock_guard<std::recursive_mutex> lk(g_mutex);
+        out.clear();
+        if (!g_ready) return false;
+        const int lim = ClampActivityLimit(limit);
+        if (lim <= 0) return false;
+        const std::wstring sql = std::wstring(kActivitySelect) +
+            L"WHERE a.last_opened_at > 0 "
+            L"ORDER BY a.last_opened_at DESC LIMIT ?1";
+        return ReadActivityList(sql, lim, out);
+    }
+
+    bool NoteActivity_Frequent(int limit, std::vector<NoteActivityInfo>& out) {
+        std::lock_guard<std::recursive_mutex> lk(g_mutex);
+        out.clear();
+        if (!g_ready) return false;
+        const int lim = ClampActivityLimit(limit);
+        if (lim <= 0) return false;
+        const std::wstring sql = std::wstring(kActivitySelect) +
+            L"WHERE a.view_count > 0 "
+            L"ORDER BY a.view_count DESC, a.last_opened_at DESC LIMIT ?1";
+        return ReadActivityList(sql, lim, out);
     }
 
 } // namespace SqlStore

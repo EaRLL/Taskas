@@ -1,7 +1,7 @@
 {
   "name": "taskas-ui",
   "private": true,
-  "version": "2.429",
+  "version": "2.431",
   "type": "module",
   "scripts": {
     "bump-version": "node scripts/bump-version.cjs",

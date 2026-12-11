@@ -794,7 +794,7 @@ sequenceDiagram
 | --- | --- | --- |
 | Android | `versionName 2.3.2`, `versionCode 22` | сборка клиента; `minSdk 26` |
 | Сервер Taskas API | `version: "1.0"` в `api/ping.php` | версия HTTP API, которую показывает «Проверить подключение» |
-| Windows-клиент | `4.931` (`version.h`) | настольная версия, использующая тот же протокол |
+| Windows-клиент | `4.947` (`version.h`) | настольная версия, использующая тот же протокол |
 
 Версии: [android/app/build.gradle.kts](../android/app/build.gradle.kts),
 [cloud/api/ping.php](../cloud/api/ping.php),

@@ -10,6 +10,7 @@ import {Note,NoteFolder} from '../ipc/types';
 import {sendMessage} from '../ipc';
 import NoteNameDialog from './dialogs/NoteNameDialog';
 import Modal from './dialogs/Modal';
+import NotesOverview from './NotesOverview';
 import {t,pluralCategory} from '../i18n';
 import './notes.css';
 import './notes-folders.css';
@@ -252,6 +253,7 @@ const NotesPanel: React.FC<Props>=({disabled}) => {
     }=useNotes();
 
     const [view,setView]=useState<FolderView>('all');
+    const [mode,setMode]=useState<'folders'|'overview'>('folders');
     const [collapsed,setCollapsed]=useState<Set<string>>(() => new Set());
     const [searchQuery,setSearchQuery]=useState('');
     const [showAdd,setShowAdd]=useState(false);
@@ -325,6 +327,7 @@ const NotesPanel: React.FC<Props>=({disabled}) => {
         if(found) {
             pendingCreateRef.current=null;
             setView(found.id);
+            setMode('folders');
             setCollapsed((prev) => {
                 const next=new Set(prev);
                 let cur=found.parentId;
@@ -387,6 +390,7 @@ const NotesPanel: React.FC<Props>=({disabled}) => {
 
     const selectFolder=(id: string) => {
         setView(id);
+        setMode('folders');
         setFolderMenuId(null);
         // Раскрываем всех предков, чтобы строка была видна.
         const ancestors: string[]=[];
@@ -419,10 +423,12 @@ const NotesPanel: React.FC<Props>=({disabled}) => {
     };
 
     const openCreateFolder=(parentId: string) => {
+        setMode('folders');
         setActionError(null);
         setEditor({mode: 'create',parentId});
     };
     const openEditFolder=(folder: NoteFolder) => {
+        setMode('folders');
         setActionError(null);
         setEditor({mode: 'edit',folder});
     };
@@ -430,6 +436,7 @@ const NotesPanel: React.FC<Props>=({disabled}) => {
     const pendingCreateNoteFolderRef=useRef<string>('');
     const handleSelect=() => {
         if(locked) return;
+        setMode('folders');
         pendingCreateNoteFolderRef.current=currentFolder? currentFolder.id:'';
         setShowAdd(true);
     };
@@ -561,10 +568,10 @@ const NotesPanel: React.FC<Props>=({disabled}) => {
         return (
             <React.Fragment key={f.id}>
                 <div
-                    className={`notes-tree-row${view===f.id? ' active':''}${dropTarget===f.id? ' drop-target':''}`}
+                    className={`notes-tree-row${mode==='folders'&&view===f.id? ' active':''}${dropTarget===f.id? ' drop-target':''}`}
                     style={{paddingLeft: 10+level*14}}
                     role="treeitem"
-                    aria-selected={view===f.id}
+                    aria-selected={mode==='folders'&&view===f.id}
                     aria-expanded={children.length? isOpen:undefined}
                     draggable={!locked}
                     onDragStart={(e) => startDragFolder(e,f)}
@@ -617,16 +624,42 @@ const NotesPanel: React.FC<Props>=({disabled}) => {
                 >
                     {t('lng_note_2')}
                 </button>
-                <input
-                    className="task-search-input"
-                    type="search"
-                    placeholder={t('lng_search_note_name')}
-                    aria-label={t('lng_search_notes_name')}
-                    autoComplete="off"
-                    value={searchQuery}
-                    onChange={(e) => setSearchQuery(e.target.value)}
-                    style={{flex: 1}}
-                />
+                <div
+                    className="notes-mode-toggle"
+                    role="tablist"
+                    aria-label={`${t('lng_folders')} / ${t('lng_overview')}`}
+                >
+                    <button
+                        type="button"
+                        role="tab"
+                        aria-selected={mode==='folders'}
+                        className={`notes-mode-btn${mode==='folders'? ' active':''}`}
+                        onClick={() => setMode('folders')}
+                    >
+                        {t('lng_folders')}
+                    </button>
+                    <button
+                        type="button"
+                        role="tab"
+                        aria-selected={mode==='overview'}
+                        className={`notes-mode-btn${mode==='overview'? ' active':''}`}
+                        onClick={() => setMode('overview')}
+                    >
+                        {t('lng_overview')}
+                    </button>
+                </div>
+                {mode==='folders'&&(
+                    <input
+                        className="task-search-input"
+                        type="search"
+                        placeholder={t('lng_search_note_name')}
+                        aria-label={t('lng_search_notes_name')}
+                        autoComplete="off"
+                        value={searchQuery}
+                        onChange={(e) => setSearchQuery(e.target.value)}
+                        style={{flex: 1}}
+                    />
+                )}
             </div>
 
             {(error||actionError)&&(
@@ -643,10 +676,10 @@ const NotesPanel: React.FC<Props>=({disabled}) => {
                     <div className="notes-sidebar-title">{t('lng_folders')}</div>
                     <div className="notes-tree-scroll" role="tree" aria-label={t('lng_note_folders')}>
                         <div
-                            className={`notes-tree-row root${view==='all'? ' active':''}`}
+                            className={`notes-tree-row root${mode==='folders'&&view==='all'? ' active':''}`}
                             role="treeitem"
-                            aria-selected={view==='all'}
-                            onClick={() => {setView('all'); setFolderMenuId(null);}}
+                            aria-selected={mode==='folders'&&view==='all'}
+                            onClick={() => {setMode('folders'); setView('all'); setFolderMenuId(null);}}
                         >
                             <span className="tree-spacer" />
                             <LayersIcon color="var(--taskas-text-muted)" />
@@ -657,13 +690,13 @@ const NotesPanel: React.FC<Props>=({disabled}) => {
                         {rootFolders.map((f) => renderTreeFolder(f,0))}
                         <div className="notes-tree-sep" />
                         <div
-                            className={`notes-tree-row${view==='unfiled'? ' active':''}${dropTarget==='__unfiled__'? ' drop-target':''}`}
+                            className={`notes-tree-row${mode==='folders'&&view==='unfiled'? ' active':''}${dropTarget==='__unfiled__'? ' drop-target':''}`}
                             role="treeitem"
-                            aria-selected={view==='unfiled'}
+                            aria-selected={mode==='folders'&&view==='unfiled'}
                             onDragOver={(e) => dragOver('__unfiled__',e)}
                             onDragLeave={() => dragLeave('__unfiled__')}
                             onDrop={(e) => handleDropOnFolder('',e)}
-                            onClick={() => {setView('unfiled'); setFolderMenuId(null);}}
+                            onClick={() => {setMode('folders'); setView('unfiled'); setFolderMenuId(null);}}
                         >
                             <span className="tree-spacer" />
                             <FolderIcon color="var(--taskas-text-muted)" />
@@ -698,6 +731,15 @@ const NotesPanel: React.FC<Props>=({disabled}) => {
                 </div>
 
                 <div className="notes-content">
+                    {mode==='overview'? (
+                        <NotesOverview
+                            notes={notes}
+                            folders={folders}
+                            disabled={locked}
+                            onOpen={handleOpen}
+                        />
+                    ):(
+                        <>
                     <div className="folder-head">
                         <div className="breadcrumbs">
                             {currentFolder? (
@@ -866,6 +908,8 @@ const NotesPanel: React.FC<Props>=({disabled}) => {
                                 );
                             })}
                         </div>
+                    )}
+                        </>
                     )}
                 </div>
             </div>

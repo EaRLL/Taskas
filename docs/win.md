@@ -31,7 +31,7 @@ Windows-клиент Taskas — настольное приложение для
 | --- | --- |
 | Назначение | настольный клиент Taskas: задачи, заметки, календарь, метки, файлы |
 | Язык и UI | C++17/Win32 + WebView2; интерфейс на React 18 + TypeScript + Vite |
-| Версия | `version.h` задаёт major 4 и build 931; собранный `Latest/Taskas.exe` — 4.931 |
+| Версия | `version.h` задаёт major 4 и build 947; собранный `Latest/Taskas.exe` — 4.947 |
 | Локальные данные | SQLite `data/taskas.db` рядом с `.exe` (или в `%APPDATA%\Taskas\`) |
 | Сеть | собственная серверная синхронизация, режимы «Оффлайн» и «Сервер Taskas» |
 | Защита | PIN-код (PBKDF2-HMAC-SHA256 с 16-байтной солью) и темы оформления |
@@ -56,9 +56,10 @@ Windows-клиент Taskas — настольное приложение для
    `win/Latest/ui` (так настроен `vite.config.ts`). `npm run dev` запускает
    Vite для разработки ([win/ui/package.json](../win/ui/package.json)).
 4. **Запуск.** Приложение ищет `ui/index.html` рядом с `.exe`
-   ([win/main.cpp](../win/main.cpp)). Шрифт Manrope регистрируется из
-   `ui/Manrope.ttf` ([win/main.cpp](../win/main.cpp)); если его нет,
-   используется Segoe UI.
+   ([win/main.cpp](../win/main.cpp)); WebView2 отдаёт папку `ui` через
+   виртуальный хост `https://taskas.local/` и открывает `index.html`.
+   Шрифт Manrope регистрируется из `ui/Manrope.ttf`
+   ([win/main.cpp](../win/main.cpp)); если его нет, используется Segoe UI.
 
 Каталог данных выбирается один раз: если папка с `.exe` доступна для записи,
 данные остаются рядом с программой, иначе используется
@@ -76,8 +77,15 @@ WebView2 `WebView2/`.
    перетаскивание, закрытие, таймеры и пользовательские сообщения
    `WM_APP_*` ([win/main.cpp](../win/main.cpp)).
 2. **WebView2-хост.** `UiHost` создаёт контроллер WebView2, отдаёт React-сборку
-   через `NavigateToString` и подписывается на сообщения из JavaScript
-   ([win/UiHost.cpp](../win/UiHost.cpp)). Окружение WebView2 общее для
+   через виртуальный хост `https://taskas.local/` (папка `Latest/ui`, доступ
+   read-only) и подписывается на сообщения из JavaScript
+   ([win/UiHost.cpp](../win/UiHost.cpp)). Если `ICoreWebView2_3` недоступен,
+   остаётся резервный путь `UiHtml` + `NavigateToString`. Окно заметки
+   использует тот же виртуальный хост, а `window.__taskas_note_id` внедряется
+   через `AddScriptToExecuteOnDocumentCreated` до навигации
+   ([win/NativeNoteWindow.cpp](../win/NativeNoteWindow.cpp)). Виртуальный хост
+   выбран из-за лимита `NavigateToString`: собранный UI больше него.
+   Окружение WebView2 общее для
    главного окна и окон заметок (`WebViewEnv.cpp`). Настройки браузера
    отключают контекстное меню, DevTools, горячие клавиши браузера, статус-бар и
    стандартные JS-диалоги, но включают `IsWebMessageEnabled`
@@ -155,6 +163,7 @@ flowchart TB
 | `settings` | пары ключ–значение для всех настроек |
 | `sync_state` | служебное состояние синхронизации, в том числе `server.base_rev` |
 | `outbox` | локальные изменения, ожидающие отправки на сервер |
+| `note_activity` | локальная активность заметок: последняя, счётчик открытий, позиция чтения |
 
 DDL таблиц находится в `SqlStore.cpp` ([win/SqlStore.cpp](../win/SqlStore.cpp)).
 Идентификаторы заметок и папок проверяются на формат: заметка — почти
@@ -262,6 +271,16 @@ timestamp `YYYY_MM_DD_HH_MM_SS[_NNN]`, папка — `[A-Za-z0-9_-]{1,64}`
 - **Сохранение.** `SAVE_NOTE_TEXT` обновляет текст в памяти и SQLite; при
   отсутствии изменений запись пропускается, чтобы не двигать ревизию
   ([win/IpcHandlers.cpp](../win/IpcHandlers.cpp)).
+- **Обзор заметок.** В «Заметках» есть режим `Папки | Обзор`
+  ([win/ui/src/components/NotesPanel.tsx](../win/ui/src/components/NotesPanel.tsx),
+  [win/ui/src/components/NotesOverview.tsx](../win/ui/src/components/NotesOverview.tsx)).
+  Обзор показывает последнюю открытую заметку с прогрессом чтения, историю
+  последних 25 заметок и рейтинг 25 самых часто открываемых. «История» и «Часто»
+  оформлены одинаковыми строками. Данные хранятся только локально в
+  `note_activity` ([win/SqlStore.cpp](../win/SqlStore.cpp)); на сервер они не
+  уходят, outbox не используется. Позиция просмотра сохраняется из окна заметки
+  (`NOTE_SCROLL`) и восстанавливается при открытии/возврате в «Просмотр»
+  ([win/ui/src/components/NoteWindow.tsx](../win/ui/src/components/NoteWindow.tsx)).
 
 ## Экраны и действия
 
@@ -532,7 +551,7 @@ Dark, Light, Neon Vice, Neon Vice Light, Nord, Ocean, Sakura, Solarized Light.
   полный доступ к IPC.
 - Лимиты текста и файлов задаются клиентом и сервером; очень большие заметки
   или файлы могут быть отклонены.
-- Версия в `version.h` — 4.931, столько же показывает собранный
+- Версия в `version.h` — 4.947, столько же показывает собранный
   `Latest/Taskas.exe`: номер в интерфейсе приходит из ресурса сборки, а
   build-номер увеличивается автоматически при каждой сборке (target
   `BumpVersion` в `win/Taskas.vcxproj`).

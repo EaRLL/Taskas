@@ -50,6 +50,16 @@ namespace Ipc {
 
     void SetMainWindow(HWND hwnd) { g_hMainWnd = hwnd; }
 
+    // Текущее время Unix в миллисекундах — для локальной активности заметок.
+    static long long NowUnixMs() {
+        FILETIME ft{};
+        GetSystemTimeAsFileTime(&ft);
+        ULARGE_INTEGER u{};
+        u.LowPart = ft.dwLowDateTime;
+        u.HighPart = ft.dwHighDateTime;
+        return (long long)((u.QuadPart - 116444736000000000ULL) / 10000ULL);
+    }
+
     // 24-битный CF_DIB из HBITMAP. Paint и другие редакторы ожидают именно
     // DIB, а не только CF_BITMAP (GDI-хендл).
     static HGLOBAL CreateDibFromHBitmap(HBITMAP hBitmap) {
@@ -878,6 +888,16 @@ namespace Ipc {
         j["payload"]["text"] = W2U8(text);
         // Поколение заметки: окно может сверять без лишних сохранений.
         if (!modified.empty()) j["payload"]["modified"] = W2U8(modified);
+        // Позиция прокрутки в режиме просмотра (локальная активность «Обзор»).
+        int scrollPos = 0;
+        int scrollMax = 0;
+        NoteActivityInfo activity;
+        if (SqlStore::NoteActivity_Get(id, activity)) {
+            scrollPos = activity.scrollPos;
+            scrollMax = activity.scrollMax;
+        }
+        j["payload"]["scrollPos"] = scrollPos;
+        j["payload"]["scrollMax"] = scrollMax;
         Reply(j);
     }
 
@@ -1519,7 +1539,70 @@ namespace Ipc {
             }
             // Окно заметки открывается и для отсутствующей в памяти заметки:
             // заголовок берётся из списка, текст приходит из SQLite.
+            // Локальная активность «Обзор»: открытие увеличивает view_count;
+            // ошибка записи не мешает открытию окна (только debug-лог).
+            if (!SqlStore::NoteActivity_RecordOpen(id, NowUnixMs())) {
+                OutputDebugStringW((L"[Ipc] note_activity open failed: " +
+                    SqlStore::LastError() + L"\n").c_str());
+            }
             NativeNoteWindow_Open(g_hMainWnd, id, title);
+            return;
+        }
+        if (type == "NOTE_SCROLL") {
+            // Прокрутка в режиме просмотра: обновляем локальную активность
+            // без инкремента view_count. Ответ не нужен, ошибки — в debug-лог.
+            if (!j.contains("payload") || !j["payload"].is_object()) {
+                ReplyError("NOTE_SCROLL: missing payload", "note_scroll"); return;
+            }
+            const auto& p = j["payload"];
+            const std::wstring id = (p.contains("id") && p["id"].is_string())
+                ? U82W(p["id"].get<std::string>()) : std::wstring();
+            if (id.empty() || !NotesStore_IsValidId(id)) {
+                ReplyError("NOTE_SCROLL: invalid id", "note_scroll", id); return;
+            }
+            int pos = 0;
+            int maxPos = 0;
+            if (p.contains("pos") && p["pos"].is_number_integer())
+                pos = p["pos"].get<int>();
+            if (p.contains("max") && p["max"].is_number_integer())
+                maxPos = p["max"].get<int>();
+            if (pos < 0) pos = 0;
+            if (maxPos < 0) maxPos = 0;
+            if (!SqlStore::NoteActivity_UpdateScroll(id, pos, maxPos)) {
+                OutputDebugStringW((L"[Ipc] note_activity scroll failed: " +
+                    SqlStore::LastError() + L"\n").c_str());
+            }
+            return;
+        }
+        if (type == "GET_NOTE_ACTIVITY") {
+            // «Обзор» заметок: последняя открытая, история и частые.
+            // UI сам сопоставляет id с живыми заметками/папками.
+            auto activityJson = [](const NoteActivityInfo& a) {
+                json r;
+                r["id"] = W2U8(a.noteId);
+                r["openedAt"] = a.openedAt;
+                r["viewCount"] = a.viewCount;
+                r["scrollPos"] = a.scrollPos;
+                r["scrollMax"] = a.scrollMax;
+                return r;
+                };
+            json reply;
+            reply["type"] = "NOTE_ACTIVITY";
+            NoteActivityInfo last;
+            if (SqlStore::NoteActivity_Last(last))
+                reply["payload"]["last"] = activityJson(last);
+            else
+                reply["payload"]["last"] = nullptr;
+            std::vector<NoteActivityInfo> history, frequent;
+            SqlStore::NoteActivity_History(25, history);
+            SqlStore::NoteActivity_Frequent(25, frequent);
+            json historyJson = json::array();
+            for (const auto& a : history) historyJson.push_back(activityJson(a));
+            json frequentJson = json::array();
+            for (const auto& a : frequent) frequentJson.push_back(activityJson(a));
+            reply["payload"]["history"] = historyJson;
+            reply["payload"]["frequent"] = frequentJson;
+            Reply(reply);
             return;
         }
         if (type == "SAVE_NOTE_TEXT") {

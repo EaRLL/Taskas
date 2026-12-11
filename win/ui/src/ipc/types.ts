@@ -140,7 +140,34 @@ export interface NoteTextPayload {
     folderPath?: string;
     /** Поколение заметки (для сверки без передачи текста). */
     modified?: string;
+    /** Сохранённая позиция чтения (px) и её максимум; 0/0 — записи нет. */
+    scrollPos?: number;
+    scrollMax?: number;
     error?: string;
+}
+
+/** Активность одной заметки в локальной таблице note_activity. */
+export interface NoteActivity {
+    id: string;
+    /** Unix ms последнего открытия. */
+    openedAt: number;
+    /** Сколько раз открывали. */
+    viewCount: number;
+    scrollPos: number;
+    scrollMax: number;
+}
+
+export interface NoteActivityPayload {
+    last: NoteActivity|null;
+    history: NoteActivity[];
+    frequent: NoteActivity[];
+}
+
+/** PAYLOAD NOTE_SCROLL: UI → native, позиция чтения в просмотре. */
+export interface NoteScrollPayload {
+    id: string;
+    pos: number;
+    max: number;
 }
 export interface PickedFilePayload {ok: boolean; path: string; name: string;}
 export interface ProgressPayload {done: number; total: number;}
@@ -264,6 +291,26 @@ export function isNOTE_TEXT(msg: unknown): msg is {type: 'NOTE_TEXT'; payload: N
     return typeof msg==='object'&&msg!==null&&
         (msg as {type?: string}).type==='NOTE_TEXT'&&
         typeof (msg as {payload?: {id?: unknown}}).payload?.id==='string';
+}
+
+function isNoteActivity(value: unknown): value is NoteActivity {
+    if(typeof value!=='object'||value===null) return false;
+    const a=value as {id?: unknown; openedAt?: unknown; viewCount?: unknown; scrollPos?: unknown; scrollMax?: unknown};
+    return typeof a.id==='string'&&
+        typeof a.openedAt==='number'&&Number.isFinite(a.openedAt)&&
+        typeof a.viewCount==='number'&&Number.isFinite(a.viewCount)&&
+        typeof a.scrollPos==='number'&&Number.isFinite(a.scrollPos)&&
+        typeof a.scrollMax==='number'&&Number.isFinite(a.scrollMax);
+}
+
+/** PAYLOAD GET_NOTE_ACTIVITY: последняя/история/частые заметки. */
+export function isNOTE_ACTIVITY(msg: unknown): msg is {type: 'NOTE_ACTIVITY'; payload: NoteActivityPayload} {
+    if(typeof msg!=='object'||msg===null) return false;
+    const m=msg as {type?: string; payload?: {last?: unknown; history?: unknown; frequent?: unknown}};
+    if(m.type!=='NOTE_ACTIVITY'||!m.payload) return false;
+    if(m.payload.last!==null&&!isNoteActivity(m.payload.last)) return false;
+    return Array.isArray(m.payload.history)&&m.payload.history.every(isNoteActivity)&&
+        Array.isArray(m.payload.frequent)&&m.payload.frequent.every(isNoteActivity);
 }
 export function isPICKED_FILE(msg: unknown): msg is {type: 'PICKED_FILE'; payload: PickedFilePayload} {
     return typeof msg==='object'&&msg!==null&&

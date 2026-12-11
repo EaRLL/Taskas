@@ -12,7 +12,7 @@ MySQL и файловом хранилище сервера.
 
 ## Версии
 
-- Windows-клиент — **4.931** (`win/version.h`).
+- Windows-клиент — **4.947** (`win/version.h`).
 - Android-клиент — **2.3.2**, versionCode **22** (`android/app/build.gradle.kts`).
 
 Интерфейс Windows-клиента мультиязычный: русский и английский. Язык

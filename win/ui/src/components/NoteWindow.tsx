@@ -251,7 +251,66 @@ const NoteWindow: React.FC<Props>=({
     const [z,setZ]=useState(100);
     const windowRef=useRef<HTMLDivElement|null>(null);
     const textareaRef=useRef<HTMLTextAreaElement|null>(null);
+    const previewRef=useRef<HTMLDivElement|null>(null);
+    const scrollRef=useRef<{pos: number;max: number}>({pos: 0,max: 0});
+    const scrollNoteIdRef=useRef(note.id);
+    const scrollReceivedRef=useRef(false);
+    const scrollReadyRef=useRef(false);
+    const scrollDirtyRef=useRef(false);
+    const scrollTimerRef=useRef<number|null>(null);
+    const prevTabRef=useRef<'edit'|'view'>(tab);
+    const [scrollVersion,setScrollVersion]=useState(0);
     const dragRef=useRef<{startX: number; startY: number; posX: number; posY: number}|null>(null);
+
+    const clampScroll=(value: unknown): number => {
+        return typeof value==='number'&&Number.isFinite(value)? Math.max(0,Math.round(value)):0;
+    };
+
+    const acceptScroll=(payload: {scrollPos?: number; scrollMax?: number}) => {
+        if(typeof payload.scrollPos!=='number'||!Number.isFinite(payload.scrollPos)||
+            typeof payload.scrollMax!=='number'||!Number.isFinite(payload.scrollMax)) {
+            return;
+        }
+        scrollNoteIdRef.current=note.id;
+        scrollRef.current={pos: clampScroll(payload.scrollPos),max: clampScroll(payload.scrollMax)};
+        scrollReceivedRef.current=true;
+        scrollReadyRef.current=false;
+        scrollDirtyRef.current=false;
+        setScrollVersion((v) => v+1);
+    };
+
+    const sendScrollNow=(id: string=note.id) => {
+        if(!scrollReadyRef.current||!scrollDirtyRef.current||scrollNoteIdRef.current!==id) return;
+        const pos=clampScroll(scrollRef.current.pos);
+        const max=clampScroll(scrollRef.current.max);
+        scrollDirtyRef.current=false;
+        sendMessage('NOTE_SCROLL',{id,pos,max});
+    };
+
+    const flushScrollTimer=() => {
+        if(scrollTimerRef.current!==null) {
+            window.clearTimeout(scrollTimerRef.current);
+            scrollTimerRef.current=null;
+        }
+        sendScrollNow();
+    };
+
+    const handlePreviewScroll=() => {
+        const el=previewRef.current;
+        if(!el) return;
+        // Сохраняем только измерение текущей заметки после готовности превью.
+        if(!scrollReadyRef.current||scrollNoteIdRef.current!==note.id) return;
+        scrollRef.current={
+            pos: clampScroll(el.scrollTop),
+            max: clampScroll(el.scrollHeight-el.clientHeight),
+        };
+        scrollDirtyRef.current=true;
+        if(scrollTimerRef.current!==null) return;
+        scrollTimerRef.current=window.setTimeout(() => {
+            scrollTimerRef.current=null;
+            sendScrollNow();
+        },250);
+    };
 
     useEffect(() => {
         setLoading(true);
@@ -264,6 +323,16 @@ const NoteWindow: React.FC<Props>=({
         clearProbe();
         forceReloadRef.current=false;
         clearSaveTimer();
+        if(scrollTimerRef.current!==null) {
+            window.clearTimeout(scrollTimerRef.current);
+            scrollTimerRef.current=null;
+        }
+        scrollRef.current={pos: 0,max: 0};
+        scrollNoteIdRef.current=note.id;
+        scrollReceivedRef.current=false;
+        scrollReadyRef.current=false;
+        scrollDirtyRef.current=false;
+        setScrollVersion(0);
         // Для другой заметки история правок начинается заново.
         setHistory({past: [],future: []});
         typingBurst.current.active=false;
@@ -291,6 +360,7 @@ const NoteWindow: React.FC<Props>=({
                     setSaveError(null);
                     setSyncState('idle');
                     setLoading(false);
+                    acceptScroll(msg.payload);
                     return;
                 }
                 // Ответ на проверку актуальности перед сохранением.
@@ -335,6 +405,7 @@ const NoteWindow: React.FC<Props>=({
                 setSaveError(null);
                 setLoadError(null);
                 setDirtyBoth(false);
+                acceptScroll(msg.payload);
             } else if(isNOTE_SAVE_RESULT(msg)&&msg.payload.id===note.id) {
                 if(msg.payload.ok) {
                     if(sentQueueRef.current.length===0) {
@@ -678,6 +749,47 @@ const NoteWindow: React.FC<Props>=({
         };
     },[note.id,note.title,disabled,saveNoteText]);
 
+    // Восстановление сохранённой позиции чтения после рендера/перехода в «Просмотр».
+    useEffect(() => {
+        if(tab!=='view'||loading||loadError) return;
+        if(!scrollReceivedRef.current||scrollNoteIdRef.current!==note.id) return;
+        const raf=requestAnimationFrame(() => {
+            const el=previewRef.current;
+            if(!el) return;
+            // Готовы отправлять только после появления реального preview.
+            scrollReadyRef.current=true;
+            const {pos}=scrollRef.current;
+            const max=Math.max(0,el.scrollHeight-el.clientHeight);
+            el.scrollTop=Math.min(Math.max(0,pos),max);
+        });
+        return () => cancelAnimationFrame(raf);
+    },[tab,loading,loadError,text,scrollVersion,note.id]);
+
+    // Перед уходом из «Просмотра» отдаём последнюю позицию сразу, не ждём throttle.
+    useEffect(() => {
+        if(prevTabRef.current==='view'&&tab!=='view') flushScrollTimer();
+        prevTabRef.current=tab;
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    },[tab]);
+
+    // Перед unmount/закрытием окна — последняя позиция чтения.
+    useEffect(() => {
+        const id=note.id;
+        const flush=() => sendScrollNow(id);
+        const onPageHide=() => flush();
+        window.addEventListener('pagehide',onPageHide);
+        window.addEventListener('beforeunload',onPageHide);
+        return () => {
+            window.removeEventListener('pagehide',onPageHide);
+            window.removeEventListener('beforeunload',onPageHide);
+            if(scrollTimerRef.current!==null) {
+                window.clearTimeout(scrollTimerRef.current);
+                scrollTimerRef.current=null;
+            }
+            flush();
+        };
+    },[note.id]);
+
     // Переключение из «Просмотра» в «Редактор»: применяем отложенную
     // позицию каретки (пока textarea не было, выделение применить нельзя).
     useEffect(() => {
@@ -936,7 +1048,7 @@ onKeyDown={(e) => {
 }}
     />
                 ) : (
-    <div className="note-preview">
+    <div className="note-preview" ref={previewRef} onScroll={handlePreviewScroll}>
     <RenderedMarkdown text={text}/>
         </div>
                 )}

@@ -13,8 +13,6 @@
 #include <wil/com.h>
 #include "WebView2.h"
 
-#include <fstream>
-#include <sstream>
 #include <string>
 #include <filesystem>
 #include <mutex>
@@ -94,10 +92,41 @@ namespace UiHost {
             g_state.failed = true;
         }
 
+        // Виртуальный хост: https://taskas.local/ -> <ExeDir>\ui.
+        // false — интерфейс ICoreWebView2_3/mapping недоступны, тогда остаётся
+        // старый путь через NavigateToString (только как fallback).
+        static bool NavigateVirtualHost() {
+            if (!g_state.webview || g_state.uiIndexPath.empty()) return false;
+            wil::com_ptr<ICoreWebView2_3> webview3;
+            if (FAILED(g_state.webview->QueryInterface(IID_PPV_ARGS(&webview3))) ||
+                !webview3) {
+                return false;
+            }
+            const std::filesystem::path uiDir =
+                std::filesystem::path(g_state.uiIndexPath).parent_path();
+            if (uiDir.empty()) return false;
+            if (FAILED(webview3->SetVirtualHostNameToFolderMapping(
+                L"taskas.local", uiDir.c_str(),
+                COREWEBVIEW2_HOST_RESOURCE_ACCESS_KIND_ALLOW))) {
+                return false;
+            }
+            return SUCCEEDED(g_state.webview->Navigate(
+                L"https://taskas.local/index.html"));
+        }
+
         static void Navigate() {
             if (!g_state.webview) return;
 
-            // Общая сборка HTML с окнами заметок (UiHtml) — единый путь.
+            // Основной путь: виртуальный хост. Собранный UI вырос и больше не
+            // помещается в лимит NavigateToString (E_INVALIDARG/белый экран).
+            if (NavigateVirtualHost()) {
+                OutputDebugStringW(L"[UiHost] Navigate via virtual host taskas.local\n");
+                return;
+            }
+            OutputDebugStringW(L"[UiHost] virtual host unavailable - "
+                L"NavigateToString fallback\n");
+
+            // Fallback: общая сборка HTML с окнами заметок (UiHtml).
             UiHtml::Options opt;
             opt.indexHtmlPath = g_state.uiIndexPath;
             opt.themeCss = ThemeStore::CurrentCss();
@@ -148,7 +177,7 @@ namespace UiHost {
             if (args) args->get_IsSuccess(&ok);
             if (ok) {
                 g_state.ready = true;
-                OutputDebugStringW(L"[UiHost] NavigateToString completed, UI ready\n");
+                OutputDebugStringW(L"[UiHost] navigation completed, UI ready\n");
             }
             else if (g_state.cancelledNavigations.load() > 0) {
                 // Это мы отменили переход по внешней ссылке — не ошибка.
@@ -175,6 +204,9 @@ namespace UiHost {
         // превращается в браузер без кнопки «назад») — открываем в системе.
         static bool IsExternalUri(const std::wstring& uri) {
             if (uri.empty()) return false;
+            // Виртуальный хост самого приложения — локальная страница,
+            // а не внешняя ссылка.
+            if (uri.rfind(L"https://taskas.local/", 0) == 0) return false;
             if (uri.rfind(L"about:", 0) == 0) return false;
             if (uri.rfind(L"data:", 0) == 0) return false;
             if (uri.rfind(L"blob:", 0) == 0) return false;

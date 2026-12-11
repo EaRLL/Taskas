@@ -171,6 +171,10 @@ struct SyncDonePayload {
     std::vector<Tombstone>         serverDeletedNotes;
     std::vector<NoteFolder>        serverFolders;
     std::vector<Tombstone>         serverDeletedFolders;
+    // quick_search с сервера: применяется на главном потоке, если локально
+    // нет dirty-правки (иначе pull не затирает — правка уйдёт push'ем).
+    bool         serverHasQuickSearch = false;
+    std::wstring serverQuickSearch;
     std::vector<ServerConflictInfo> serverConflicts;
     // Локально не отправленные при push элементы (сервер о них не знает):
     // подтверждать их нельзя — AppSync оставит их dirty и покажет причину.

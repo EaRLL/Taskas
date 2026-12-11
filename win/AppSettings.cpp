@@ -19,6 +19,7 @@ using std::wstring;
 int          g_autoSaveMinutes = 10;
 bool         g_saveOnExit = true;
 bool         g_hideCompleted = false;
+std::wstring g_tasksQuickSearch;
 std::wstring g_pinHash;
 // Тестовый выключатель PIN-диалога (settings.system.pinOn = false).
 bool         g_pinOn = true;
@@ -193,6 +194,7 @@ bool AppSettings_Load() {
     g_autoSaveMinutes = GetInt(L"system.autoSaveMinutes", 10);
     g_hideCompleted = GetBool(L"system.hideCompleted", false);
     g_saveOnExit = GetBool(L"system.saveOnExit", true);
+    g_tasksQuickSearch = GetStr(L"tasks.quickSearch", L"");
     g_pinHash = GetStr(L"system.pinHash", L"");
     g_pinSalt = GetStr(L"system.pinSalt", L"");
     {
@@ -242,6 +244,7 @@ bool AppSettings_Save() {
     std::vector<std::pair<std::wstring, std::wstring>> kv;
     kv.emplace_back(L"system.autoSaveMinutes", IntToW(g_autoSaveMinutes));
     kv.emplace_back(L"system.hideCompleted", BoolToW(g_hideCompleted));
+    kv.emplace_back(L"tasks.quickSearch", g_tasksQuickSearch);
     // Тестовый выключатель PIN-диалога: "system.pinOn" = false отключает
     // запрос PIN при старте (для автотестов). В UI не отображается.
     kv.emplace_back(L"system.pinOn", BoolToW(g_pinOn));

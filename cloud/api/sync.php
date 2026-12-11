@@ -42,6 +42,7 @@ const SYNC_MAX_TITLE = 255;
 const SYNC_MAX_NOTE_CONTENT = 1_048_576;  // 1 МиБ
 const SYNC_MAX_EXTRA = 255;
 const SYNC_MAX_NAME = 255;
+const SYNC_MAX_SETTING_BYTES = 16_384;    // 16 КиБ UTF-8 на значение настройки
 const SYNC_REV_WINDOW = 500;              // сколько ревизий максимум отдаём за один pull
 
 /** Элемент не прошёл валидацию (не ошибка запроса — попадает в conflicts). */
@@ -103,7 +104,7 @@ function sync_parse_base_rev(mixed $value): int
 /**
  * Разобрать и проверить структуру changes.
  *
- * @return array{tasks:list<array<string,mixed>>,note_folders:list<array<string,mixed>>,notes:list<array<string,mixed>>,note_texts:list<array<string,mixed>>,files:list<array<string,mixed>>}
+ * @return array{tasks:list<array<string,mixed>>,note_folders:list<array<string,mixed>>,notes:list<array<string,mixed>>,note_texts:list<array<string,mixed>>,files:list<array<string,mixed>>,settings:list<array<string,mixed>>}
  */
 function sync_parse_changes(mixed $changes): array
 {
@@ -113,6 +114,7 @@ function sync_parse_changes(mixed $changes): array
         'notes' => [],
         'note_texts' => [],
         'files' => [],
+        'settings' => [],
     ];
 
     if ($changes === [] || $changes === null) {
@@ -150,7 +152,7 @@ function sync_parse_changes(mixed $changes): array
 /**
  * Выполнить синхронизацию в переданной транзакции.
  *
- * @param array{tasks:list<array<string,mixed>>,note_folders:list<array<string,mixed>>,notes:list<array<string,mixed>>,note_texts:list<array<string,mixed>>,files:list<array<string,mixed>>} $push
+ * @param array{tasks:list<array<string,mixed>>,note_folders:list<array<string,mixed>>,notes:list<array<string,mixed>>,note_texts:list<array<string,mixed>>,files:list<array<string,mixed>>,settings:list<array<string,mixed>>} $push
  * @return array<string,mixed>
  */
 function sync_run(PDO $pdo, int $userId, int $baseRev, array $push): array
@@ -191,7 +193,7 @@ function sync_run(PDO $pdo, int $userId, int $baseRev, array $push): array
             'reset_required' => false,
             'applied' => [
                 'tasks' => 0, 'note_folders' => 0, 'notes' => 0,
-                'note_texts' => 0, 'files' => 0,
+                'note_texts' => 0, 'files' => 0, 'settings' => 0,
             ],
             'server_time' => utc_now_iso(),
         ];
@@ -205,7 +207,7 @@ function sync_run(PDO $pdo, int $userId, int $baseRev, array $push): array
     if ($resetRequired) {
         $toApply = [
             'tasks' => [], 'note_folders' => [], 'notes' => [],
-            'note_texts' => [], 'files' => [],
+            'note_texts' => [], 'files' => [], 'settings' => [],
         ];
     } else {
         $toApply = [
@@ -214,6 +216,7 @@ function sync_run(PDO $pdo, int $userId, int $baseRev, array $push): array
             'notes' => sync_check_notes($pdo, $userId, $push['notes'], $conflicts),
             'note_texts' => sync_check_note_texts($pdo, $userId, $push['note_texts'], $conflicts),
             'files' => sync_check_files($pdo, $userId, $push['files'], $conflicts, $issuedCodes),
+            'settings' => sync_check_settings($pdo, $userId, $push['settings'], $conflicts),
         ];
     }
 
@@ -225,7 +228,7 @@ function sync_run(PDO $pdo, int $userId, int $baseRev, array $push): array
     // 2. Выделяем ревизии и применяем изменения.
     $applied = [
         'tasks' => 0, 'note_folders' => 0, 'notes' => 0,
-        'note_texts' => 0, 'files' => 0,
+        'note_texts' => 0, 'files' => 0, 'settings' => 0,
     ];
     $gcShas = [];
     $headAfter = $headBefore;
@@ -256,6 +259,10 @@ function sync_run(PDO $pdo, int $userId, int $baseRev, array $push): array
                 $gcShas[] = (string) $item['data']['sha256'];
             }
         }
+        foreach ($toApply['settings'] as $item) {
+            sync_upsert_setting($pdo, $userId, $item, $rev++);
+            $applied['settings']++;
+        }
     }
 
     // 3. Выдаём все строки в окне (base_rev; windowEnd].
@@ -271,6 +278,7 @@ function sync_run(PDO $pdo, int $userId, int $baseRev, array $push): array
         'notes' => sync_pull_notes($pdo, $userId, $baseRev, $windowEnd),
         'note_texts' => sync_pull_note_texts($pdo, $userId, $baseRev, $windowEnd),
         'files' => sync_pull_files($pdo, $userId, $baseRev, $windowEnd),
+        'settings' => sync_pull_settings($pdo, $userId, $baseRev, $windowEnd),
     ];
 
     $pulled = 0;
@@ -932,6 +940,40 @@ function sync_check_files(PDO $pdo, int $userId, array $items, array &$conflicts
     return $result;
 }
 
+/**
+ * Настройки: last-write-wins, без конфликтной логики.
+ *
+ * Клиент присылает только id/value; updated_at ставит сервер, rev берётся из
+ * общего счётчика пользователя. Одинаковые id в одном пакете — побеждает
+ * последний (дедуп без лишней ревизии).
+ *
+ * @return list<array{existing:bool,data:array{id:string,value:string}}>
+ */
+function sync_check_settings(PDO $pdo, int $userId, array $items, array &$conflicts): array
+{
+    $result = [];
+    foreach ($items as $item) {
+        try {
+            $id = sync_entity_id($item);
+            $value = $item['value'] ?? null;
+            if (!is_string($value)) {
+                throw new SyncItemInvalid('invalid_field');
+            }
+            if (strlen($value) > SYNC_MAX_SETTING_BYTES) {
+                throw new SyncItemInvalid('field_too_long');
+            }
+            $result[$id] = [
+                'existing' => true,
+                'data' => ['id' => $id, 'value' => $value],
+            ];
+        } catch (SyncItemInvalid $e) {
+            sync_add_conflict($conflicts, 'settings', sync_conflict_id($item), $e->reason);
+        }
+    }
+
+    return array_values($result);
+}
+
 // =============================================================
 // Запись (upsert)
 // =============================================================
@@ -1041,6 +1083,20 @@ function sync_upsert_file(PDO $pdo, int $userId, array $entry, int $rev): void
         $userId, $d['id'], $d['name'], $d['mime'], $d['size'], $d['sha256'], $d['code'],
         substr(utc_now(), 0, 19), $d['updated_at'], $d['deleted'], $rev,
     ]);
+}
+
+/**
+ * Настройка: last-write-wins. updated_at — серверное время приёма, rev — из
+ * общего счётчика пользователя (выделен в sync_run).
+ */
+function sync_upsert_setting(PDO $pdo, int $userId, array $entry, int $rev): void
+{
+    $d = $entry['data'];
+    $now = utc_now();
+    $pdo->prepare(
+        'INSERT INTO user_settings (user_id, id, value, updated_at, rev) VALUES (?, ?, ?, ?, ?) '
+        . 'ON DUPLICATE KEY UPDATE value = ?, updated_at = ?, rev = ?'
+    )->execute([$userId, $d['id'], $d['value'], $now, $rev, $d['value'], $now, $rev]);
 }
 
 // =============================================================
@@ -1182,6 +1238,29 @@ function sync_pull_files(PDO $pdo, int $userId, int $fromRev, int $toRev): array
             'code' => $row['short_code'] === null ? null : (string) $row['short_code'],
             'updated_at' => db_datetime_canonical((string) $row['updated_at']),
             'deleted' => (int) $row['deleted'],
+            'rev' => (int) $row['rev'],
+        ];
+    }
+    return $result;
+}
+
+function sync_pull_settings(PDO $pdo, int $userId, int $fromRev, int $toRev): array
+{
+    if ($toRev <= $fromRev) {
+        return [];
+    }
+    $stmt = $pdo->prepare(
+        'SELECT id, value, updated_at, rev FROM user_settings '
+        . 'WHERE user_id = ? AND rev > ? AND rev <= ? ORDER BY rev ASC'
+    );
+    $stmt->execute([$userId, $fromRev, $toRev]);
+
+    $result = [];
+    foreach ($stmt as $row) {
+        $result[] = [
+            'id' => (string) $row['id'],
+            'value' => (string) $row['value'],
+            'updated_at' => db_datetime_canonical((string) $row['updated_at']),
             'rev' => (int) $row['rev'],
         ];
     }

@@ -473,6 +473,10 @@ namespace Ipc {
         system["sync"] = (int)g_syncMode.load();
         s["system"] = system;
 
+        json tasks;
+        tasks["quickSearch"] = W2U8(g_tasksQuickSearch);
+        s["tasks"] = tasks;
+
         json md;
         md["CssFiles"] = W2U8(g_markdownCssFiles);
         md["JsFiles"] = W2U8(g_markdownJsFiles);
@@ -526,6 +530,13 @@ namespace Ipc {
         j["type"] = "SETTINGS";
         j["payload"] = BuildSettingsJson();
         Reply(j);
+    }
+
+    // Полный обновлённый SETTINGS в главный UI: используется, когда настройки
+    // изменились вне SAVE_SETTINGS (например, pull quick_search с сервера),
+    // чтобы чипсы обновились без перезапуска.
+    void NotifySettingsChanged() {
+        ReplySettings();
     }
 
     // ---- Дополнительные CSS/JS для Markdown ----
@@ -1381,6 +1392,7 @@ namespace Ipc {
             std::wstring oldServerLogin = g_serverLogin;
             std::wstring oldServerPassword = g_serverPassword;
             std::wstring oldThemeName = ThemeStore::CurrentThemeName();
+            const std::wstring oldQuickSearch = g_tasksQuickSearch;
 
             if (p.contains("system") && p["system"].is_object()) {
                 const auto& sys = p["system"];
@@ -1394,6 +1406,11 @@ namespace Ipc {
                     int raw = sys.value("sync", (int)g_syncMode.load());
                     g_syncMode = (SyncMode)SyncMode_Clamp(raw);
                 }
+            }
+            if (p.contains("tasks") && p["tasks"].is_object()) {
+                const auto& tasks = p["tasks"];
+                if (tasks.contains("quickSearch") && tasks["quickSearch"].is_string())
+                    g_tasksQuickSearch = U82W(tasks.value("quickSearch", std::string{}));
             }
             if (p.contains("markdown") && p["markdown"].is_object()) {
                 const auto& md = p["markdown"];
@@ -1461,6 +1478,15 @@ namespace Ipc {
             }
 
             AppSettings_Save();
+
+            // quick_search — синхронизируемая настройка (setting/quick_search).
+            // При реальном изменении помечаем dirty (SQLite outbox, переживает
+            // перезапуск): в серверном режиме сразу запускаем цикл sync.
+            // Оффлайн-пометка уйдёт при первом серверном синке.
+            if (g_tasksQuickSearch != oldQuickSearch) {
+                ServerSync::MarkSettingsDirty();
+                if (g_syncMode == SyncMode::Server) App_ServerSyncAsync();
+            }
 
             bool syncChanged = (oldSync != g_syncMode);
             bool serverChanged =

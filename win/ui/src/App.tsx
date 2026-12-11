@@ -8,6 +8,7 @@ import {ThemeProvider} from './store/theme';
 import {SyncStatusProvider,useSyncStatus} from './store/syncStatus';
 import TaskList from './components/TaskList';
 import TaskSearchBar from './components/TaskSearchBar';
+import TaskQuickSearchChips from './components/TaskQuickSearchChips';
 import TaskFilterChips,{TaskFilterType} from './components/TaskFilterChips';
 import CalendarPanel from './components/CalendarPanel';
 import TagCloud from './components/TagCloud';
@@ -408,6 +409,7 @@ const AppInner: React.FC=() => {
                             />
                             <TaskFilterChips activeFilter={taskFilter} onFilterChange={setTaskFilter} />
                         </div>
+                        <TaskQuickSearchChips />
                         <div className="tab-content-body">
                             <TaskList
                                 onEditTask={handleEditTask}

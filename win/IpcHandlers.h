@@ -30,6 +30,10 @@ namespace Ipc {
     // Отправить в JS актуальный статус синхронизации (SYNC_STATUS).
     void NotifySyncStatus();
 
+    // Полный обновлённый SETTINGS в главный UI (например, после pull
+    // quick_search с сервера — чипсы обновляются без перезапуска).
+    void NotifySettingsChanged();
+
     // Разослать LANG_CHANGED: главный UI (IPC) и окна заметок (свои WebView2).
     void NotifyLangChanged();
 

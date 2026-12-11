@@ -31,6 +31,8 @@ namespace AppPaths {
 extern int          g_autoSaveMinutes;
 extern bool         g_saveOnExit;
 extern bool         g_hideCompleted;
+// Быстрый поиск задач: строка с #хештегами/@метками через пробел.
+extern std::wstring g_tasksQuickSearch;
 extern std::wstring g_markdownCssFiles;
 extern std::wstring g_markdownJsFiles;
 

@@ -135,3 +135,17 @@ CREATE TABLE IF NOT EXISTS files (
     KEY idx_files_user_code (user_id, short_code),
     CONSTRAINT fk_files_user FOREIGN KEY (user_id) REFERENCES users (id) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- ---------- Пользовательские настройки (синхронизируемые предпочтения) ----------
+-- id — стабильное имя настройки (например, quick_search), value — строка.
+-- Конфликтов нет: применённый push последним записывает значение (last-write-wins).
+CREATE TABLE IF NOT EXISTS user_settings (
+    user_id    INT UNSIGNED    NOT NULL,
+    id         VARCHAR(64)     NOT NULL,
+    value      TEXT            NOT NULL,
+    updated_at DATETIME(3)     NOT NULL,
+    rev        BIGINT UNSIGNED NOT NULL,
+    PRIMARY KEY (user_id, id),
+    KEY idx_user_settings_user_rev (user_id, rev),
+    CONSTRAINT fk_user_settings_user FOREIGN KEY (user_id) REFERENCES users (id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;

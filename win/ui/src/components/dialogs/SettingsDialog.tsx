@@ -6,7 +6,7 @@ import {t} from '../../i18n';
 import {sendMessage,onMessage} from '../../ipc';
 import './dialogs.css';
 
-type Tab='general'|'markdown'|'server';
+type Tab='general'|'tasks'|'markdown'|'server';
 
 const INTERVALS=[
     {label: 'lng_autosave_off',minutes: 0},
@@ -31,6 +31,7 @@ const SettingsDialog: React.FC<{onClose: () => void}>=({onClose}) => {
     const [autoSave,setAutoSave]=useState(10);
     const [saveOnExit,setSaveOnExit]=useState(true);
     const [hideCompleted,setHideCompleted]=useState(false);
+    const [quickSearch,setQuickSearch]=useState('');
     const [sync,setSync]=useState(2);
     // Язык интерфейса: применяется только по кнопке «Применить».
     const [languageCode,setLanguageCode]=useState('ru');
@@ -67,6 +68,7 @@ const SettingsDialog: React.FC<{onClose: () => void}>=({onClose}) => {
 
     const buildPayload=(): SettingsSavePayload => ({
         system: {autoSaveMinutes: autoSave,saveOnExit,hideCompleted,sync},
+        tasks: {quickSearch},
         markdown: {CssFiles: cssFiles,JsFiles: jsFiles,JsEnabled: jsEnabled},
         // Пароль отправляем только на замену. Пустое поле = «не менять»,
         // иначе C++ затрёт сохранённый пароль пустой строкой.
@@ -89,6 +91,9 @@ const SettingsDialog: React.FC<{onClose: () => void}>=({onClose}) => {
             saveOnExit: p.system.saveOnExit,
             hideCompleted: p.system.hideCompleted,
             sync: p.system.sync,
+        },
+        tasks: {
+            quickSearch: p.tasks?.quickSearch ?? '',
         },
         markdown: {
             CssFiles: p.markdown.CssFiles,
@@ -116,6 +121,7 @@ const SettingsDialog: React.FC<{onClose: () => void}>=({onClose}) => {
         setSaveOnExit(p.system.saveOnExit);
         setHideCompleted(p.system.hideCompleted);
         setSync(p.system.sync);
+        setQuickSearch(p.tasks?.quickSearch ?? '');
         setCssFiles(p.markdown.CssFiles);
         setJsFiles(p.markdown.JsFiles);
         // Если поля JsEnabled нет в SETTINGS — считаем, что JS запрещён.
@@ -311,6 +317,7 @@ const SettingsDialog: React.FC<{onClose: () => void}>=({onClose}) => {
             <div className="settings-layout">
                 <nav className="dlg-tabs" role="tablist" aria-label={t('lng_settings_sections')}>
                     <button role="tab" aria-selected={tab==='general'} className={`dlg-tab${tab==='general'? ' active':''}`} onClick={() => setTab('general')}>{t('lng_general')}</button>
+                    <button role="tab" aria-selected={tab==='tasks'} className={`dlg-tab${tab==='tasks'? ' active':''}`} onClick={() => setTab('tasks')}>{t('lng_tasks')}</button>
                     <button role="tab" aria-selected={tab==='markdown'} className={`dlg-tab${tab==='markdown'? ' active':''}`} onClick={() => setTab('markdown')}>Markdown</button>
                     <button role="tab" aria-selected={tab==='server'} className={`dlg-tab${tab==='server'? ' active':''}`} onClick={() => setTab('server')}>{t('lng_taskas_server')}</button>
                 </nav>
@@ -387,6 +394,28 @@ const SettingsDialog: React.FC<{onClose: () => void}>=({onClose}) => {
                                 >
                                     {themeNames.map((n) => (<option key={n} value={n}>{n}</option>))}
                                 </select>
+                            </div>
+                        </>
+                    )}
+
+                    {tab==='tasks'&&(
+                        <>
+                            <div className="modal-field">
+                                <label className="modal-label" htmlFor="taskas-set-quick-search">
+                                    {t('lng_quick_search_key_tasks')}
+                                </label>
+                                <input
+                                    id="taskas-set-quick-search"
+                                    className="modal-input"
+                                    value={quickSearch}
+                                    onChange={(e) => setQuickSearch(e.target.value)}
+                                    placeholder={t('lng_quick_search_placeholder')}
+                                    autoComplete="off"
+                                    spellCheck={false}
+                                />
+                                <div className="modal-hint">
+                                    {t('lng_quick_search_hint')}
+                                </div>
                             </div>
                         </>
                     )}

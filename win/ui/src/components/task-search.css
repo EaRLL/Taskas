@@ -48,6 +48,74 @@
         color: var(--taskas-btn-hover-text, #ffffff);
     }
 
+/* Чипсы быстрого поиска из настроек «Задачи». */
+.task-quick-search {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    padding: 0 24px 8px;
+    background: var(--taskas-bg);
+    flex: 0 0 auto;
+}
+
+.task-quick-search-chip {
+    height: 28px;
+    padding: 0 11px;
+    border: 1px solid var(--taskas-accent-soft);
+    border-radius: var(--taskas-radius-pill);
+    background: var(--taskas-accent-soft);
+    color: var(--taskas-accent);
+    font-family: var(--taskas-font-ui);
+    font-size: 11px;
+    font-weight: 600;
+    line-height: 1;
+    white-space: nowrap;
+    cursor: pointer;
+    transition: border-color 0.12s ease, filter 0.12s ease;
+}
+
+.task-quick-search-chip:hover {
+    border-color: var(--taskas-accent);
+    filter: brightness(1.04);
+}
+
+.task-quick-search-chip:focus-visible {
+    outline: 2px solid var(--taskas-accent);
+    outline-offset: 2px;
+}
+
+.task-quick-search-chip.hashtag {
+    background: var(--taskas-hashtag-bg);
+    color: var(--taskas-hashtag-text);
+    border-color: transparent;
+}
+
+.task-quick-search-chip.hashtag:hover {
+    background: var(--taskas-hashtag-bg-hover);
+    border-color: var(--taskas-hashtag-bg-hover);
+}
+
+.task-quick-search-chip.label {
+    background: var(--taskas-label-bg);
+    color: var(--taskas-label-text);
+    border-color: var(--taskas-label-border);
+}
+
+.task-quick-search-chip.label:hover {
+    background: var(--taskas-label-bg-hover);
+    border-color: var(--taskas-label-border);
+}
+
+@media (max-width: 700px) {
+    .task-quick-search {
+        padding-left: 16px;
+        padding-right: 16px;
+        justify-content: center;
+    }
+}
+
 /* Акцентная кнопка (Accent*) */
 .task-search-add {
     height: var(--taskas-control-h);

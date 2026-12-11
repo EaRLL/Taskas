@@ -129,7 +129,7 @@ PHP-точка входа.
 | --- | --- | --- |
 | `POST /api/login.php` | нет | проверка логина и пароля для кнопки «Проверить подключение» |
 | `GET /api/ping.php` | нет | проверка доступности сервера |
-| `POST /api/sync.php` | Basic | основной обмен изменениями задач, заметок, папок, текстов и файлов |
+| `POST /api/sync.php` | Basic | основной обмен изменениями задач, заметок, папок, текстов, файлов и пользовательских настроек |
 | `POST /api/files_prepare.php` | Basic | проверка dedup и подготовка загрузки |
 | `POST /api/files_chunk.php` | Basic | приём очередного чанка |
 | `POST /api/files_commit.php` | Basic | проверка SHA-256/размера и фиксация файла, выдача кода |
@@ -157,6 +157,7 @@ PHP-точка входа.
 | `notes` | `user_id`, `id`, `title`, `folder_id`, `updated_at`, `deleted`, `rev` | метаданные заметок |
 | `note_folders` | `user_id`, `id`, `parent_id`, `name`, `color`, `updated_at`, `deleted`, `rev` | папки заметок с вложенностью |
 | `note_texts` | `user_id`, `note_id`, `content`, `updated_at`, `rev` | Markdown-текст заметки отдельной строкой |
+| `user_settings` | `user_id`, `id`, `value`, `updated_at`, `rev` | небольшие пользовательские настройки; сейчас `quick_search` из Windows-клиента; участвует в rev-синхронизации |
 | `files` | `user_id`, `id`, `name`, `mime`, `size`, `sha256`, `short_code`, `created_at`, `updated_at`, `deleted`, `rev` | метаданные файлов; содержимое — на диске |
 
 Схема подробно описана в
@@ -223,7 +224,8 @@ API", charset="UTF-8"` ([cloud/lib/auth.php](../cloud/lib/auth.php)).
     "note_folders": [],
     "notes": [],
     "note_texts": [],
-    "files": []
+    "files": [],
+    "settings": []
   }
 }
 
@@ -231,14 +233,21 @@ API", charset="UTF-8"` ([cloud/lib/auth.php](../cloud/lib/auth.php)).
 {
   "rev": 57,
   "up_to_date": false,
-  "changes": { "tasks": [], "note_folders": [], "notes": [], "note_texts": [], "files": [] },
+  "changes": { "tasks": [], "note_folders": [], "notes": [], "note_texts": [], "files": [], "settings": [] },
   "conflicts": [],
   "has_more": false,
   "reset_required": false,
-  "applied": { "tasks": 0, "note_folders": 0, "notes": 0, "note_texts": 0, "files": 0 },
+  "applied": { "tasks": 0, "note_folders": 0, "notes": 0, "note_texts": 0, "files": 0, "settings": 0 },
   "server_time": "2026-12-09T09:00:00.000Z"
 }
 ```
+
+**Настройки.** Секция `settings` — небольшие пользовательские значения
+(сейчас `quick_search` — строка `#хештегов`/`@меток` из Windows-клиента).
+Push-элемент `{"id":"quick_search","value":"..."}` применяется
+last-write-wins, значение ограничено 16 КиБ; сервер сам проставляет
+`updated_at` и ревизию. Pull отдаёт строки `user_settings` в общем окне
+ревизий. Старые клиенты, не знающие секцию, её игнорируют.
 
 **Модель ревизий.**
 

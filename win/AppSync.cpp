@@ -16,6 +16,7 @@
 #include "ServerSync.h"
 #include "SqlStore.h"
 #include "UtfConv.h"
+#include "IpcHandlers.h"
 
 #include <thread>
 #include <algorithm>
@@ -654,6 +655,8 @@ void App_ServerSyncAsync() {
             payload->serverDeletedNotes = std::move(pr.deletedNotes);
             payload->serverFolders = std::move(pr.folders);
             payload->serverDeletedFolders = std::move(pr.deletedFolders);
+            payload->serverHasQuickSearch = pr.hasQuickSearch;
+            payload->serverQuickSearch = std::move(pr.quickSearch);
 
             if (hwnd && IsWindow(hwnd) &&
                 PostMessage(hwnd, WM_APP_SYNC_DONE, 0, (LPARAM)payload))
@@ -678,7 +681,7 @@ namespace {
         g_serverPendingDirty = snap;
 
         if (snap.ids.taskIds.empty() && snap.ids.noteIds.empty() &&
-            snap.ids.folderIds.empty()) {
+            snap.ids.folderIds.empty() && !snap.ids.settings) {
             FinishServerCycleOk();
             ServerMaybeRunAgain();
             return;
@@ -691,6 +694,8 @@ namespace {
         App_SetSyncStage(SyncStage::NotesApplying);
         HWND hwnd = g_hMainWnd;
         taskas_server::Config cfg = ServerSync::MakeConfig();
+        // Снимок quick_search: фон не читает g_* (только главный поток).
+        const std::wstring quickSearch = g_tasksQuickSearch;
 
         // Снимки локального состояния: фон g_tasks/g_notes не читает.
         std::vector<Task>      tasks = g_tasks;
@@ -703,6 +708,7 @@ namespace {
         try {
             std::thread([hwnd, cfg,
                 snap = std::move(snap),
+                quickSearch,
                 tasks = std::move(tasks),
                 delTasks = std::move(delTasks),
                 notes = std::move(notes),
@@ -721,8 +727,9 @@ namespace {
                     std::wstring rev, err;
                     bool ok = false;
                     try {
-                        ok = ServerSync::Push(cfg, snap.ids, tasks, delTasks,
-                            notes, delNotes, folders, delFolders, rev, err, &outcome);
+                        ok = ServerSync::Push(cfg, snap.ids, quickSearch, tasks,
+                            delTasks, notes, delNotes, folders, delFolders,
+                            rev, err, &outcome);
                     }
                     catch (...) {
                         err = Tr(L"lng_exception_sending_changes_server");
@@ -748,6 +755,8 @@ namespace {
                     payload->serverDeletedNotes = std::move(outcome.deletedNotes);
                     payload->serverFolders = std::move(outcome.folders);
                     payload->serverDeletedFolders = std::move(outcome.deletedFolders);
+                    payload->serverHasQuickSearch = outcome.hasQuickSearch;
+                    payload->serverQuickSearch = std::move(outcome.quickSearch);
 
                     if (hwnd && IsWindow(hwnd) &&
                         PostMessage(hwnd, WM_APP_SYNC_DONE, 0, (LPARAM)payload))
@@ -849,6 +858,8 @@ namespace {
         std::vector<std::wstring> skippedFolderIds =
             std::move(payload->serverSkippedFolderIds);
         std::wstring skipReason = std::move(payload->serverSkipReason);
+        const bool hasQuickSearch = payload->serverHasQuickSearch;
+        std::wstring quickSearch = std::move(payload->serverQuickSearch);
         delete payload;
 
         // Фаза закончилась: освобождаем флаг (следующая фаза возьмёт заново).
@@ -866,6 +877,17 @@ namespace {
         // 2. Запомнить ревизию и сохранить локальное состояние в SQLite.
         ApplyServerRev(rev);
         PersistServerLocalState();
+
+        // 2b. Серверный quick_search: применяем, только если локально нет
+        // несохранённой правки. При dirty pull не затирает — правка уйдёт
+        // push'ем и выиграет по last-write-wins. После сохранения шлём UI
+        // полный SETTINGS, чтобы чипсы обновились сразу (без перезапуска).
+        if (hasQuickSearch && !ServerSync::IsSettingsDirty() &&
+            g_tasksQuickSearch != quickSearch) {
+            g_tasksQuickSearch = quickSearch;
+            AppSettings_Save();
+            Ipc::NotifySettingsChanged();
+        }
 
         if (!pushPhase) {
             // Pull завершён — отправляем накопленные локальные изменения.
@@ -902,12 +924,17 @@ namespace {
         std::vector<std::wstring> rejectedNoteIds = std::move(skippedNoteIds);
         std::vector<std::wstring> rejectedFolderIds = std::move(skippedFolderIds);
         std::wstring rejectReason = skipReason;
+        // Отказ настройки (settings/quick_search) обрабатывается отдельно:
+        // её id нельзя класть в rejectedNoteIds (подтвердилась бы как заметка),
+        // а outbox/dirty настройки должны остаться и уйти повтором.
+        bool settingsRejected = false;
         const size_t localSkippedCount = rejectedTaskIds.size() +
             rejectedNoteIds.size() + rejectedFolderIds.size();
         for (const auto& ci : conflicts) {
             if (ci.reason == L"server_newer") continue;   // решается перечитыванием
             if (ci.entity == L"tasks") rejectedTaskIds.push_back(ci.id);
             else if (ci.entity == L"note_folders") rejectedFolderIds.push_back(ci.id);
+            else if (ci.entity == L"settings") settingsRejected = true;
             else rejectedNoteIds.push_back(ci.id);        // notes / note_texts
             const std::wstring why = ServerConflictReasonText(ci.reason);
             if (rejectReason.empty()) rejectReason = why;
@@ -926,6 +953,13 @@ namespace {
         // пометили заново — см. поколения в DirtySnapshot). Отклонённые
         // сервером id из снимка убираем, чтобы они остались dirty.
         ServerSync::DirtySnapshot committed = g_serverPendingDirty;
+        if (settingsRejected) {
+            // Настройку сервер отклонил: не подтверждаем её — dirty/outbox
+            // остаются, повтор уйдёт следующим циклом. Принятые задачи,
+            // заметки и папки подтверждаются как обычно (DropFromDirtySnapshot).
+            committed.ids.settings = false;
+            committed.settingsGen = 0;
+        }
         if (!rejectedTaskIds.empty() || !rejectedNoteIds.empty() ||
             !rejectedFolderIds.empty()) {
             DropFromDirtySnapshot(committed, rejectedTaskIds, rejectedNoteIds,
@@ -934,9 +968,10 @@ namespace {
         ServerSync::CommitDirty(committed);
         FinishServerCycleOk();
         if (!rejectedTaskIds.empty() || !rejectedNoteIds.empty() ||
-            !rejectedFolderIds.empty()) {
+            !rejectedFolderIds.empty() || settingsRejected) {
             const size_t rejected = rejectedTaskIds.size() +
-                rejectedNoteIds.size() + rejectedFolderIds.size();
+                rejectedNoteIds.size() + rejectedFolderIds.size() +
+                (settingsRejected ? 1 : 0);
             if (rejectReason.empty()) rejectReason = Tr(L"lng_unknown_reason");
             const std::wstring warn = Lang_Format(
                 Tr(L"lng_sent_server_changes_reason_data_saved_locally_retried"),

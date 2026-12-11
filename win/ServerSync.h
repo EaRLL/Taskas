@@ -60,12 +60,21 @@ namespace ServerSync {
     void UnmarkTaskDirty(const std::wstring& id);
     void UnmarkNoteDirty(const std::wstring& id);
     void UnmarkFolderDirty(const std::wstring& id);
+
+    // ---- Настройки: quick_search (сущность setting/quick_search) ----
+    // Пометка переживает перезапуск (outbox). Старт/MarkAllDirty НЕ помечают
+    // настройки: новый ПК должен сначала забрать серверное значение pull'ом.
+    void MarkSettingsDirty();
+    void UnmarkSettingsDirty();
+    bool IsSettingsDirty();
+
     bool HasDirty();
 
     struct DirtySets {
         std::vector<std::wstring> taskIds;     // изменённые/удалённые задачи
         std::vector<std::wstring> noteIds;
         std::vector<std::wstring> folderIds;
+        bool settings = false;                 // quick_search изменён локально
     };
 
     // Снимок dirty-набора вместе с поколениями: CommitDirty удалит только
@@ -75,6 +84,7 @@ namespace ServerSync {
         std::vector<std::pair<std::wstring, uint64_t>> taskGens;
         std::vector<std::pair<std::wstring, uint64_t>> noteGens;
         std::vector<std::pair<std::wstring, uint64_t>> folderGens;
+        uint64_t settingsGen = 0;              // поколение на момент снимка
     };
     DirtySnapshot SnapshotDirty();
     void CommitDirty(const DirtySnapshot& snapshot);
@@ -88,6 +98,9 @@ namespace ServerSync {
         std::vector<Tombstone>         deletedNotes;
         std::vector<NoteFolder>        folders;       // папки заметок
         std::vector<Tombstone>         deletedFolders;
+        // quick_search с сервера (локально применяет AppSync, если нет dirty).
+        bool                           hasQuickSearch = false;
+        std::wstring                   quickSearch;
         std::wstring rev;
         bool resetRequired = false;
         std::wstring error;
@@ -116,6 +129,9 @@ namespace ServerSync {
         std::vector<Tombstone>          deletedNotes;
         std::vector<NoteFolder>         folders;
         std::vector<Tombstone>          deletedFolders;
+        // quick_search из ответа push (если сервер прислал новее base_rev).
+        bool                            hasQuickSearch = false;
+        std::wstring                    quickSearch;
         std::vector<ServerConflictInfo> conflicts;
         SkippedIds                      skipped;       // не отправлено локально
         // Есть конфликт server_newer, но сервер не прислал версию элемента —
@@ -129,8 +145,11 @@ namespace ServerSync {
     };
 
     // Отправить изменения (полные объекты по id) и собрать ответ.
+    // quickSearch передаётся снимком с главного потока: при dirty.settings
+    // уходит changes.settings=[{id:"quick_search",value:...}].
     // outRev — ревизия, до которой клиент синхронизирован после push.
     bool Push(const taskas_server::Config& cfg, const DirtySets& dirty,
+        const std::wstring& quickSearch,
         const std::vector<Task>& tasks, const std::vector<Tombstone>& delTasks,
         const std::vector<Note>& notes, const std::vector<Tombstone>& delNotes,
         const std::vector<NoteFolder>& folders,

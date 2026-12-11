@@ -17,6 +17,7 @@ interface TasksState {
     error: string|null;
     searchQuery: string;
     hideCompleted: boolean;
+    quickSearch: string;
 }
 
 type Action=
@@ -25,6 +26,7 @@ type Action=
     |{type: 'set_error'; message: string|null}
     |{type: 'set_search'; query: string}
     |{type: 'set_hide_completed'; value: boolean}
+    |{type: 'set_quick_search'; value: string}
     |{type: 'set_task_text'; id: string; text: string}
     |{type: 'toggle_state_optimistic'; id: string};
 
@@ -40,6 +42,8 @@ function reducer(state: TasksState,action: Action): TasksState {
             return {...state,searchQuery: action.query};
         case 'set_hide_completed':
             return {...state,hideCompleted: action.value};
+        case 'set_quick_search':
+            return {...state,quickSearch: action.value};
         case 'set_task_text': {
             const tasks=state.tasks.map((t) => t.id===action.id
                 ? {...t,text: action.text}
@@ -187,6 +191,7 @@ interface TasksContextValue {
     error: string|null;
     searchQuery: string;
     hideCompleted: boolean;
+    quickSearch: string;
     toggleTask: (id: string) => void;
     deleteTask: (id: string) => void;
     saveTask: (t: Task) => void;
@@ -208,6 +213,7 @@ export const TasksProvider: React.FC<{children: React.ReactNode}>=({
         error: null,
         searchQuery: '',
         hideCompleted: false,
+        quickSearch: '',
     });
 
     const stateRef=useRef(state);
@@ -241,6 +247,11 @@ export const TasksProvider: React.FC<{children: React.ReactNode}>=({
                 dispatch({
                     type: 'set_hide_completed',
                     value: msg.payload.system.hideCompleted,
+                });
+                const qs=msg.payload.tasks?.quickSearch;
+                dispatch({
+                    type: 'set_quick_search',
+                    value: typeof qs==='string'? qs:'',
                 });
             }
         });
@@ -323,6 +334,7 @@ export const TasksProvider: React.FC<{children: React.ReactNode}>=({
             error: state.error,
             searchQuery: state.searchQuery,
             hideCompleted: state.hideCompleted,
+            quickSearch: state.quickSearch,
             toggleTask,
             deleteTask,
             saveTask,
@@ -336,6 +348,7 @@ export const TasksProvider: React.FC<{children: React.ReactNode}>=({
             state.error,
             state.searchQuery,
             state.hideCompleted,
+            state.quickSearch,
             toggleTask,
             deleteTask,
             saveTask,

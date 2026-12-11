@@ -81,6 +81,10 @@ export interface SettingsPayload {
         hideCompleted: boolean;
         sync: number;
     };
+    tasks?: {
+        /** #хештеги/@метки через пробел для чипсов быстрого поиска. */
+        quickSearch?: string;
+    };
     markdown: {
         CssFiles: string;
         JsFiles: string;
@@ -112,6 +116,7 @@ export interface SettingsPayload {
  */
 export interface SettingsSavePayload {
     system: SettingsPayload['system'];
+    tasks: {quickSearch: string};
     markdown: SettingsPayload['markdown'];
     server: {url: string; login: string; password?: string};
     /** Выбранный язык применяется по кнопке «Применить». */

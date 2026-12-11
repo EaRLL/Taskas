@@ -220,6 +220,9 @@ std::mutex      g_mutex;
 std::map<std::wstring, uint64_t> g_taskDirty;
 std::map<std::wstring, uint64_t> g_noteDirty;
 std::map<std::wstring, uint64_t> g_folderDirty;
+// quick_search: одна локальная настройка (outbox: setting/quick_search).
+bool            g_settingsDirty = false;
+uint64_t        g_settingsGen = 0;
 uint64_t        g_dirtyGen = 0;
 std::wstring    g_baseRev;
 
@@ -240,6 +243,9 @@ struct Accumulator {
     std::map<std::wstring, Tombstone> delNotes;
     std::map<std::wstring, NoteFolder> folders;   // папки заметок
     std::map<std::wstring, Tombstone> delFolders;
+    // quick_search (одна настройка, id="quick_search").
+    bool                               hasQuickSearch = false;
+    std::wstring                       quickSearch;
     std::wstring rev;
     bool resetSeen = false;
 };
@@ -444,6 +450,16 @@ bool ParseSyncResponse(const std::string& body, Accumulator& acc,
             if (item.is_object()) AccumulateNoteTextItem(item, acc);
     }
     // files на клиенте пока не синхронизируются — секцию игнорируем.
+    if (const json* arr = section("settings")) {
+        // quick_search: last-write-wins, цена не важна — берём последнее
+        // значение (сервер возвращает не больше одной строки на id).
+        for (const auto& item : *arr) {
+            if (!item.is_object()) continue;
+            if (JsonStr(item, "id") != L"quick_search") continue;
+            acc.hasQuickSearch = true;
+            acc.quickSearch = JsonStr(item, "value");
+        }
+    }
     return true;
 }
 
@@ -479,6 +495,8 @@ void BuildPullResult(Accumulator& acc, PullResult& out) {
         out.noteDeltas.push_back(d);
         out.notes.push_back(d.note);
     }
+    out.hasQuickSearch = acc.hasQuickSearch;
+    out.quickSearch = acc.quickSearch;
     out.rev = acc.rev;
     out.resetRequired = acc.resetSeen;
 }
@@ -734,6 +752,35 @@ void MarkFolderDirty(const std::wstring& id) {
     if (SqlStore::IsReady()) SqlStore::OutboxPut(L"folder", id, gen, L"upsert");
 }
 
+void MarkSettingsDirty() {
+    unsigned long long gen = 0;
+    {
+        std::lock_guard<std::mutex> lk(g_mutex);
+        gen = g_settingsGen = ++g_dirtyGen;
+        g_settingsDirty = true;
+    }
+    if (SqlStore::IsReady())
+        SqlStore::OutboxPut(L"setting", L"quick_search", gen, L"upsert");
+}
+
+void UnmarkSettingsDirty() {
+    {
+        std::lock_guard<std::mutex> lk(g_mutex);
+        g_settingsDirty = false;
+    }
+    if (SqlStore::IsReady())
+        SqlStore::OutboxDelete(L"setting", L"quick_search");
+}
+
+bool IsSettingsDirty() {
+    std::lock_guard<std::mutex> lk(g_mutex);
+    return g_settingsDirty;
+}
+
+// Пометить всё локальное (первый синк в режиме Server).
+// Настройки (quick_search) СОЗНАТЕЛЬНО не помечаются: новый ПК должен сначала
+// забрать серверное значение pull'ом, иначе пустая локальная строка затрёт его
+// через last-write-wins push.
 void MarkAllDirty() {
     std::vector<std::pair<std::wstring, unsigned long long>> tasks;
     std::vector<std::pair<std::wstring, unsigned long long>> notes;
@@ -813,7 +860,8 @@ void UnmarkFolderDirty(const std::wstring& id) {
 
 bool HasDirty() {
     std::lock_guard<std::mutex> lk(g_mutex);
-    return !g_taskDirty.empty() || !g_noteDirty.empty() || !g_folderDirty.empty();
+    return !g_taskDirty.empty() || !g_noteDirty.empty() ||
+        !g_folderDirty.empty() || g_settingsDirty;
 }
 
 DirtySnapshot SnapshotDirty() {
@@ -837,6 +885,8 @@ DirtySnapshot SnapshotDirty() {
         s.ids.folderIds.push_back(kv.first);
         s.folderGens.emplace_back(kv.first, kv.second);
     }
+    s.ids.settings = g_settingsDirty;
+    s.settingsGen = g_settingsGen;
     return s;
 }
 
@@ -844,6 +894,7 @@ void CommitDirty(const DirtySnapshot& snapshot) {
     std::vector<std::pair<std::wstring, uint64_t>> doneTasks;
     std::vector<std::pair<std::wstring, uint64_t>> doneNotes;
     std::vector<std::pair<std::wstring, uint64_t>> doneFolders;
+    bool commitSettings = false;
     {
         std::lock_guard<std::mutex> lk(g_mutex);
         for (const auto& kv : snapshot.taskGens) {
@@ -867,6 +918,12 @@ void CommitDirty(const DirtySnapshot& snapshot) {
                 doneFolders.push_back(kv);
             }
         }
+        // quick_search: снимаем только если за время push не пометили заново.
+        if (snapshot.ids.settings && g_settingsDirty &&
+            g_settingsGen == snapshot.settingsGen) {
+            g_settingsDirty = false;
+            commitSettings = true;
+        }
     }
     // Outbox чистим только для тех id, чьё поколение не изменилось:
     // изменённые во время push остаются и уйдут следующим циклом.
@@ -879,6 +936,10 @@ void CommitDirty(const DirtySnapshot& snapshot) {
         }
         for (const auto& kv : doneFolders) {
             SqlStore::OutboxDeleteIfGeneration(L"folder", kv.first, kv.second);
+        }
+        if (commitSettings) {
+            SqlStore::OutboxDeleteIfGeneration(L"setting", L"quick_search",
+                snapshot.settingsGen);
         }
     }
 }
@@ -898,6 +959,8 @@ void RestoreFromStore() {
     g_taskDirty.clear();
     g_noteDirty.clear();
     g_folderDirty.clear();
+    g_settingsDirty = false;
+    g_settingsGen = 0;
     g_dirtyGen = 0;
     for (const auto& r : rows) {
         if (r.id.empty()) continue;
@@ -910,6 +973,10 @@ void RestoreFromStore() {
         else if (r.entity == L"folder") {
             g_folderDirty[r.id] = r.generation;
         }
+        else if (r.entity == L"setting" && r.id == L"quick_search") {
+            g_settingsDirty = true;
+            g_settingsGen = r.generation;
+        }
         else {
             continue;
         }
@@ -918,7 +985,8 @@ void RestoreFromStore() {
     OutputDebugStringW((L"[ServerSync] outbox restored: tasks=" +
         std::to_wstring((int)g_taskDirty.size()) + L", notes=" +
         std::to_wstring((int)g_noteDirty.size()) + L", folders=" +
-        std::to_wstring((int)g_folderDirty.size()) + L"\n").c_str());
+        std::to_wstring((int)g_folderDirty.size()) + L", settings=" +
+        std::to_wstring(g_settingsDirty ? 1 : 0) + L"\n").c_str());
 }
 
 // ---- Конверсия времени/дат ----
@@ -1042,6 +1110,7 @@ bool PullFrom(const taskas_server::Config& cfg, const std::wstring& baseRev,
 // ---- Push ----
 
 bool Push(const taskas_server::Config& cfg, const DirtySets& dirty,
+    const std::wstring& quickSearch,
     const std::vector<Task>& tasks, const std::vector<Tombstone>& delTasks,
     const std::vector<Note>& notes, const std::vector<Tombstone>& delNotes,
     const std::vector<NoteFolder>& folders,
@@ -1071,6 +1140,15 @@ bool Push(const taskas_server::Config& cfg, const DirtySets& dirty,
     changes["notes"] = json::array();
     changes["note_texts"] = json::array();
     changes["files"] = json::array();
+    changes["settings"] = json::array();
+    if (dirty.settings) {
+        // quick_search: last-write-wins без конфликтов; пустое значение тоже
+        // валидно (пользователь очистил чипсы).
+        json setting;
+        setting["id"] = "quick_search";
+        setting["value"] = W2U8(quickSearch);
+        changes["settings"].push_back(std::move(setting));
+    }
 
     // Локально пропущенные элементы: сервер о них не узнает, поэтому AppSync
     // не должен подтверждать их (снимать dirty/outbox). Каждая ветка `continue`
@@ -1235,6 +1313,12 @@ bool Push(const taskas_server::Config& cfg, const DirtySets& dirty,
             for (auto& t : full.deletedNotes) acc.delNotes[t.id] = std::move(t);
             for (auto& f : full.folders) acc.folders[f.id] = std::move(f);
             for (auto& t : full.deletedFolders) acc.delFolders[t.id] = std::move(t);
+            // Настройки из полного снимка: не терять серверный quick_search
+            // при reset_required (иначе локальный empty останется как есть).
+            if (full.hasQuickSearch) {
+                acc.hasQuickSearch = true;
+                acc.quickSearch = std::move(full.quickSearch);
+            }
             finalRev = full.rev;
             long long pulledRev = 0;
             if (!ParseRevLong(TrimWs(full.rev), pulledRev)) pulledRev = 0;
@@ -1272,6 +1356,8 @@ bool Push(const taskas_server::Config& cfg, const DirtySets& dirty,
         for (auto& t : materialized.deletedNotes) out->deletedNotes.push_back(std::move(t));
         for (auto& f : materialized.folders) out->folders.push_back(std::move(f));
         for (auto& t : materialized.deletedFolders) out->deletedFolders.push_back(std::move(t));
+        out->hasQuickSearch = materialized.hasQuickSearch;
+        out->quickSearch = materialized.quickSearch;
         // true — push был отклонён reset_required, но клиент перезагрузил
         // полный снимок и повторил push успешно; полный снимок уже вошёл в
         // дельты выше.

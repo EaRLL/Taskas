@@ -14,6 +14,24 @@ function PriorityIcon({p}: {p: Task['priority']}) {
     return <div className="task-priority-dot" style={{backgroundColor: color}} />;
 }
 
+function ClockIcon() {
+    return (
+        <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+            <circle cx="8" cy="8" r="5.8" />
+            <path d="M8 4.8V8l2.2 1.3" />
+        </svg>
+    );
+}
+
+function CalendarIcon() {
+    return (
+        <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+            <rect x="2.4" y="3.5" width="11.2" height="10.2" rx="1.8" />
+            <path d="M5.5 2v2.6M10.5 2v2.6M2.4 6.7h11.2" />
+        </svg>
+    );
+}
+
 interface Para {
     start: number;
     end: number;
@@ -84,9 +102,10 @@ interface Props {
     // Правка текста (инлайн-чекбоксы) с оптимистичным обновлением.
     onUpdateText: (id: string,text: string) => void;
     disabled?: boolean;
+    dueMode?: 'badge'|'none'|'footer';
 }
 
-const TaskRow: React.FC<Props>=({task,onToggle,onEdit,onSelectTag,onUpdateText,disabled}) => {
+const TaskRow: React.FC<Props>=({task,onToggle,onEdit,onSelectTag,onUpdateText,disabled,dueMode='badge'}) => {
     const isDone=task.state===2;
     const isRed=task.state===0;
     // Подписка на версию словаря: React.memo не блокирует обновление от
@@ -210,9 +229,15 @@ const TaskRow: React.FC<Props>=({task,onToggle,onEdit,onSelectTag,onUpdateText,d
                         ))}
                     </div>
                 )}
+                {dueMode==='footer'&&due&&(
+                    <div className={`task-row-footer-due${due.isRed? ' overdue':''}`}>
+                        {due.isRed? <ClockIcon />:<CalendarIcon />}
+                        <span>{due.text}</span>
+                    </div>
+                )}
             </div>
 
-            {due&&(
+            {due&&dueMode==='badge'&&(
                 <div className={`task-due${due.isRed? ' red':''}`}>
                     {due.text}
                 </div>

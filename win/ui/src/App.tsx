@@ -16,14 +16,24 @@ import NotesPanel from './components/NotesPanel';
 import NoteWindow from './components/NoteWindow';
 import SharePanel from './components/SharePanel';
 import StatusBar from './components/StatusBar';
+import SideRail,{type AppTab} from './components/SideRail';
+import TaskBoard from './components/TaskBoard';
+import TaskViewSwitch,{type TaskView} from './components/TaskViewSwitch';
 import AddEditTaskDialog from './components/dialogs/AddEditTaskDialog';
 import SettingsDialog from './components/dialogs/SettingsDialog';
-import {TabItem} from './components/Tabs';
 import {Task,isSETTINGS,isWINDOW_STATE,isMARKDOWN_EXTRAS,MarkdownAsset} from './ipc/types';
 import {YMD} from './lib/calendar';
+import {
+    DEFAULT_BOARD_COLUMNS,
+    DEFAULT_TASK_SCALE,
+    hasBoardColumns,
+    normalizeBoardColumns,
+    normalizeTaskScale,
+    type BoardColumns,
+} from './lib/taskDisplay';
 import {t} from './i18n';
 
-type Tab='tasks'|'notes'|'calendar'|'tags'|'share';
+type Tab=AppTab;
 
 // Сколько ждём «осмысленной» синхронизации, прежде чем разблокировать UI.
 // Иначе зависший на середине стадии обмен делает интерфейс нередактируемым
@@ -188,6 +198,7 @@ const MarkdownExtras: React.FC<{onIssue: (issue: ScriptIssue) => void}>=({onIssu
 
 const AppInner: React.FC=() => {
     const [tab,setTab]=useState<Tab>('tasks');
+    const [taskView,setTaskView]=useState<TaskView>('list');
     const [taskFilter,setTaskFilter]=useState<TaskFilterType>('all');
     const {tasks,setSearchQuery}=useTasks();
 
@@ -198,12 +209,17 @@ const AppInner: React.FC=() => {
     const [appVersion,setAppVersion]=useState('');
     const [maximized,setMaximized]=useState(false);
     const [headerChecked,setHeaderChecked]=useState(false);
+    const [boardColumns,setBoardColumns]=useState<BoardColumns>(DEFAULT_BOARD_COLUMNS);
+    const [taskScale,setTaskScale]=useState(DEFAULT_TASK_SCALE);
+    const [taskScalePreview,setTaskScalePreview]=useState<number|null>(null);
 
     // Версия и состояние окна для кастомной шапки (без нативного заголовка).
     useEffect(() => {
         const off=onMessage((msg) => {
             if(isSETTINGS(msg)) {
                 setAppVersion(msg.payload.version??'');
+                setBoardColumns(normalizeBoardColumns(msg.payload.tasks?.boardColumns));
+                setTaskScale(normalizeTaskScale(msg.payload.tasks?.scale));
             } else if(isWINDOW_STATE(msg)) {
                 setMaximized(msg.payload.maximized);
             }
@@ -256,6 +272,7 @@ const AppInner: React.FC=() => {
 
     const handleSelectTag=useCallback((tag: string) => {
         setSearchQuery(tag);
+        setTaskView('list');
         setTab('tasks');
     },[setSearchQuery]);
 
@@ -272,6 +289,15 @@ const AppInner: React.FC=() => {
     const editingTask: Task|null=
         editingTaskId? tasks.find((t) => t.id===editingTaskId)??null:null;
 
+    const boardAvailable=hasBoardColumns(boardColumns);
+    const effectiveTaskView: TaskView=boardAvailable? taskView:'list';
+    // Масштаб обновляется сразу при движении ползунка, но сохраняется только
+    // по «Применить». Закрытие/отмена настроек возвращает сохранённое значение.
+    const effectiveTaskScale=taskScalePreview??taskScale;
+    useEffect(() => {
+        if(!boardAvailable&&taskView!=='list') setTaskView('list');
+    }, [boardAvailable,taskView]);
+
     // Условный return — только после всех хуков (иначе при динамическом
     // note id React меняет число хуков между рендерами).
     if(noteIdFromUrl) {
@@ -279,11 +305,17 @@ const AppInner: React.FC=() => {
     }
 
     const stageHint=syncStatus?.stage ? t('lng_stage',{stage:syncStatus.stage}) : '';
+    const sectionLabel=tab==='tasks'
+        ? `${t('lng_tasks')} / ${effectiveTaskView==='board'? t('lng_task_view_board'):t('lng_task_view_list')}`
+        : tab==='notes'? t('lng_notes')
+        : tab==='calendar'? t('lng_calendar')
+        : tab==='tags'? t('lng_nav_labels')
+        : t('lng_share');
 
     const handleHeaderMouseDown=(e: React.MouseEvent<HTMLElement>) => {
         if(e.button!==0) return;
         const t=e.target as HTMLElement|null;
-        if(t&&t.closest('button, a, input, select, textarea, [role="tab"], [role="checkbox"], .top-actions, .top-tabs')) {
+        if(t&&t.closest('button, a, input, select, textarea, [role="tab"], [role="checkbox"], .top-actions')) {
             return;
         }
         sendMessage('WINDOW_DRAG');
@@ -318,14 +350,6 @@ const AppInner: React.FC=() => {
                         <span className="top-brand-name">Taskas</span>
                     </div>
                 </div>
-
-                <nav className="top-tabs" role="tablist" aria-label={t('lng_application_sections')}>
-                    <TabItem label={t('lng_tasks')} isActive={tab==='tasks'} onClick={() => setTab('tasks')} />
-                    <TabItem label={t('lng_notes')} isActive={tab==='notes'} onClick={() => setTab('notes')} />
-                    <TabItem label={t('lng_calendar')} isActive={tab==='calendar'} onClick={() => setTab('calendar')} />
-                    <TabItem label={t('lng_labels_hashtags')} isActive={tab==='tags'} onClick={() => setTab('tags')} />
-                    <TabItem label={t('lng_share')} isActive={tab==='share'} onClick={() => setTab('share')} />
-                </nav>
 
                 <div className="top-actions">
                     <button
@@ -399,40 +423,60 @@ const AppInner: React.FC=() => {
                 </div>
             )}
 
-            <div className="tab-content">
-                {tab==='tasks'&&(
-                    <>
-                        <div className="task-toolbar">
-                            <TaskSearchBar
-                                onAdd={() => { setAddDate(null); setShowAdd(true); }}
-                                disabled={uiLocked}
-                            />
-                            <TaskFilterChips activeFilter={taskFilter} onFilterChange={setTaskFilter} />
-                        </div>
-                        <TaskQuickSearchChips />
-                        <div className="tab-content-body">
-                            <TaskList
-                                onEditTask={handleEditTask}
-                                onSelectTag={handleSelectTagInList}
-                                disabled={uiLocked}
-                                activeFilter={taskFilter}
-                                onFilterChange={setTaskFilter}
-                            />
-                        </div>
-                    </>
-                )}
-                {tab==='notes'&&<NotesPanel disabled={uiLocked} />}
-                {tab==='calendar'&&(
-                    <CalendarPanel
-                        disabled={uiLocked}
-                        onAddTask={(d) => { setAddDate(d); setShowAdd(true); }}
-                    />
-                )}
-                {tab==='tags'&&<TagCloud onSelectTag={handleSelectTag} />}
-                {tab==='share'&&<SharePanel />}
+            <div className="app-workspace">
+                <SideRail active={tab} onSelect={setTab} />
+                <div className="tab-content">
+                    {tab==='tasks'&&(
+                        <>
+                            <div className="task-toolbar">
+                                <TaskSearchBar
+                                    onAdd={() => { setAddDate(null); setShowAdd(true); }}
+                                    disabled={uiLocked}
+                                />
+                                <TaskFilterChips activeFilter={taskFilter} onFilterChange={setTaskFilter} />
+                                {boardAvailable&&(
+                                    <TaskViewSwitch view={effectiveTaskView} onChange={setTaskView} />
+                                )}
+                            </div>
+                            <TaskQuickSearchChips />
+                            <div
+                                className="tab-content-body"
+                                style={{'--taskas-tasks-scale': String(effectiveTaskScale/100)} as React.CSSProperties}
+                            >
+                                {effectiveTaskView==='list'? (
+                                    <TaskList
+                                        onEditTask={handleEditTask}
+                                        onSelectTag={handleSelectTagInList}
+                                        disabled={uiLocked}
+                                        activeFilter={taskFilter}
+                                        onFilterChange={setTaskFilter}
+                                    />
+                                ):(
+                                    <TaskBoard
+                                        activeFilter={taskFilter}
+                                        onEditTask={handleEditTask}
+                                        onSelectTag={handleSelectTagInList}
+                                        onAddTask={(date) => { setAddDate(date); setShowAdd(true); }}
+                                        disabled={uiLocked}
+                                        boardColumns={boardColumns}
+                                    />
+                                )}
+                            </div>
+                        </>
+                    )}
+                    {tab==='notes'&&<NotesPanel disabled={uiLocked} />}
+                    {tab==='calendar'&&(
+                        <CalendarPanel
+                            disabled={uiLocked}
+                            onAddTask={(d) => { setAddDate(d); setShowAdd(true); }}
+                        />
+                    )}
+                    {tab==='tags'&&<TagCloud onSelectTag={handleSelectTag} />}
+                    {tab==='share'&&<SharePanel />}
+                </div>
             </div>
 
-            <StatusBar/>
+            <StatusBar sectionLabel={sectionLabel}/>
 
             {showAdd&&(
                 <AddEditTaskDialog
@@ -447,7 +491,15 @@ const AppInner: React.FC=() => {
                     onClose={() => setEditingTaskId(null)}
                 />
             )}
-            {showSettings&&<SettingsDialog onClose={() => setShowSettings(false)} />}
+            {showSettings&&(
+                <SettingsDialog
+                    onClose={() => {
+                        setShowSettings(false);
+                        setTaskScalePreview(null);
+                    }}
+                    onPreviewTaskScale={(scale) => setTaskScalePreview(normalizeTaskScale(scale))}
+                />
+            )}
         </div>
     );
 };

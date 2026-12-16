@@ -252,6 +252,8 @@
     display: flex;
     flex-direction: column;
     padding-bottom: 8px;
+    /* Локальный масштаб блока задач: только строки, без панели фильтров. */
+    zoom: var(--taskas-tasks-scale, 1);
 }
 
 .task-list-loading,
@@ -309,4 +311,26 @@
 .task-row.disabled {
     pointer-events: none;
     opacity: 0.6;
+}
+
+/* Пометка срока внизу строки в доске («Просрочено»/«Позже»). */
+.task-row-footer-due {
+    display: flex;
+    align-items: flex-start;
+    gap: 4px;
+    color: var(--taskas-text-dim);
+    font-size: var(--taskas-fs-xs);
+    font-weight: 600;
+    line-height: 1.35;
+}
+
+.task-row-footer-due svg {
+    width: 12px;
+    height: 12px;
+    flex: 0 0 auto;
+    margin-top: 1px;
+}
+
+.task-row-footer-due.overdue {
+    color: var(--taskas-danger-text);
 }

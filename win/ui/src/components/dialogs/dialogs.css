@@ -79,6 +79,53 @@
     font-weight: 500;
 }
 
+.modal-section-title {
+    font-size: var(--taskas-fs-base);
+    color: var(--taskas-text);
+    font-weight: 600;
+    line-height: 1.3;
+}
+
+/* Настройки → Задачи → Доска: пять галочек в компактной сетке. */
+.task-board-columns-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px 16px;
+    margin-top: 2px;
+}
+
+/* Настройки → Задачи → Масштаб. */
+.task-scale-control {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    margin-top: 2px;
+}
+
+.task-scale-slider {
+    flex: 1 1 auto;
+    min-width: 0;
+    accent-color: var(--taskas-accent);
+    cursor: pointer;
+}
+
+.task-scale-end {
+    flex: 0 0 auto;
+    color: var(--taskas-text-muted);
+    font-size: var(--taskas-fs-xs);
+    font-variant-numeric: tabular-nums;
+}
+
+.task-scale-value {
+    flex: 0 0 auto;
+    min-width: 42px;
+    color: var(--taskas-text);
+    font-size: var(--taskas-fs-small);
+    font-weight: 600;
+    text-align: right;
+    font-variant-numeric: tabular-nums;
+}
+
 .modal-input, .modal-textarea {
     background: var(--taskas-bg);
     border: 1px solid var(--taskas-border);

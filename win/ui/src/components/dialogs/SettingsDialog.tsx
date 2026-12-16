@@ -4,6 +4,17 @@ import {SettingsPayload,SettingsSavePayload,isSETTINGS,isSERVER_TEST_RESULT} fro
 import type {LanguageInfo} from '../../i18n';
 import {t} from '../../i18n';
 import {sendMessage,onMessage} from '../../ipc';
+import {
+    BOARD_COLUMN_KEYS,
+    DEFAULT_BOARD_COLUMNS,
+    DEFAULT_TASK_SCALE,
+    TASK_SCALE_MAX,
+    TASK_SCALE_MIN,
+    normalizeBoardColumns,
+    normalizeTaskScale,
+    type BoardColumnKey,
+    type BoardColumns,
+} from '../../lib/taskDisplay';
 import './dialogs.css';
 
 type Tab='general'|'tasks'|'markdown'|'server';
@@ -15,6 +26,14 @@ const INTERVALS=[
     {label: 'lng_every_1_hour',minutes: 60},
 ];
 
+const BOARD_COLUMN_LABEL_KEYS: Record<BoardColumnKey,string> = {
+    overdue: 'lng_board_overdue',
+    today: 'lng_today',
+    tomorrow: 'lng_tomorrow',
+    later: 'lng_board_later',
+    none: 'lng_board_none',
+};
+
 // Сколько ждём SERVER_TEST_RESULT и подтверждение SAVE_SETTINGS.
 const SERVER_TEST_TIMEOUT_MS=20000;
 const APPLY_TIMEOUT_MS=10000;
@@ -24,7 +43,11 @@ const CANCEL_CONFIRM_MS=5000;
 // Служебный режим: показывать lng_* ID вместо переводов. В JSON его нет.
 const DEBUG_LANGUAGE: LanguageInfo={code: 'debug',name: '\\debug'};
 
-const SettingsDialog: React.FC<{onClose: () => void}>=({onClose}) => {
+const SettingsDialog: React.FC<{
+    onClose: () => void;
+    /** Живой предпросмотр масштаба блока задач до нажатия «Применить». */
+    onPreviewTaskScale?: (scale: number) => void;
+}> = ({onClose,onPreviewTaskScale}) => {
     const [tab,setTab]=useState<Tab>('general');
     const [loading,setLoading]=useState(true);
 
@@ -32,6 +55,8 @@ const SettingsDialog: React.FC<{onClose: () => void}>=({onClose}) => {
     const [saveOnExit,setSaveOnExit]=useState(true);
     const [hideCompleted,setHideCompleted]=useState(false);
     const [quickSearch,setQuickSearch]=useState('');
+    const [boardColumns,setBoardColumns]=useState<BoardColumns>(DEFAULT_BOARD_COLUMNS);
+    const [taskScale,setTaskScale]=useState(DEFAULT_TASK_SCALE);
     const [sync,setSync]=useState(2);
     // Язык интерфейса: применяется только по кнопке «Применить».
     const [languageCode,setLanguageCode]=useState('ru');
@@ -68,7 +93,7 @@ const SettingsDialog: React.FC<{onClose: () => void}>=({onClose}) => {
 
     const buildPayload=(): SettingsSavePayload => ({
         system: {autoSaveMinutes: autoSave,saveOnExit,hideCompleted,sync},
-        tasks: {quickSearch},
+        tasks: {quickSearch,boardColumns,scale:taskScale},
         markdown: {CssFiles: cssFiles,JsFiles: jsFiles,JsEnabled: jsEnabled},
         // Пароль отправляем только на замену. Пустое поле = «не менять»,
         // иначе C++ затрёт сохранённый пароль пустой строкой.
@@ -94,6 +119,8 @@ const SettingsDialog: React.FC<{onClose: () => void}>=({onClose}) => {
         },
         tasks: {
             quickSearch: p.tasks?.quickSearch ?? '',
+            boardColumns: normalizeBoardColumns(p.tasks?.boardColumns),
+            scale: normalizeTaskScale(p.tasks?.scale),
         },
         markdown: {
             CssFiles: p.markdown.CssFiles,
@@ -122,6 +149,8 @@ const SettingsDialog: React.FC<{onClose: () => void}>=({onClose}) => {
         setHideCompleted(p.system.hideCompleted);
         setSync(p.system.sync);
         setQuickSearch(p.tasks?.quickSearch ?? '');
+        setBoardColumns(normalizeBoardColumns(p.tasks?.boardColumns));
+        setTaskScale(normalizeTaskScale(p.tasks?.scale));
         setCssFiles(p.markdown.CssFiles);
         setJsFiles(p.markdown.JsFiles);
         // Если поля JsEnabled нет в SETTINGS — считаем, что JS запрещён.
@@ -415,6 +444,62 @@ const SettingsDialog: React.FC<{onClose: () => void}>=({onClose}) => {
                                 />
                                 <div className="modal-hint">
                                     {t('lng_quick_search_hint')}
+                                </div>
+                            </div>
+
+                            <div className="modal-field">
+                                <div className="modal-section-title">
+                                    {t('lng_task_view_board')}
+                                </div>
+                                <div className="modal-label">
+                                    {t('lng_display_columns')}
+                                </div>
+                                <div className="task-board-columns-grid">
+                                    {BOARD_COLUMN_KEYS.map((key) => (
+                                        <label className="modal-checkbox" key={key}>
+                                            <input
+                                                type="checkbox"
+                                                checked={boardColumns[key]}
+                                                onChange={(e) => setBoardColumns((prev) => ({
+                                                    ...prev,
+                                                    [key]: e.target.checked,
+                                                }))}
+                                            />
+                                            {t(BOARD_COLUMN_LABEL_KEYS[key])}
+                                        </label>
+                                    ))}
+                                </div>
+                                <div className="modal-hint">
+                                    {t('lng_board_columns_hint')}
+                                </div>
+                            </div>
+
+                            <div className="modal-field">
+                                <label className="modal-section-title" htmlFor="taskas-set-tasks-scale">
+                                    {t('lng_scale')}
+                                </label>
+                                <div className="task-scale-control">
+                                    <span className="task-scale-end">{TASK_SCALE_MIN}%</span>
+                                    <input
+                                        id="taskas-set-tasks-scale"
+                                        className="task-scale-slider"
+                                        type="range"
+                                        min={TASK_SCALE_MIN}
+                                        max={TASK_SCALE_MAX}
+                                        step={1}
+                                        value={taskScale}
+                                        onChange={(e) => {
+                                            const value=Number(e.target.value);
+                                            setTaskScale(value);
+                                            onPreviewTaskScale?.(value);
+                                        }}
+                                        aria-label={t('lng_scale')}
+                                    />
+                                    <span className="task-scale-end">{TASK_SCALE_MAX}%</span>
+                                    <span className="task-scale-value">{taskScale}%</span>
+                                </div>
+                                <div className="modal-hint">
+                                    {t('lng_scale_tasks_hint')}
                                 </div>
                             </div>
                         </>

@@ -1,6 +1,8 @@
 import React,{useEffect,useState} from 'react';
+import {sendMessage,onMessage} from '../ipc';
+import {isLANG_CHANGED,isSETTINGS} from '../ipc/types';
 import {useSyncStatus} from '../store/syncStatus';
-import {t} from '../i18n';
+import {getLanguagePayload,t} from '../i18n';
 import './status-bar.css';
 
 function formatAgo(seconds: number): string {
@@ -29,10 +31,17 @@ function stageText(status: {stage: number; errorText: string; stageCur?: number;
     }
 }
 
-const StatusBar: React.FC=() => {
+interface Props {
+    /** Текущий раздел (и представление задач) для центральной части статусбара. */
+    sectionLabel?: string;
+}
+
+const StatusBar: React.FC<Props>=({sectionLabel}) => {
     const {status}=useSyncStatus();
     const [now,setNow]=useState(Date.now());
     const [syncTime,setSyncTime]=useState<number|null>(null);
+    const [languageCode,setLanguageCode]=useState(() => getLanguagePayload().code);
+    const [themeName,setThemeName]=useState('');
 
     // 1. Тикаем каждую секунду
     useEffect(() => {
@@ -56,53 +65,76 @@ const StatusBar: React.FC=() => {
         }
     },[status?.stage,syncTime]);
 
-    if(!status) return <div className="status-bar" role="status" aria-live="polite"/>;
+    // 3. Язык и тема — для левой части статусбара. Значения приходят
+    // из SETTINGS; язык может прийти отдельным LANG_CHANGED.
+    useEffect(() => {
+        const off=onMessage((msg) => {
+            if(isSETTINGS(msg)) {
+                const language=msg.payload.language;
+                if(language&&typeof language.code==='string'&&language.code) {
+                    setLanguageCode(language.code);
+                }
+                const themes=msg.payload.themes;
+                if(themes&&typeof themes.current==='string') {
+                    setThemeName(themes.current);
+                }
+            } else if(isLANG_CHANGED(msg)) {
+                if(msg.payload.code) setLanguageCode(msg.payload.code);
+            }
+        });
+        const current=getLanguagePayload();
+        if(current.code) setLanguageCode(current.code);
+        sendMessage('GET_SETTINGS');
+        return off;
+    },[]);
 
     let text='';
     let isError=false;
 
-    // C++ (t40) присылает причину в errorText и число неподтверждённых
-    // изменений в unsentCount. Пока есть одно из них — «Синхронизировано»
-    // показывать нельзя: данные на сервере не совпадают с локальными.
-    const errorText=(status.errorText??'').trim();
-    const unsentCount=typeof status.unsentCount==='number'&&Number.isFinite(status.unsentCount)
-        ? Math.max(0,Math.trunc(status.unsentCount))
-        : 0;
-    const unsentText=unsentCount>0? t('lng_unconfirmed_changes',{count:unsentCount}):'';
-    const syncWarning=errorText||unsentText;
+    if(status) {
+        // C++ (t40) присылает причину в errorText и число неподтверждённых
+        // изменений в unsentCount. Пока есть одно из них — «Синхронизировано»
+        // показывать нельзя: данные на сервере не совпадают с локальными.
+        const errorText=(status.errorText??'').trim();
+        const unsentCount=typeof status.unsentCount==='number'&&Number.isFinite(status.unsentCount)
+            ? Math.max(0,Math.trunc(status.unsentCount))
+            : 0;
+        const unsentText=unsentCount>0? t('lng_unconfirmed_changes',{count:unsentCount}):'';
+        const syncWarning=errorText||unsentText;
 
-    if(status.stage===8) {
-        text=syncWarning? `⚠ ${syncWarning}`:`⚠ ${t('lng_sync_error')}`;
-        isError=true;
-    } else if((status.stage===7||status.stage===0)&&syncWarning) {
-        // stage Done, но остались неподтверждённые изменения/предупреждение:
-        // вместо «Синхронизировано» показываем причину.
-        text=`⚠ ${syncWarning}`;
-        isError=true;
-    } else if(status.offline&&(status.stage===7||status.stage===0)) {
-        text=t('lng_offline_data_stored_local_database');
-    } else if(status.stage===7||status.stage===0) {
-        if(status.haveLastSync&&status.lastSyncHms) {
-            // Отсчёт — от реального времени последней синхронизации
-            // (lastSyncMs), а не от момента, когда UI увидел stage Done:
-            // после перезапуска приложения показывалось «0 сек назад».
-            const anchor=typeof status.lastSyncMs==='number'&&Number.isFinite(status.lastSyncMs)
-                ? status.lastSyncMs
-                : (syncTime??null);
-            if(anchor===null) {
-                text=t('lng_synced_at',{time:status.lastSyncHms});
-            } else {
-                const elapsedSec=Math.max(0,Math.floor((now-anchor)/1000));
-                text=t('lng_synced_at_2',{
-                    time:status.lastSyncHms,
-                    ago:formatAgo(elapsedSec),
-                });
+        if(status.stage===8) {
+            text=syncWarning? `⚠ ${syncWarning}`:`⚠ ${t('lng_sync_error')}`;
+            isError=true;
+        } else if((status.stage===7||status.stage===0)&&syncWarning) {
+            // stage Done, но остались неподтверждённые изменения/предупреждение:
+            // вместо «Синхронизировано» показываем причину.
+            text=`⚠ ${syncWarning}`;
+            isError=true;
+        } else if(status.offline&&(status.stage===7||status.stage===0)) {
+            text=t('lng_offline_data_stored_local_database');
+        } else if(status.stage===7||status.stage===0) {
+            if(status.haveLastSync&&status.lastSyncHms) {
+                // Отсчёт — от реального времени последней синхронизации
+                // (lastSyncMs), а не от момента, когда UI увидел stage Done:
+                // после перезапуска приложения показывалось «0 сек назад».
+                const anchor=typeof status.lastSyncMs==='number'&&Number.isFinite(status.lastSyncMs)
+                    ? status.lastSyncMs
+                    : (syncTime??null);
+                if(anchor===null) {
+                    text=t('lng_synced_at',{time:status.lastSyncHms});
+                } else {
+                    const elapsedSec=Math.max(0,Math.floor((now-anchor)/1000));
+                    text=t('lng_synced_at_2',{
+                        time:status.lastSyncHms,
+                        ago:formatAgo(elapsedSec),
+                    });
+                }
             }
+        } else {
+            const s=stageText(status);
+            text=s.text;
+            isError=s.isError;
         }
-    } else {
-        const s=stageText(status);
-        text=s.text;
-        isError=s.isError;
     }
 
     return (
@@ -112,7 +144,26 @@ const StatusBar: React.FC=() => {
             aria-live="polite"
             title={text||undefined}
         >
-            {text}
+            <div className="status-shell-meta">
+                <span
+                    className="status-lang"
+                    title={`${t('lng_language')}${languageCode.toLocaleUpperCase()}`}
+                >
+                    {languageCode.toLocaleUpperCase()}
+                </span>
+                {themeName&&(
+                    <span className="status-theme" title={`${t('lng_theme')}${themeName}`}>
+                        {themeName}
+                    </span>
+                )}
+            </div>
+
+            <div className="status-section">{sectionLabel}</div>
+
+            <div className="status-sync">
+                {text&&<span className="status-sync-dot" aria-hidden="true" />}
+                <span className="status-sync-text">{text}</span>
+            </div>
         </div>
     );
 };

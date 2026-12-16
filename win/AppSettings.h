@@ -33,6 +33,16 @@ extern bool         g_saveOnExit;
 extern bool         g_hideCompleted;
 // Быстрый поиск задач: строка с #хештегами/@метками через пробел.
 extern std::wstring g_tasksQuickSearch;
+// Локальные настройки представления задач (не синхронизируются с сервером).
+extern bool         g_tasksBoardOverdue;
+extern bool         g_tasksBoardToday;
+extern bool         g_tasksBoardTomorrow;
+extern bool         g_tasksBoardLater;
+extern bool         g_tasksBoardNone;
+extern int          g_tasksScalePercent;
+// Размер главного окна (локально; позиция не запоминается — окно центрируется).
+extern int          g_windowWidth;
+extern int          g_windowHeight;
 extern std::wstring g_markdownCssFiles;
 extern std::wstring g_markdownJsFiles;
 

@@ -1,19 +1,98 @@
 .status-bar {
     flex: 0 0 auto;
     height: var(--taskas-statusbar-h);
-    padding: 0 10px;
+    padding: 0 var(--taskas-space-4);
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+    align-items: center;
+    column-gap: 12px;
     background: var(--taskas-bg);
-    color: var(--taskas-text-dim);
-    font-size: var(--taskas-fs-xs);
-    line-height: var(--taskas-statusbar-h);
-    text-align: right;
+    color: var(--taskas-text-muted);
     border-top: 1px solid var(--taskas-border);
+    font-size: var(--taskas-fs-xs);
+    line-height: 1.2;
     white-space: nowrap;
     overflow: hidden;
-    text-overflow: ellipsis;
     font-variant-numeric: tabular-nums;
 }
 
-    .status-bar.error {
-        color: var(--taskas-error);
+.status-shell-meta {
+    justify-self: start;
+    min-width: 0;
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    overflow: hidden;
+}
+
+.status-lang {
+    color: var(--taskas-text-dim);
+    font-size: var(--taskas-fs-xs);
+    font-weight: 700;
+    letter-spacing: 0.04em;
+}
+
+.status-theme {
+    color: var(--taskas-text-muted);
+    font-size: var(--taskas-fs-xs);
+    font-weight: 600;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.status-section {
+    justify-self: center;
+    min-width: 0;
+    max-width: 48vw;
+    color: var(--taskas-text-muted);
+    font-size: var(--taskas-fs-xs);
+    font-weight: 600;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.status-sync {
+    justify-self: end;
+    min-width: 0;
+    max-width: 100%;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    color: var(--taskas-text-muted);
+    font-size: var(--taskas-fs-xs);
+    font-weight: 600;
+    overflow: hidden;
+}
+
+.status-sync-dot {
+    width: 6px;
+    height: 6px;
+    flex: 0 0 auto;
+    border-radius: 50%;
+    background: var(--taskas-success, #6E9C7F);
+}
+
+.status-sync-text {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.status-bar.error .status-sync {
+    color: var(--taskas-danger-text);
+}
+
+.status-bar.error .status-sync-dot {
+    background: var(--taskas-danger-text);
+}
+
+@media (max-width: 700px) {
+    .status-bar {
+        padding: 0 10px;
+        column-gap: 8px;
     }
+
+    .status-section {
+        display: none;
+    }
+}

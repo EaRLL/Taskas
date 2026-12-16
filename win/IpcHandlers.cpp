@@ -475,6 +475,15 @@ namespace Ipc {
 
         json tasks;
         tasks["quickSearch"] = W2U8(g_tasksQuickSearch);
+        // Локальные настройки доски и масштаба (в серверный синк не входят).
+        json boardColumns;
+        boardColumns["overdue"] = g_tasksBoardOverdue;
+        boardColumns["today"] = g_tasksBoardToday;
+        boardColumns["tomorrow"] = g_tasksBoardTomorrow;
+        boardColumns["later"] = g_tasksBoardLater;
+        boardColumns["none"] = g_tasksBoardNone;
+        tasks["boardColumns"] = boardColumns;
+        tasks["scale"] = g_tasksScalePercent;
         s["tasks"] = tasks;
 
         json md;
@@ -1411,6 +1420,25 @@ namespace Ipc {
                 const auto& tasks = p["tasks"];
                 if (tasks.contains("quickSearch") && tasks["quickSearch"].is_string())
                     g_tasksQuickSearch = U82W(tasks.value("quickSearch", std::string{}));
+                // Локальные настройки представления задач: только bool/int,
+                // в серверной синхронизации участия не принимают.
+                if (tasks.contains("boardColumns") && tasks["boardColumns"].is_object()) {
+                    const auto& b = tasks["boardColumns"];
+                    if (b.contains("overdue") && b["overdue"].is_boolean())
+                        g_tasksBoardOverdue = b["overdue"].get<bool>();
+                    if (b.contains("today") && b["today"].is_boolean())
+                        g_tasksBoardToday = b["today"].get<bool>();
+                    if (b.contains("tomorrow") && b["tomorrow"].is_boolean())
+                        g_tasksBoardTomorrow = b["tomorrow"].get<bool>();
+                    if (b.contains("later") && b["later"].is_boolean())
+                        g_tasksBoardLater = b["later"].get<bool>();
+                    if (b.contains("none") && b["none"].is_boolean())
+                        g_tasksBoardNone = b["none"].get<bool>();
+                }
+                if (tasks.contains("scale") && tasks["scale"].is_number_integer()) {
+                    const int scale = tasks["scale"].get<int>();
+                    g_tasksScalePercent = scale < 50 ? 50 : (scale > 150 ? 150 : scale);
+                }
             }
             if (p.contains("markdown") && p["markdown"].is_object()) {
                 const auto& md = p["markdown"];

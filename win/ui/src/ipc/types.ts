@@ -1,6 +1,7 @@
 // types.ts — типы сообщений IPC и модели данных.
 
 import type {LanguageInfo,LanguagePayload} from '../i18n';
+import type {BoardColumns} from '../lib/taskDisplay';
 
 export type TaskState=0|1|2;
 export type TaskPriority=-1|0|1|2|3|4;
@@ -84,6 +85,10 @@ export interface SettingsPayload {
     tasks?: {
         /** #хештеги/@метки через пробел для чипсов быстрого поиска. */
         quickSearch?: string;
+        /** Локальные настройки доски: какие колонки показывать. */
+        boardColumns?: BoardColumns;
+        /** Локальный масштаб блока задач, 50..150 %. */
+        scale?: number;
     };
     markdown: {
         CssFiles: string;
@@ -116,7 +121,11 @@ export interface SettingsPayload {
  */
 export interface SettingsSavePayload {
     system: SettingsPayload['system'];
-    tasks: {quickSearch: string};
+    tasks: {
+        quickSearch: string;
+        boardColumns: BoardColumns;
+        scale: number;
+    };
     markdown: SettingsPayload['markdown'];
     server: {url: string; login: string; password?: string};
     /** Выбранный язык применяется по кнопке «Применить». */

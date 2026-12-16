@@ -1,0 +1,182 @@
+/* Доска задач
+   Карточки — это обычные строки TaskRow, поэтому галочка, приоритет,
+   текст, метки и красная подсветка важных полностью совпадают со списком. */
+
+.task-board-wrap {
+    flex: 1 1 auto;
+    height: 100%;
+    min-height: 0;
+    min-width: 0;
+    display: flex;
+    padding: 8px var(--taskas-space-5) var(--taskas-space-5);
+    background: var(--taskas-bg);
+}
+
+.task-board {
+    flex: 1 1 auto;
+    height: 100%;
+    min-width: 0;
+    min-height: 0;
+    display: grid;
+    grid-template-rows: minmax(0, 1fr);
+    gap: 12px;
+    /* Локальный масштаб блока задач (задаётся на .tab-content-body). */
+    zoom: var(--taskas-tasks-scale, 1);
+    overflow-x: auto;
+    overflow-y: hidden;
+}
+
+.task-board-state {
+    flex: 1 1 auto;
+    padding: 24px;
+    text-align: center;
+    color: var(--taskas-text-dim);
+    font-size: var(--taskas-fs-base);
+}
+
+.task-board-state.error {
+    color: var(--taskas-error);
+}
+
+.task-board-column {
+    --board-accent: var(--taskas-accent);
+    min-width: 0;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    border: 1px solid var(--taskas-border);
+    border-top: 3px solid var(--board-accent);
+    border-radius: var(--taskas-radius-card);
+    background: var(--taskas-card-bg);
+    box-shadow: var(--taskas-shadow-sm);
+    overflow: hidden;
+}
+
+/* Цвет колонки: стандартные смысловые цвета активной темы. */
+.task-board-column.tone-overdue {
+    --board-accent: var(--taskas-error, #C96A4B);
+}
+
+.task-board-column.tone-today {
+    --board-accent: var(--taskas-warning, #E2A45E);
+}
+
+.task-board-column.tone-tomorrow {
+    --board-accent: var(--taskas-info, #7E9CC4);
+}
+
+.task-board-column.tone-later {
+    --board-accent: var(--taskas-success, #6E9C7F);
+}
+
+.task-board-column.tone-none {
+    --board-accent: #6D55C2;
+}
+
+.task-board-col-head {
+    flex: 0 0 auto;
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    padding: 9px 10px 8px 12px;
+}
+
+.task-board-col-dot {
+    width: 7px;
+    height: 7px;
+    flex: 0 0 auto;
+    border-radius: 50%;
+    background: var(--board-accent);
+}
+
+.task-board-col-title {
+    min-width: 0;
+    color: var(--taskas-text);
+    font-size: 13px;
+    font-weight: 700;
+    line-height: 1.3;
+}
+
+.task-board-col-count {
+    margin-left: auto;
+    color: var(--taskas-text-muted);
+    font-size: var(--taskas-fs-xs);
+    font-weight: 600;
+    line-height: 1;
+    font-variant-numeric: tabular-nums;
+}
+
+.task-board-col-add {
+    width: 24px;
+    height: 24px;
+    flex: 0 0 auto;
+    margin-left: 2px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    padding: 0;
+    border: 1px solid transparent;
+    border-radius: 8px;
+    background: transparent;
+    color: var(--taskas-text-dim);
+    cursor: pointer;
+    transition: background-color 0.14s ease, border-color 0.14s ease, color 0.14s ease;
+}
+
+.task-board-col-add:hover {
+    background: var(--taskas-surface-2);
+    border-color: var(--taskas-border);
+    color: var(--taskas-text);
+}
+
+.task-board-col-add:focus-visible {
+    outline: 2px solid var(--taskas-accent);
+    outline-offset: 1px;
+}
+
+.task-board-col-add:disabled {
+    opacity: 0.45;
+    cursor: default;
+}
+
+.task-board-cards {
+    flex: 1 1 auto;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding: 0 10px 10px;
+    overflow-y: auto;
+    overflow-x: hidden;
+    overscroll-behavior: contain;
+}
+
+.task-board-cards > .task-row {
+    flex: 0 0 auto;
+}
+
+.task-board-empty {
+    padding: 4px 2px;
+    color: var(--taskas-text-muted);
+    font-size: var(--taskas-fs-xs);
+    line-height: 1.4;
+}
+
+@media (max-width: 900px) {
+    .task-board-wrap {
+        padding-left: 16px;
+        padding-right: 16px;
+    }
+
+    .task-board {
+        gap: 8px;
+    }
+
+    .task-board-col-head {
+        padding: 8px 8px 7px 10px;
+    }
+
+    .task-board-cards {
+        padding: 0 8px 8px;
+    }
+}

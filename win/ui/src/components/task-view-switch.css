@@ -1,0 +1,70 @@
+/* Список / Доска — компактный сегментированный переключатель рядом с поиском. */
+
+.task-view-switch {
+    flex: 0 0 auto;
+    display: inline-flex;
+    align-items: center;
+    gap: 2px;
+    height: 40px;
+    padding: 3px;
+    border: 1px solid var(--taskas-border);
+    border-radius: var(--taskas-radius);
+    background: var(--taskas-surface-2);
+}
+
+.task-view-btn {
+    height: 32px;
+    padding: 0 11px;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    border: 1px solid transparent;
+    border-radius: calc(var(--taskas-radius) - 4px);
+    background: transparent;
+    color: var(--taskas-text-dim);
+    font-family: var(--taskas-font-ui);
+    font-size: var(--taskas-fs-base);
+    font-weight: 600;
+    white-space: nowrap;
+    cursor: pointer;
+    transition: background-color 0.14s ease, color 0.14s ease, border-color 0.14s ease;
+}
+
+.task-view-btn svg {
+    width: 16px;
+    height: 16px;
+    flex: 0 0 auto;
+}
+
+.task-view-btn:hover {
+    color: var(--taskas-text);
+}
+
+.task-view-btn.active {
+    background: var(--taskas-surface);
+    border-color: var(--taskas-border);
+    color: var(--taskas-text);
+    box-shadow: var(--taskas-shadow-sm);
+}
+
+.task-view-btn:disabled {
+    opacity: 0.55;
+    cursor: default;
+}
+
+.task-view-btn:focus-visible {
+    outline: 2px solid var(--taskas-accent);
+    outline-offset: 1px;
+}
+
+@media (max-width: 760px) {
+    .task-view-switch {
+        height: 38px;
+    }
+
+    .task-view-btn {
+        height: 30px;
+        padding: 0 8px;
+        font-size: 12px;
+    }
+}

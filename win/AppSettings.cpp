@@ -20,6 +20,14 @@ int          g_autoSaveMinutes = 10;
 bool         g_saveOnExit = true;
 bool         g_hideCompleted = false;
 std::wstring g_tasksQuickSearch;
+bool         g_tasksBoardOverdue = true;
+bool         g_tasksBoardToday = true;
+bool         g_tasksBoardTomorrow = true;
+bool         g_tasksBoardLater = true;
+bool         g_tasksBoardNone = true;
+int          g_tasksScalePercent = 100;
+int          g_windowWidth = 1040;
+int          g_windowHeight = 735;
 std::wstring g_pinHash;
 // Тестовый выключатель PIN-диалога (settings.system.pinOn = false).
 bool         g_pinOn = true;
@@ -195,6 +203,19 @@ bool AppSettings_Load() {
     g_hideCompleted = GetBool(L"system.hideCompleted", false);
     g_saveOnExit = GetBool(L"system.saveOnExit", true);
     g_tasksQuickSearch = GetStr(L"tasks.quickSearch", L"");
+    // Локальное представление задач: не синхронизируемые настройки.
+    g_tasksBoardOverdue = GetBool(L"tasks.board.overdue", true);
+    g_tasksBoardToday = GetBool(L"tasks.board.today", true);
+    g_tasksBoardTomorrow = GetBool(L"tasks.board.tomorrow", true);
+    g_tasksBoardLater = GetBool(L"tasks.board.later", true);
+    g_tasksBoardNone = GetBool(L"tasks.board.none", true);
+    {
+        const int scale = GetInt(L"tasks.scale", 100);
+        g_tasksScalePercent = scale < 50 ? 50 : (scale > 150 ? 150 : scale);
+    }
+    // Размер окна. Позиция не хранится: при запуске окно центрируется.
+    g_windowWidth = GetInt(L"window.width", 1040);
+    g_windowHeight = GetInt(L"window.height", 735);
     g_pinHash = GetStr(L"system.pinHash", L"");
     g_pinSalt = GetStr(L"system.pinSalt", L"");
     {
@@ -245,6 +266,16 @@ bool AppSettings_Save() {
     kv.emplace_back(L"system.autoSaveMinutes", IntToW(g_autoSaveMinutes));
     kv.emplace_back(L"system.hideCompleted", BoolToW(g_hideCompleted));
     kv.emplace_back(L"tasks.quickSearch", g_tasksQuickSearch);
+    // Локальные настройки представления задач (в серверной синхронизации
+    // участвует только tasks.quickSearch, см. AppSync.cpp).
+    kv.emplace_back(L"tasks.board.overdue", BoolToW(g_tasksBoardOverdue));
+    kv.emplace_back(L"tasks.board.today", BoolToW(g_tasksBoardToday));
+    kv.emplace_back(L"tasks.board.tomorrow", BoolToW(g_tasksBoardTomorrow));
+    kv.emplace_back(L"tasks.board.later", BoolToW(g_tasksBoardLater));
+    kv.emplace_back(L"tasks.board.none", BoolToW(g_tasksBoardNone));
+    kv.emplace_back(L"tasks.scale", IntToW(g_tasksScalePercent));
+    kv.emplace_back(L"window.width", IntToW(g_windowWidth));
+    kv.emplace_back(L"window.height", IntToW(g_windowHeight));
     // Тестовый выключатель PIN-диалога: "system.pinOn" = false отключает
     // запрос PIN при старте (для автотестов). В UI не отображается.
     kv.emplace_back(L"system.pinOn", BoolToW(g_pinOn));

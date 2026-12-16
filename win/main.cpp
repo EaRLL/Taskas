@@ -51,6 +51,12 @@ static const UINT_PTR kExitNotesTimerId = 0xC11;
 static int g_exitSyncTimerTicks = 0;
 static int g_exitNotesTimerTicks = 0;
 
+// Минимальный и стандартный размеры главного окна.
+static constexpr int kMinWindowWidth = 1000;
+static constexpr int kMinWindowHeight = 735;
+static constexpr int kDefaultWindowWidth = 1040;
+static constexpr int kDefaultWindowHeight = 735;
+
 // ---- Центрирование окна на мониторе ----
 static RECT GetMonitorWorkAreaFromCursor() {
     POINT pt;
@@ -69,6 +75,32 @@ static void CenterWindowOnMonitor(HWND hwnd, int w, int h) {
     int y = area.top + ((area.bottom - area.top) - h) / 2;
     SetWindowPos(hwnd, nullptr, x, y, 0, 0,
         SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+}
+
+// Запоминаем только обычный (нераспахнутый) размер. При закрытии из
+// максимизированного состояния вернётся последний нормальный размер.
+static void RememberNormalWindowSize(HWND hwnd) {
+    if (!hwnd || IsIconic(hwnd) || IsZoomed(hwnd)) return;
+    RECT rc;
+    if (!GetWindowRect(hwnd, &rc)) return;
+    const int w = rc.right - rc.left;
+    const int h = rc.bottom - rc.top;
+    if (w >= kMinWindowWidth && h >= kMinWindowHeight) {
+        g_windowWidth = w;
+        g_windowHeight = h;
+    }
+}
+
+// Сохранённый размер мог остаться от монитора с другой рабочей областью.
+// Позиция при этом всё равно не запоминается — окно центрируется заново.
+static void ClampRestoredWindowSize(int& w, int& h) {
+    RECT area = GetMonitorWorkAreaFromCursor();
+    const int maxW = area.right - area.left;
+    const int maxH = area.bottom - area.top;
+    if (w < kMinWindowWidth) w = kMinWindowWidth;
+    if (h < kMinWindowHeight) h = kMinWindowHeight;
+    if (maxW >= kMinWindowWidth && w > maxW) w = maxW;
+    if (maxH >= kMinWindowHeight && h > maxH) h = maxH;
 }
 
 void App_BroadcastThemeChanged() {
@@ -284,6 +316,7 @@ LRESULT CALLBACK MainWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) 
         if (w < 0) w = 0;
         if (h < 0) h = 0;
         UiHost::SetBounds(RESIZE_BORDER, RESIZE_BORDER, w, h);
+        if (wParam == SIZE_RESTORED) RememberNormalWindowSize(hwnd);
         Ipc::NotifyWindowState();
         InvalidateRect(hwnd, nullptr, FALSE);
         return 0;
@@ -300,8 +333,8 @@ LRESULT CALLBACK MainWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) 
     }
     case WM_GETMINMAXINFO: {
         MINMAXINFO* mmi = (MINMAXINFO*)lParam;
-        mmi->ptMinTrackSize.x = 1000;
-        mmi->ptMinTrackSize.y = 735;
+        mmi->ptMinTrackSize.x = kMinWindowWidth;
+        mmi->ptMinTrackSize.y = kMinWindowHeight;
 
         // Окно создано как WS_POPUP: без этого maximize растягивает его
         // на весь монитор и закрывает панель задач. Ограничиваем максимум
@@ -314,6 +347,13 @@ LRESULT CALLBACK MainWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) 
             mmi->ptMaxSize.x = mi.rcWork.right - mi.rcWork.left;
             mmi->ptMaxSize.y = mi.rcWork.bottom - mi.rcWork.top;
         }
+        return 0;
+    }
+    case WM_EXITSIZEMOVE: {
+        // Размер сохраняем сразу по окончании перетаскивания/ресайза,
+        // не дожидаясь закрытия приложения.
+        RememberNormalWindowSize(hwnd);
+        AppSettings_Save();
         return 0;
     }
     case WM_ERASEBKGND: {
@@ -387,6 +427,7 @@ LRESULT CALLBACK MainWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) 
         UiHost::Destroy();
 
         // Настройки — в SQLite (если БД так и не открылась, Save вернёт false).
+        RememberNormalWindowSize(hwnd);
         AppSettings_Save();
 
         // Финальный сброс локального состояния в SQLite.
@@ -539,8 +580,13 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, PWSTR, int nCmdShow) {
 
     const DWORD kStyle = WS_POPUP | WS_THICKFRAME | WS_MINIMIZEBOX |
         WS_MAXIMIZEBOX | WS_CLIPCHILDREN;
+    int windowW = g_windowWidth > 0 ? g_windowWidth : kDefaultWindowWidth;
+    int windowH = g_windowHeight > 0 ? g_windowHeight : kDefaultWindowHeight;
+    ClampRestoredWindowSize(windowW, windowH);
+    g_windowWidth = windowW;
+    g_windowHeight = windowH;
     HWND hwnd = CreateWindowEx(0, L"AppMainClass", L"Taskas", kStyle,
-        CW_USEDEFAULT, CW_USEDEFAULT, 1040, 735, nullptr, nullptr, hInst, nullptr);
+        CW_USEDEFAULT, CW_USEDEFAULT, windowW, windowH, nullptr, nullptr, hInst, nullptr);
 
     BOOL dark = (GetRValue(Theme::Bg) < 0x80);
     DwmSetWindowAttribute(hwnd, 20, &dark, sizeof(dark));

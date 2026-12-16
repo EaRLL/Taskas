@@ -1,0 +1,154 @@
+/* Левое меню
+   Цвета, шрифты, радиусы и тени берутся из активной темы Taskas. */
+
+.side-rail {
+    flex: 0 0 84px;
+    width: 84px;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    padding: 18px 0 16px;
+    background: var(--taskas-panel);
+    border-right: 1px solid var(--taskas-border);
+    overflow-y: auto;
+    overflow-x: hidden;
+    user-select: none;
+}
+
+.rail-date {
+    flex: 0 0 auto;
+    width: 60px;
+    height: 74px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    margin-bottom: 22px;
+    border: 1px solid var(--taskas-border);
+    border-radius: 14px;
+    background: var(--taskas-surface);
+    box-shadow: var(--taskas-shadow-sm);
+    overflow: hidden;
+}
+
+.rail-date-month {
+    width: 100%;
+    height: 22px;
+    flex: 0 0 auto;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    background: var(--taskas-accent);
+    color: var(--taskas-on-accent);
+    font-family: var(--taskas-font-ui);
+    font-size: 10px;
+    font-weight: 700;
+    line-height: 1;
+    letter-spacing: 0.08em;
+}
+
+.rail-date-day {
+    margin-top: 5px;
+    color: var(--taskas-text);
+    font-family: var(--taskas-font-display);
+    font-size: 26px;
+    font-weight: 700;
+    line-height: 1;
+    letter-spacing: -0.035em;
+}
+
+.rail-date-dow {
+    margin-top: 4px;
+    color: var(--taskas-text-dim);
+    font-size: 10px;
+    font-weight: 600;
+    line-height: 1;
+    letter-spacing: 0.06em;
+}
+
+.rail-nav {
+    width: 100%;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 6px;
+    padding: 0 8px;
+}
+
+.rail-tab {
+    width: 100%;
+    max-width: 68px;
+    min-height: 58px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 5px;
+    padding: 7px 2px 6px;
+    border: 1px solid transparent;
+    border-radius: 12px;
+    background: transparent;
+    color: var(--taskas-text-dim);
+    font-family: var(--taskas-font-ui);
+    font-size: 11px;
+    font-weight: 600;
+    line-height: 1.15;
+    text-align: center;
+    cursor: pointer;
+    transition: background-color 0.16s ease, color 0.16s ease, border-color 0.16s ease;
+}
+
+.rail-tab svg {
+    width: 22px;
+    height: 22px;
+    flex: 0 0 auto;
+}
+
+.rail-tab-label {
+    display: block;
+    max-width: 100%;
+    overflow-wrap: anywhere;
+}
+
+.rail-tab:hover {
+    background: var(--taskas-surface-2);
+    color: var(--taskas-text);
+}
+
+.rail-tab.active {
+    background: var(--taskas-tab-active-bg);
+    border-color: var(--taskas-border);
+    color: var(--taskas-tab-active-text);
+}
+
+.rail-tab:focus-visible {
+    outline: 2px solid var(--taskas-accent);
+    outline-offset: 2px;
+}
+
+@media (max-width: 760px) {
+    .side-rail {
+        flex-basis: 70px;
+        width: 70px;
+        padding-top: 14px;
+    }
+
+    .rail-date {
+        width: 52px;
+        height: 66px;
+    }
+
+    .rail-date-day {
+        font-size: 23px;
+    }
+
+    .rail-nav {
+        padding: 0 5px;
+        gap: 4px;
+    }
+
+    .rail-tab {
+        font-size: 10px;
+        min-height: 54px;
+    }
+}

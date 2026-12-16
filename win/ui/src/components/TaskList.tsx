@@ -7,13 +7,14 @@ import './task-row.css';
 
 interface Props {
     onEditTask?: (id: string) => void;
+    onRescheduleTask?: (id: string) => void;
     onSelectTag?: (tag: string) => void;
     disabled?: boolean;
     activeFilter: TaskFilterType;
     onFilterChange: (filter: TaskFilterType) => void;
 }
 
-const TaskList: React.FC<Props>=({onEditTask,onSelectTag,disabled,activeFilter,onFilterChange}) => {
+const TaskList: React.FC<Props>=({onEditTask,onRescheduleTask,onSelectTag,disabled,activeFilter,onFilterChange}) => {
     const {tasks,loading,error,searchQuery,hideCompleted,toggleTask,updateTaskText,refresh}=useTasks();
     const parentRef=useRef<HTMLDivElement|null>(null);
     const [expandedCompleted,setExpandedCompleted]=useState(false);
@@ -111,6 +112,7 @@ showChips={false}
                             task={t}
                             onToggle={toggleTask}
                             onEdit={onEditTask}
+                            onReschedule={onRescheduleTask}
                             onSelectTag={onSelectTag}
                             onUpdateText={updateTaskText}
                             disabled={disabled}

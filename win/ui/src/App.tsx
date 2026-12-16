@@ -21,6 +21,7 @@ import TaskBoard from './components/TaskBoard';
 import TaskViewSwitch,{type TaskView} from './components/TaskViewSwitch';
 import AddEditTaskDialog from './components/dialogs/AddEditTaskDialog';
 import SettingsDialog from './components/dialogs/SettingsDialog';
+import TaskDateDialog from './components/dialogs/TaskDateDialog';
 import {Task,isSETTINGS,isWINDOW_STATE,isMARKDOWN_EXTRAS,MarkdownAsset} from './ipc/types';
 import {YMD} from './lib/calendar';
 import {
@@ -200,12 +201,13 @@ const AppInner: React.FC=() => {
     const [tab,setTab]=useState<Tab>('tasks');
     const [taskView,setTaskView]=useState<TaskView>('list');
     const [taskFilter,setTaskFilter]=useState<TaskFilterType>('all');
-    const {tasks,setSearchQuery}=useTasks();
+    const {tasks,setSearchQuery,saveTask}=useTasks();
 
     const [showAdd,setShowAdd]=useState(false);
     const [addDate,setAddDate]=useState<YMD|null>(null);
     const [showSettings,setShowSettings]=useState(false);
     const [editingTaskId,setEditingTaskId]=useState<string|null>(null);
+    const [rescheduleTaskId,setRescheduleTaskId]=useState<string|null>(null);
     const [appVersion,setAppVersion]=useState('');
     const [maximized,setMaximized]=useState(false);
     const [headerChecked,setHeaderChecked]=useState(false);
@@ -282,12 +284,18 @@ const AppInner: React.FC=() => {
         if(uiLockedRef.current) return;
         setEditingTaskId(id);
     },[]);
+    const handleRescheduleTask=useCallback((id: string) => {
+        if(uiLockedRef.current) return;
+        setRescheduleTaskId(id);
+    },[]);
     const handleSelectTagInList=useCallback((tag: string) => {
         setSearchQuery(tag);
     },[setSearchQuery]);
 
     const editingTask: Task|null=
         editingTaskId? tasks.find((t) => t.id===editingTaskId)??null:null;
+    const reschedulingTask: Task|null=
+        rescheduleTaskId? tasks.find((t) => t.id===rescheduleTaskId)??null:null;
 
     const boardAvailable=hasBoardColumns(boardColumns);
     const effectiveTaskView: TaskView=boardAvailable? taskView:'list';
@@ -352,6 +360,9 @@ const AppInner: React.FC=() => {
                 </div>
 
                 <div className="top-actions">
+                    {tab==='tasks'&&boardAvailable&&(
+                        <TaskViewSwitch view={effectiveTaskView} onChange={setTaskView} />
+                    )}
                     <button
                         className={`top-tab top-tab-settings${isSyncing? ' syncing':''}`}
                         onClick={() => sendMessage('MANUAL_SYNC')}
@@ -434,9 +445,6 @@ const AppInner: React.FC=() => {
                                     disabled={uiLocked}
                                 />
                                 <TaskFilterChips activeFilter={taskFilter} onFilterChange={setTaskFilter} />
-                                {boardAvailable&&(
-                                    <TaskViewSwitch view={effectiveTaskView} onChange={setTaskView} />
-                                )}
                             </div>
                             <TaskQuickSearchChips />
                             <div
@@ -446,6 +454,7 @@ const AppInner: React.FC=() => {
                                 {effectiveTaskView==='list'? (
                                     <TaskList
                                         onEditTask={handleEditTask}
+                                        onRescheduleTask={handleRescheduleTask}
                                         onSelectTag={handleSelectTagInList}
                                         disabled={uiLocked}
                                         activeFilter={taskFilter}
@@ -455,6 +464,7 @@ const AppInner: React.FC=() => {
                                     <TaskBoard
                                         activeFilter={taskFilter}
                                         onEditTask={handleEditTask}
+                                        onRescheduleTask={handleRescheduleTask}
                                         onSelectTag={handleSelectTagInList}
                                         onAddTask={(date) => { setAddDate(date); setShowAdd(true); }}
                                         disabled={uiLocked}
@@ -469,6 +479,7 @@ const AppInner: React.FC=() => {
                         <CalendarPanel
                             disabled={uiLocked}
                             onAddTask={(d) => { setAddDate(d); setShowAdd(true); }}
+                            onRescheduleTask={handleRescheduleTask}
                         />
                     )}
                     {tab==='tags'&&<TagCloud onSelectTag={handleSelectTag} />}
@@ -489,6 +500,30 @@ const AppInner: React.FC=() => {
                 <AddEditTaskDialog
                     initial={editingTask}
                     onClose={() => setEditingTaskId(null)}
+                />
+            )}
+            {reschedulingTask&&(
+                <TaskDateDialog
+                    mode="move"
+                    taskTitle={reschedulingTask.text}
+                    initialDate={reschedulingTask.hasDue
+                        ? {
+                            year: reschedulingTask.due_year??0,
+                            month: reschedulingTask.due_month??0,
+                            day: reschedulingTask.due_day??0,
+                        }
+                        : null}
+                    onClose={() => setRescheduleTaskId(null)}
+                    onConfirm={(date) => {
+                        saveTask({
+                            ...reschedulingTask,
+                            hasDue: true,
+                            due_year: date.year,
+                            due_month: date.month,
+                            due_day: date.day,
+                        });
+                        setRescheduleTaskId(null);
+                    }}
                 />
             )}
             {showSettings&&(

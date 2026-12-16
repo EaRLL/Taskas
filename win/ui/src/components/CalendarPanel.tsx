@@ -26,7 +26,8 @@ function pluralTasks(n: number): string {
 const CalendarPanel: React.FC<{
     disabled?: boolean;
     onAddTask?: (date: YMD) => void;
-}>=({disabled,onAddTask}) => {
+    onRescheduleTask?: (id: string) => void;
+}>=({disabled,onAddTask,onRescheduleTask}) => {
     const [mode,setMode]=useState<Mode>('month');
     const [date,setDate]=useState<YMD>(() => todayYMD());
     const {tasks}=useTasks();
@@ -174,6 +175,7 @@ const CalendarPanel: React.FC<{
                                     onDateChange={setDate}
                                     disabled={disabled}
                                     showMiniCalendar={false}
+                                    onRescheduleTask={onRescheduleTask}
                                 />
                             </div>
                         </aside>
@@ -215,6 +217,7 @@ const CalendarPanel: React.FC<{
                                     onDateChange={setDate}
                                     disabled={disabled}
                                     showMiniCalendar={false}
+                                    onRescheduleTask={onRescheduleTask}
                                 />
                             </div>
                         </section>

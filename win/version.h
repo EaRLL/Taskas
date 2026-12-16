@@ -4,8 +4,8 @@
 // (see the BumpVersion target in the .vcxproj).
 #pragma once
 
-#define APP_VERSION_MAJOR 4
-#define APP_VERSION_BUILD 971
+#define APP_VERSION_MAJOR 5
+#define APP_VERSION_BUILD 1014
 
 #define APP_VERSION_WSTR_HELPER(x) L##x
 #define APP_VERSION_WSTR(x) APP_VERSION_WSTR_HELPER(x)
@@ -16,4 +16,4 @@
 
 // Plain string for VERSIONINFO in version_res.h. rc.exe не склеивает
 // соседние литералы, поэтому это значение ведёт BumpVersion вместе с BUILD.
-#define APP_VERSION_STRING_RAW "4.971"
+#define APP_VERSION_STRING_RAW "5.1014"

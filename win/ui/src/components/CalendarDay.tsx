@@ -12,11 +12,13 @@ interface Props {
     onDateChange: (d: YMD) => void;
     /** Синхронизация: правка и открытие задач запрещены. */
     disabled?: boolean;
+    /** Открыть окно переноса срока по клику на дату в строке. */
+    onRescheduleTask?: (id: string) => void;
     /** В двухпанельном календаре мини-календарь не нужен. */
     showMiniCalendar?: boolean;
 }
 
-const CalendarDay: React.FC<Props>=({date,onDateChange,disabled,showMiniCalendar}) => {
+const CalendarDay: React.FC<Props>=({date,onDateChange,disabled,showMiniCalendar,onRescheduleTask}) => {
     const {tasks,toggleTask,updateTaskText}=useTasks();
 
     const onEdit=(id: string) => {
@@ -48,6 +50,7 @@ const CalendarDay: React.FC<Props>=({date,onDateChange,disabled,showMiniCalendar
                             task={t}
                             onToggle={toggleTask}
                             onEdit={onEdit}
+                            onReschedule={onRescheduleTask}
                             onUpdateText={updateTaskText}
                             disabled={disabled}
         />

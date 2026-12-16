@@ -1,4 +1,4 @@
-/* Список / Доска — компактный сегментированный переключатель рядом с поиском. */
+/* Список / Доска — компактный сегментированный переключатель в шапке. */
 
 .task-view-switch {
     flex: 0 0 auto;
@@ -10,6 +10,11 @@
     border: 1px solid var(--taskas-border);
     border-radius: var(--taskas-radius);
     background: var(--taskas-surface-2);
+}
+
+/* В шапке — слева от кнопки синхронизации. */
+.top-actions .task-view-switch {
+    margin-right: 8px;
 }
 
 .task-view-btn {

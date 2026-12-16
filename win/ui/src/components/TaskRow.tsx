@@ -101,11 +101,13 @@ interface Props {
     onSelectTag?: (tag: string) => void;
     // Правка текста (инлайн-чекбоксы) с оптимистичным обновлением.
     onUpdateText: (id: string,text: string) => void;
+    /** Открыть окно переноса срока (клик по чипсу/пометке даты). */
+    onReschedule?: (id: string) => void;
     disabled?: boolean;
     dueMode?: 'badge'|'none'|'footer';
 }
 
-const TaskRow: React.FC<Props>=({task,onToggle,onEdit,onSelectTag,onUpdateText,disabled,dueMode='badge'}) => {
+const TaskRow: React.FC<Props>=({task,onToggle,onEdit,onSelectTag,onUpdateText,onReschedule,disabled,dueMode='badge'}) => {
     const isDone=task.state===2;
     const isRed=task.state===0;
     // Подписка на версию словаря: React.memo не блокирует обновление от
@@ -146,6 +148,18 @@ const TaskRow: React.FC<Props>=({task,onToggle,onEdit,onSelectTag,onUpdateText,d
         onUpdateText(task.id,newText);
     };
 
+    const handleDueClick=(e: React.MouseEvent<HTMLButtonElement>) => {
+        e.stopPropagation();
+        if(disabled) return;
+        onReschedule?.(task.id);
+    };
+    const handleDueDoubleClick=(e: React.MouseEvent) => {
+        // Двойной клик по чипсу даты не должен открывать редактирование строки.
+        e.stopPropagation();
+    };
+    const dueButtonDisabled=disabled||!onReschedule;
+    const dueButtonTitle=onReschedule? t('lng_change_due_date'):undefined;
+
     // Клавиатурный доступ к «кнопкам»-div (Space/Enter).
     const keyActivate=(fn: () => void) => (e: React.KeyboardEvent) => {
         if(e.key===' '||e.key==='Enter') {
@@ -156,7 +170,7 @@ const TaskRow: React.FC<Props>=({task,onToggle,onEdit,onSelectTag,onUpdateText,d
     };
 
     return (
-        <div className={cls.join(' ')} onDoubleClick={handleDoubleClick}>
+        <div className={cls.join(' ')} data-task-id={task.id} onDoubleClick={handleDoubleClick}>
             <div className="task-left">
                 <div className="task-checkbox"
                     role="checkbox"
@@ -230,17 +244,33 @@ const TaskRow: React.FC<Props>=({task,onToggle,onEdit,onSelectTag,onUpdateText,d
                     </div>
                 )}
                 {dueMode==='footer'&&due&&(
-                    <div className={`task-row-footer-due${due.isRed? ' overdue':''}`}>
+                    <button
+                        type="button"
+                        className={`task-row-footer-due${due.isRed? ' overdue':''}`}
+                        onClick={handleDueClick}
+                        onDoubleClick={handleDueDoubleClick}
+                        disabled={dueButtonDisabled}
+                        title={dueButtonTitle}
+                        aria-haspopup={onReschedule? 'dialog':undefined}
+                    >
                         {due.isRed? <ClockIcon />:<CalendarIcon />}
                         <span>{due.text}</span>
-                    </div>
+                    </button>
                 )}
             </div>
 
             {due&&dueMode==='badge'&&(
-                <div className={`task-due${due.isRed? ' red':''}`}>
+                <button
+                    type="button"
+                    className={`task-due${due.isRed? ' red':''}`}
+                    onClick={handleDueClick}
+                    onDoubleClick={handleDueDoubleClick}
+                    disabled={dueButtonDisabled}
+                    title={dueButtonTitle}
+                    aria-haspopup={onReschedule? 'dialog':undefined}
+                >
                     {due.text}
-                </div>
+                </button>
             )}
         </div>
     );

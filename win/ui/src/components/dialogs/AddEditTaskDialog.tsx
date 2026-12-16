@@ -1,10 +1,11 @@
 import React,{useEffect,useMemo,useRef,useState} from 'react';
 import Modal from './Modal';
+import TaskDateDialog from './TaskDateDialog';
 import {Task,TaskPriority,TagCountPayload,isTAGS_FOR_DIALOG} from '../../ipc/types';
 import {sendMessage,onMessage} from '../../ipc';
 import {useTasks} from '../../store/tasks';
 import {makeTaskId} from '../../lib/makeTaskId';
-import {daysInMonth} from '../../lib/calendar';
+import {daysInMonth,todayYMD} from '../../lib/calendar';
 import {t} from '../../i18n';
 import './dialogs.css';
 
@@ -139,25 +140,14 @@ const AddEditTaskDialog: React.FC<Props>=({initial,initialDueDate,onClose}) => {
     const [labels,setLabels]=useState(initial?.extra1??'');
     const [tags,setTags]=useState<TagCountPayload>({hashtags: [],labels: []});
     const [error,setError]=useState<string|null>(null);
+    const [showDatePicker,setShowDatePicker]=useState(false);
 
     const textareaRef=useRef<HTMLTextAreaElement|null>(null);
     const labelsInputRef=useRef<HTMLInputElement|null>(null);
-    const dateInputRef=useRef<HTMLInputElement|null>(null);
 
     const openDatePicker=() => {
-        const input=dateInputRef.current;
-        if(!input||!hasDue) return;
-        const withPicker=input as HTMLInputElement & {showPicker?: () => void};
-        if(typeof withPicker.showPicker==='function') {
-            try {
-                withPicker.showPicker();
-                return;
-            } catch {
-                // WebView2 может запретить showPicker — ниже fallback.
-            }
-        }
-        input.focus();
-        input.click();
+        if(!hasDue) return;
+        setShowDatePicker(true);
     };
 
     useEffect(() => {
@@ -275,7 +265,13 @@ const AddEditTaskDialog: React.FC<Props>=({initial,initialDueDate,onClose}) => {
         onClose();
     };
 
+    const parsedDueDate=parseInputDate(dueDate);
+    const pickerInitialDate=parsedDueDate
+        ? {year: parsedDueDate.y,month: parsedDueDate.m,day: parsedDueDate.d}
+        : todayYMD();
+
     return (
+        <>
         <Modal
             title={isEdit? t('lng_edit_task'): t('lng_new_task')}
     onClose={onClose}
@@ -373,13 +369,20 @@ onClick={() => setPriority(opt.value)}
     </label>
     <div className="task-date-wrap">
         <input
-ref={dateInputRef}
 className="modal-input task-date-input"
 type="date"
 aria-label={t('lng_task_due_date')}
 value={dueDate}
 onChange={(e) => setDueDate(e.target.value)}
 disabled={!hasDue}
+                        readOnly
+                        onClick={openDatePicker}
+                        onKeyDown={(e) => {
+                            if(e.key==='Enter'||e.key===' ') {
+                                e.preventDefault();
+                                openDatePicker();
+                            }
+                        }}
                 />
         <button
             type="button"
@@ -432,7 +435,22 @@ placeholder={t('lng_example_label1_label2')}
 </div>
     </div>
             )}
-</Modal>
+        </Modal>
+        {showDatePicker&&(
+            <TaskDateDialog
+                mode="pick"
+                taskTitle={text}
+                initialDate={pickerInitialDate}
+                onClose={() => setShowDatePicker(false)}
+                onConfirm={(date) => {
+                    setDueDate(toInputDate(date.year,date.month,date.day));
+                    setHasDue(true);
+                    setError(null);
+                    setShowDatePicker(false);
+                }}
+            />
+        )}
+        </>
     );
 };
 

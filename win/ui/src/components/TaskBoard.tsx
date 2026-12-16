@@ -27,13 +27,14 @@ function nextDay(y: YMD): YMD {
 interface Props {
     activeFilter: TaskFilterType;
     onEditTask?: (id: string) => void;
+    onRescheduleTask?: (id: string) => void;
     onSelectTag?: (tag: string) => void;
     onAddTask?: (date: YMD|null) => void;
     boardColumns: BoardColumns;
     disabled?: boolean;
 }
 
-const TaskBoard: React.FC<Props>=({activeFilter,onEditTask,onSelectTag,onAddTask,boardColumns,disabled}) => {
+const TaskBoard: React.FC<Props>=({activeFilter,onEditTask,onRescheduleTask,onSelectTag,onAddTask,boardColumns,disabled}) => {
     const {tasks,loading,error,searchQuery,toggleTask,updateTaskText,refresh}=useTasks();
     useLanguageVersion();
     const [,setDayTick]=useState(0);
@@ -180,6 +181,7 @@ const TaskBoard: React.FC<Props>=({activeFilter,onEditTask,onSelectTag,onAddTask
                                         task={task}
                                         onToggle={toggleTask}
                                         onEdit={onEditTask}
+                                        onReschedule={onRescheduleTask}
                                         onSelectTag={onSelectTag}
                                         onUpdateText={updateTaskText}
                                         disabled={disabled}

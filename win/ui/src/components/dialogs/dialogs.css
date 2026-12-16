@@ -390,6 +390,10 @@
     padding: 3px 30px 3px 8px;
 }
 
+.task-date-input:not(:disabled) {
+    cursor: pointer;
+}
+
 .task-date-input::-webkit-calendar-picker-indicator {
     display: none;
     opacity: 0;

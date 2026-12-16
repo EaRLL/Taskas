@@ -123,6 +123,47 @@ export function formatDayMonthYear(y: number,m: number,d: number): string {
     }).format(dateFor(y,m,d));
 }
 
+/** Короткая дата без года: ru «18 дек», en «Dec 18». */
+export function formatDayShortMonth(y: number,m: number,d: number): string {
+    return new Intl.DateTimeFormat(currentLocale(),{
+        day: 'numeric',month: 'short',
+    }).format(dateFor(y,m,d)).replace(/\.$/,'');
+}
+
+/** Прибавить дни к дате (локальный календарь, без времени). */
+export function addDaysYMD(date: YMD,days: number): YMD {
+    const d=new Date(date.year,date.month-1,date.day+days);
+    return {year: d.getFullYear(),month: d.getMonth()+1,day: d.getDate()};
+}
+
+/** Сравнение дат: <0, 0 или >0. */
+export function compareYMD(a: YMD,b: YMD): number {
+    return (a.year-b.year)||(a.month-b.month)||(a.day-b.day);
+}
+
+export function sameYMD(a: YMD,b: YMD): boolean {
+    return compareYMD(a,b)===0;
+}
+
+/**
+ * Ячейки месячной сетки с понедельника по воскресенье. Включает соседние
+ * дни в начале/конце месяца, чтобы недели были полными (как в календаре).
+ */
+export function monthCalendarCells(year: number,month: number): {date: YMD; outside: boolean}[] {
+    const firstDow=dayOfWeek(1,month,year);
+    const total=Math.ceil((firstDow+daysInMonth(month,year))/7)*7;
+    const cells: {date: YMD; outside: boolean}[]=[];
+    for(let i=0;i<total;i++) {
+        const d=new Date(year,month-1,1-firstDow+i);
+        const date: YMD={year: d.getFullYear(),month: d.getMonth()+1,day: d.getDate()};
+        cells.push({
+            date,
+            outside: date.year!==year||date.month!==month,
+        });
+    }
+    return cells;
+}
+
 /** Дата повестки без года: «понедельник, 6 декабря» / «Monday, December 6». */
 export function formatDayMonthWeekday(y: number,m: number,d: number): string {
     if(isDebugLanguage()) return t('lng_format_date_long_weekday');

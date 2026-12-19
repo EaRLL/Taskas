@@ -22,7 +22,7 @@
 
 // Строка outbox: что именно изменено локально и в каком поколении.
 struct SqlOutboxRow {
-    std::wstring       entity;      // "task" | "note" | "folder"
+    std::wstring       entity;      // "task" | "note" | "folder" | "canvas" | "setting"
     std::wstring       id;
     unsigned long long generation = 0;
     std::wstring       operation;   // "upsert" | "delete"
@@ -79,6 +79,15 @@ namespace SqlStore {
         const std::vector<Tombstone>& deletedNotes,
         const std::vector<Tombstone>& deletedFolders,
         const std::wstring& lastModified);
+
+    // =============================================================
+    // Холсты: документ целиком в data (JSON), надгробия — deleted=1
+    // =============================================================
+    bool LoadCanvasesIntoMemory();
+    bool LoadCanvases(std::vector<Canvas>& outCanvases,
+        std::vector<Tombstone>& outDeletedCanvases);
+    bool SaveCanvases(const std::vector<Canvas>& canvases,
+        const std::vector<Tombstone>& deletedCanvases);
 
     // =============================================================
     // Файлы «Обмена»: только метаданные, содержимое — не в БД

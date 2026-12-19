@@ -37,6 +37,14 @@ export interface NoteFolder {
     color: string;
     modified: string;
 }
+
+/** Холст: документ целиком, data — JSON CanvasDoc. */
+export interface Canvas {
+    id: string;
+    title: string;
+    data: string;
+    modified: string;
+}
 export interface NoteSaveResultPayload {
     ok: boolean;
     id: string;
@@ -242,6 +250,10 @@ export interface NotesListPayload {
     error?: string;
 }
 
+export interface CanvasListPayload {
+    canvases: Canvas[];
+}
+
 // guards
 export function isTASKS(msg: unknown): msg is {type: 'TASKS'; payload: {tasks: Task[]}} {
     return typeof msg==='object'&&msg!==null&&
@@ -307,6 +319,19 @@ export function isNOTES_UPDATED(msg: unknown): msg is {type: 'NOTES_UPDATED'; pa
         (msg as {type?: string}).type==='NOTES_UPDATED'&&
         Array.isArray(((msg as {payload?: {notes?: unknown}}).payload?.notes)??null);
 }
+
+export function isCANVASES(msg: unknown): msg is {type: 'CANVASES'; payload: CanvasListPayload} {
+    return typeof msg==='object'&&msg!==null&&
+        (msg as {type?: string}).type==='CANVASES'&&
+        Array.isArray(((msg as {payload?: {canvases?: unknown}}).payload?.canvases)??null);
+}
+
+export function isCANVASES_UPDATED(msg: unknown): msg is {type: 'CANVASES_UPDATED'; payload: CanvasListPayload} {
+    return typeof msg==='object'&&msg!==null&&
+        (msg as {type?: string}).type==='CANVASES_UPDATED'&&
+        Array.isArray(((msg as {payload?: {canvases?: unknown}}).payload?.canvases)??null);
+}
+
 export function isNOTE_TEXT(msg: unknown): msg is {type: 'NOTE_TEXT'; payload: NoteTextPayload} {
     return typeof msg==='object'&&msg!==null&&
         (msg as {type?: string}).type==='NOTE_TEXT'&&

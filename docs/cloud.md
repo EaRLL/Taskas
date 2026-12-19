@@ -157,6 +157,7 @@ PHP-точка входа.
 | `notes` | `user_id`, `id`, `title`, `folder_id`, `updated_at`, `deleted`, `rev` | метаданные заметок |
 | `note_folders` | `user_id`, `id`, `parent_id`, `name`, `color`, `updated_at`, `deleted`, `rev` | папки заметок с вложенностью |
 | `note_texts` | `user_id`, `note_id`, `content`, `updated_at`, `rev` | Markdown-текст заметки отдельной строкой |
+| `canvases` | `user_id`, `id`, `title`, `data`, `updated_at`, `deleted`, `rev` | холсты «Чертёж»: JSON-документ целиком, LWW-синхронизация как у задач |
 | `user_settings` | `user_id`, `id`, `value`, `updated_at`, `rev` | небольшие пользовательские настройки; сейчас `quick_search` из Windows-клиента; участвует в rev-синхронизации |
 | `files` | `user_id`, `id`, `name`, `mime`, `size`, `sha256`, `short_code`, `created_at`, `updated_at`, `deleted`, `rev` | метаданные файлов; содержимое — на диске |
 
@@ -224,6 +225,7 @@ API", charset="UTF-8"` ([cloud/lib/auth.php](../cloud/lib/auth.php)).
     "note_folders": [],
     "notes": [],
     "note_texts": [],
+    "canvases": [],
     "files": [],
     "settings": []
   }
@@ -233,11 +235,11 @@ API", charset="UTF-8"` ([cloud/lib/auth.php](../cloud/lib/auth.php)).
 {
   "rev": 57,
   "up_to_date": false,
-  "changes": { "tasks": [], "note_folders": [], "notes": [], "note_texts": [], "files": [], "settings": [] },
+  "changes": { "tasks": [], "note_folders": [], "notes": [], "note_texts": [], "canvases": [], "files": [], "settings": [] },
   "conflicts": [],
   "has_more": false,
   "reset_required": false,
-  "applied": { "tasks": 0, "note_folders": 0, "notes": 0, "note_texts": 0, "files": 0, "settings": 0 },
+  "applied": { "tasks": 0, "note_folders": 0, "notes": 0, "note_texts": 0, "canvases": 0, "files": 0, "settings": 0 },
   "server_time": "2026-12-09T09:00:00.000Z"
 }
 ```
@@ -248,6 +250,12 @@ Push-элемент `{"id":"quick_search","value":"..."}` применяется
 last-write-wins, значение ограничено 16 КиБ; сервер сам проставляет
 `updated_at` и ревизию. Pull отдаёт строки `user_settings` в общем окне
 ревизий. Старые клиенты, не знающие секцию, её игнорируют.
+
+**Холсты.** Секция `canvases` передаёт холсты «Чертёж» Windows-клиента
+целиком: `id`, `title`, `data` (JSON-документ сетки и элементов),
+`updated_at`, `deleted`. Конфликты разрешаются по `updated_at`
+(last-write-wins), удаление — надгробием `deleted=1`. Сервер не разбирает
+внутренний JSON элементов — это контракт клиентов.
 
 **Модель ревизий.**
 
@@ -291,6 +299,7 @@ last-write-wins, значение ограничено 16 КиБ; сервер �
 | заголовок заметки | 255 символов |
 | содержимое заметки | 1 МиБ |
 | `extra1`–`extra5` | 255 символов |
+| JSON одного холста | 4 МиБ |
 | имя файла | 255 символов |
 | ревизий за один pull | 500 |
 

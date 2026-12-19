@@ -220,6 +220,7 @@ std::mutex      g_mutex;
 std::map<std::wstring, uint64_t> g_taskDirty;
 std::map<std::wstring, uint64_t> g_noteDirty;
 std::map<std::wstring, uint64_t> g_folderDirty;
+std::map<std::wstring, uint64_t> g_canvasDirty;
 // quick_search: одна локальная настройка (outbox: setting/quick_search).
 bool            g_settingsDirty = false;
 uint64_t        g_settingsGen = 0;
@@ -243,6 +244,8 @@ struct Accumulator {
     std::map<std::wstring, Tombstone> delNotes;
     std::map<std::wstring, NoteFolder> folders;   // папки заметок
     std::map<std::wstring, Tombstone> delFolders;
+    std::map<std::wstring, Canvas>    canvases;   // холсты («Чертёж»)
+    std::map<std::wstring, Tombstone> delCanvases;
     // quick_search (одна настройка, id="quick_search").
     bool                               hasQuickSearch = false;
     std::wstring                       quickSearch;
@@ -298,6 +301,13 @@ void ParseNoteFolderJson(const json& item, NoteFolder& f,
     const std::wstring upd = JsonStrAny(item, "updated_at", "updatedAt");
     if (!upd.empty()) ServerTimeToClient(upd, clientTs);
     f.modified = clientTs;
+}
+
+void ParseCanvasJson(const json& item, Canvas& c) {
+    c = Canvas{};
+    c.id = JsonStr(item, "id");
+    c.title = JsonStr(item, "title");
+    c.data = JsonStr(item, "data");
 }
 
 void ParseNoteTextJson(const json& item, std::wstring& noteId,
@@ -376,6 +386,24 @@ void AccumulateNoteFolderItem(const json& item, Accumulator& acc) {
     acc.folders[f.id] = std::move(f);
 }
 
+void AccumulateCanvasItem(const json& item, Accumulator& acc) {
+    Canvas c;
+    ParseCanvasJson(item, c);
+    if (c.id.empty()) return;
+    const bool deleted = JsonInt(item, "deleted", 0) != 0;
+    const std::wstring upd = JsonStrAny(item, "updated_at", "updatedAt");
+    std::wstring clientTs;
+    if (!upd.empty()) ServerTimeToClient(upd, clientTs);
+    if (deleted) {
+        acc.canvases.erase(c.id);
+        acc.delCanvases[c.id] = Tombstone{ c.id, clientTs };
+        return;
+    }
+    c.modified = clientTs;
+    acc.delCanvases.erase(c.id);
+    acc.canvases[c.id] = std::move(c);
+}
+
 // Разобрать ответ /api/sync.php. false — ошибка (error заполнен).
 bool ParseSyncResponse(const std::string& body, Accumulator& acc,
     bool& hasMore, bool& resetRequired, std::wstring& error)
@@ -449,6 +477,10 @@ bool ParseSyncResponse(const std::string& body, Accumulator& acc,
         for (const auto& item : *arr)
             if (item.is_object()) AccumulateNoteTextItem(item, acc);
     }
+    if (const json* arr = section("canvases")) {
+        for (const auto& item : *arr)
+            if (item.is_object()) AccumulateCanvasItem(item, acc);
+    }
     // files на клиенте пока не синхронизируются — секцию игнорируем.
     if (const json* arr = section("settings")) {
         // quick_search: last-write-wins, цена не важна — берём последнее
@@ -470,6 +502,8 @@ void BuildPullResult(Accumulator& acc, PullResult& out) {
     for (auto& kv : acc.delNotes) out.deletedNotes.push_back(std::move(kv.second));
     for (auto& kv : acc.folders) out.folders.push_back(std::move(kv.second));
     for (auto& kv : acc.delFolders) out.deletedFolders.push_back(std::move(kv.second));
+    for (auto& kv : acc.canvases) out.canvases.push_back(std::move(kv.second));
+    for (auto& kv : acc.delCanvases) out.deletedCanvases.push_back(std::move(kv.second));
 
     std::set<std::wstring> ids;
     for (const auto& kv : acc.noteMeta) ids.insert(kv.first);
@@ -571,6 +605,24 @@ json NoteFolderToServerJson(const NoteFolder& f) {
 }
 
 json DeletedNoteFolderToServerJson(const Tombstone& t) {
+    json o;
+    o["id"] = W2U8(t.id);
+    o["deleted"] = 1;
+    o["updated_at"] = W2U8(ClientTimeOrNow(t.modified));
+    return o;
+}
+
+json CanvasToServerJson(const Canvas& c) {
+    json o;
+    o["id"] = W2U8(c.id);
+    o["title"] = W2U8(c.title);
+    o["data"] = W2U8(c.data);
+    o["updated_at"] = W2U8(ClientTimeOrNow(c.modified));
+    o["deleted"] = 0;
+    return o;
+}
+
+json DeletedCanvasToServerJson(const Tombstone& t) {
     json o;
     o["id"] = W2U8(t.id);
     o["deleted"] = 1;
@@ -752,6 +804,16 @@ void MarkFolderDirty(const std::wstring& id) {
     if (SqlStore::IsReady()) SqlStore::OutboxPut(L"folder", id, gen, L"upsert");
 }
 
+void MarkCanvasDirty(const std::wstring& id) {
+    if (id.empty()) return;
+    unsigned long long gen = 0;
+    {
+        std::lock_guard<std::mutex> lk(g_mutex);
+        gen = g_canvasDirty[id] = ++g_dirtyGen;
+    }
+    if (SqlStore::IsReady()) SqlStore::OutboxPut(L"canvas", id, gen, L"upsert");
+}
+
 void MarkSettingsDirty() {
     unsigned long long gen = 0;
     {
@@ -785,6 +847,7 @@ void MarkAllDirty() {
     std::vector<std::pair<std::wstring, unsigned long long>> tasks;
     std::vector<std::pair<std::wstring, unsigned long long>> notes;
     std::vector<std::pair<std::wstring, unsigned long long>> folders;
+    std::vector<std::pair<std::wstring, unsigned long long>> canvases;
     {
         std::lock_guard<std::mutex> lk(g_mutex);
         for (const auto& t : g_tasks) {
@@ -823,6 +886,18 @@ void MarkAllDirty() {
             g_folderDirty[t.id] = gen;
             folders.emplace_back(t.id, gen);
         }
+        for (const auto& c : g_canvases) {
+            if (c.id.empty()) continue;
+            const auto gen = ++g_dirtyGen;
+            g_canvasDirty[c.id] = gen;
+            canvases.emplace_back(c.id, gen);
+        }
+        for (const auto& t : g_deletedCanvases) {
+            if (t.id.empty()) continue;
+            const auto gen = ++g_dirtyGen;
+            g_canvasDirty[t.id] = gen;
+            canvases.emplace_back(t.id, gen);
+        }
     }
     if (SqlStore::IsReady()) {
         for (const auto& kv : tasks)
@@ -831,6 +906,8 @@ void MarkAllDirty() {
             SqlStore::OutboxPut(L"note", kv.first, kv.second, L"upsert");
         for (const auto& kv : folders)
             SqlStore::OutboxPut(L"folder", kv.first, kv.second, L"upsert");
+        for (const auto& kv : canvases)
+            SqlStore::OutboxPut(L"canvas", kv.first, kv.second, L"upsert");
     }
 }
 
@@ -858,10 +935,18 @@ void UnmarkFolderDirty(const std::wstring& id) {
     if (SqlStore::IsReady()) SqlStore::OutboxDelete(L"folder", id);
 }
 
+void UnmarkCanvasDirty(const std::wstring& id) {
+    {
+        std::lock_guard<std::mutex> lk(g_mutex);
+        g_canvasDirty.erase(id);
+    }
+    if (SqlStore::IsReady()) SqlStore::OutboxDelete(L"canvas", id);
+}
+
 bool HasDirty() {
     std::lock_guard<std::mutex> lk(g_mutex);
     return !g_taskDirty.empty() || !g_noteDirty.empty() ||
-        !g_folderDirty.empty() || g_settingsDirty;
+        !g_folderDirty.empty() || !g_canvasDirty.empty() || g_settingsDirty;
 }
 
 DirtySnapshot SnapshotDirty() {
@@ -885,6 +970,12 @@ DirtySnapshot SnapshotDirty() {
         s.ids.folderIds.push_back(kv.first);
         s.folderGens.emplace_back(kv.first, kv.second);
     }
+    s.ids.canvasIds.reserve(g_canvasDirty.size());
+    s.canvasGens.reserve(g_canvasDirty.size());
+    for (const auto& kv : g_canvasDirty) {
+        s.ids.canvasIds.push_back(kv.first);
+        s.canvasGens.emplace_back(kv.first, kv.second);
+    }
     s.ids.settings = g_settingsDirty;
     s.settingsGen = g_settingsGen;
     return s;
@@ -894,6 +985,7 @@ void CommitDirty(const DirtySnapshot& snapshot) {
     std::vector<std::pair<std::wstring, uint64_t>> doneTasks;
     std::vector<std::pair<std::wstring, uint64_t>> doneNotes;
     std::vector<std::pair<std::wstring, uint64_t>> doneFolders;
+    std::vector<std::pair<std::wstring, uint64_t>> doneCanvases;
     bool commitSettings = false;
     {
         std::lock_guard<std::mutex> lk(g_mutex);
@@ -918,6 +1010,13 @@ void CommitDirty(const DirtySnapshot& snapshot) {
                 doneFolders.push_back(kv);
             }
         }
+        for (const auto& kv : snapshot.canvasGens) {
+            auto it = g_canvasDirty.find(kv.first);
+            if (it != g_canvasDirty.end() && it->second == kv.second) {
+                g_canvasDirty.erase(it);
+                doneCanvases.push_back(kv);
+            }
+        }
         // quick_search: снимаем только если за время push не пометили заново.
         if (snapshot.ids.settings && g_settingsDirty &&
             g_settingsGen == snapshot.settingsGen) {
@@ -936,6 +1035,9 @@ void CommitDirty(const DirtySnapshot& snapshot) {
         }
         for (const auto& kv : doneFolders) {
             SqlStore::OutboxDeleteIfGeneration(L"folder", kv.first, kv.second);
+        }
+        for (const auto& kv : doneCanvases) {
+            SqlStore::OutboxDeleteIfGeneration(L"canvas", kv.first, kv.second);
         }
         if (commitSettings) {
             SqlStore::OutboxDeleteIfGeneration(L"setting", L"quick_search",
@@ -959,6 +1061,7 @@ void RestoreFromStore() {
     g_taskDirty.clear();
     g_noteDirty.clear();
     g_folderDirty.clear();
+    g_canvasDirty.clear();
     g_settingsDirty = false;
     g_settingsGen = 0;
     g_dirtyGen = 0;
@@ -973,6 +1076,9 @@ void RestoreFromStore() {
         else if (r.entity == L"folder") {
             g_folderDirty[r.id] = r.generation;
         }
+        else if (r.entity == L"canvas") {
+            g_canvasDirty[r.id] = r.generation;
+        }
         else if (r.entity == L"setting" && r.id == L"quick_search") {
             g_settingsDirty = true;
             g_settingsGen = r.generation;
@@ -985,7 +1091,8 @@ void RestoreFromStore() {
     OutputDebugStringW((L"[ServerSync] outbox restored: tasks=" +
         std::to_wstring((int)g_taskDirty.size()) + L", notes=" +
         std::to_wstring((int)g_noteDirty.size()) + L", folders=" +
-        std::to_wstring((int)g_folderDirty.size()) + L", settings=" +
+        std::to_wstring((int)g_folderDirty.size()) + L", canvases=" +
+        std::to_wstring((int)g_canvasDirty.size()) + L", settings=" +
         std::to_wstring(g_settingsDirty ? 1 : 0) + L"\n").c_str());
 }
 
@@ -1115,6 +1222,8 @@ bool Push(const taskas_server::Config& cfg, const DirtySets& dirty,
     const std::vector<Note>& notes, const std::vector<Tombstone>& delNotes,
     const std::vector<NoteFolder>& folders,
     const std::vector<Tombstone>& delFolders,
+    const std::vector<Canvas>& canvases,
+    const std::vector<Tombstone>& delCanvases,
     std::wstring& outRev, std::wstring& outError, PushOutcome* out)
 {
     outRev.clear();
@@ -1133,12 +1242,17 @@ bool Push(const taskas_server::Config& cfg, const DirtySets& dirty,
     for (const auto& f : folders) folderById.emplace(f.id, &f);
     std::map<std::wstring, const Tombstone*> delFolderById;
     for (const auto& t : delFolders) delFolderById.emplace(t.id, &t);
+    std::map<std::wstring, const Canvas*> canvasById;
+    for (const auto& c : canvases) canvasById.emplace(c.id, &c);
+    std::map<std::wstring, const Tombstone*> delCanvasById;
+    for (const auto& t : delCanvases) delCanvasById.emplace(t.id, &t);
 
     json changes;
     changes["tasks"] = json::array();
     changes["note_folders"] = json::array();
     changes["notes"] = json::array();
     changes["note_texts"] = json::array();
+    changes["canvases"] = json::array();
     changes["files"] = json::array();
     changes["settings"] = json::array();
     if (dirty.settings) {
@@ -1219,6 +1333,30 @@ bool Push(const taskas_server::Config& cfg, const DirtySets& dirty,
             continue;
         }
         skipId(skipped.noteIds, id, Tr(L"lng_record_missing_local_snapshot"));
+    }
+    for (const auto& id : dirty.canvasIds) {
+        if (!IsValidEntityId(id)) {
+            skipId(skipped.canvasIds, id, Tr(L"lng_invalid_identifier"));
+            continue;
+        }
+        auto live = canvasById.find(id);
+        if (live != canvasById.end()) {
+            // Лимит сервера — 4 МиБ UTF-8 JSON. Локальная копия остаётся,
+            // но неподтверждённый холст нельзя молча терять из dirty.
+            if (W2U8(live->second->data).size() > kServerMaxCanvasBytes) {
+                skipId(skipped.canvasIds, id,
+                    Tr(L"lng_canvas_size_limit_exceeded_4_mib"));
+                continue;
+            }
+            changes["canvases"].push_back(CanvasToServerJson(*live->second));
+            continue;
+        }
+        auto del = delCanvasById.find(id);
+        if (del != delCanvasById.end()) {
+            changes["canvases"].push_back(DeletedCanvasToServerJson(*del->second));
+            continue;
+        }
+        skipId(skipped.canvasIds, id, Tr(L"lng_record_missing_local_snapshot"));
     }
     if (out) out->skipped = std::move(skipped);
 
@@ -1313,6 +1451,8 @@ bool Push(const taskas_server::Config& cfg, const DirtySets& dirty,
             for (auto& t : full.deletedNotes) acc.delNotes[t.id] = std::move(t);
             for (auto& f : full.folders) acc.folders[f.id] = std::move(f);
             for (auto& t : full.deletedFolders) acc.delFolders[t.id] = std::move(t);
+            for (auto& c : full.canvases) acc.canvases[c.id] = std::move(c);
+            for (auto& t : full.deletedCanvases) acc.delCanvases[t.id] = std::move(t);
             // Настройки из полного снимка: не терять серверный quick_search
             // при reset_required (иначе локальный empty останется как есть).
             if (full.hasQuickSearch) {
@@ -1356,6 +1496,8 @@ bool Push(const taskas_server::Config& cfg, const DirtySets& dirty,
         for (auto& t : materialized.deletedNotes) out->deletedNotes.push_back(std::move(t));
         for (auto& f : materialized.folders) out->folders.push_back(std::move(f));
         for (auto& t : materialized.deletedFolders) out->deletedFolders.push_back(std::move(t));
+        for (auto& c : materialized.canvases) out->canvases.push_back(std::move(c));
+        for (auto& t : materialized.deletedCanvases) out->deletedCanvases.push_back(std::move(t));
         out->hasQuickSearch = materialized.hasQuickSearch;
         out->quickSearch = materialized.quickSearch;
         // true — push был отклонён reset_required, но клиент перезагрузил
@@ -1393,6 +1535,14 @@ bool Push(const taskas_server::Config& cfg, const DirtySets& dirty,
                     [&](const ServerNoteDelta& d) {
                         return d.note.id == ci.id && d.hasText;
                     });
+            }
+            else if (ci.entity == L"canvases") {
+                found = out->canvases.end() != std::find_if(
+                    out->canvases.begin(), out->canvases.end(),
+                    [&](const Canvas& c) { return c.id == ci.id; }) ||
+                    out->deletedCanvases.end() != std::find_if(
+                        out->deletedCanvases.begin(), out->deletedCanvases.end(),
+                        [&](const Tombstone& t) { return t.id == ci.id; });
             }
             if (!found) needFullRepull = true;
         }

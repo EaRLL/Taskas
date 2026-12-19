@@ -5,6 +5,7 @@
 //   tasks(...)                   — задачи; надгробия = deleted=1
 //   notes / note_texts           — метаданные и Markdown-текст заметок
 //   note_folders                 — папки заметок
+//   canvases                     — холсты целиком (data — JSON)
 //   files                        — ТОЛЬКО метаданные файлов «Обмена»
 //   sync_state(key,value)        — base_rev сервера и служебные флаги
 //   outbox(entity,id,generation) — постоянные пометки локальных изменений
@@ -48,6 +49,7 @@ namespace {
     std::map<std::wstring, std::wstring> g_noteShadow;
     std::map<std::wstring, std::wstring> g_textShadow;
     std::map<std::wstring, std::wstring> g_folderShadow;
+    std::map<std::wstring, std::wstring> g_canvasShadow;
 
     void SetError(const std::wstring& text) {
         g_lastError = text;
@@ -247,6 +249,20 @@ namespace {
         }
     };
 
+    struct CanvasRow {
+        std::wstring id, title, data, updated;
+        bool deleted = false;
+
+        std::wstring Sig() const {
+            std::wstring s;
+            s += deleted ? L'1' : L'0';
+            s += L'\x1f'; s += updated;
+            s += L'\x1f'; s += title;
+            s += L'\x1f'; s += data;
+            return s;
+        }
+    };
+
     TaskRow MakeTaskRow(const Task& t) {
         TaskRow r;
         r.id = t.id;
@@ -310,6 +326,24 @@ namespace {
         return r;
     }
 
+    CanvasRow MakeCanvasRow(const Canvas& c) {
+        CanvasRow r;
+        r.id = c.id;
+        r.title = c.title;
+        r.data = c.data;
+        r.updated = c.modified.empty() ? MakeUpdatedNow() : c.modified;
+        r.deleted = false;
+        return r;
+    }
+
+    CanvasRow MakeDeletedCanvasRow(const Tombstone& t) {
+        CanvasRow r;
+        r.id = t.id;
+        r.updated = t.modified;
+        r.deleted = true;
+        return r;
+    }
+
     // =============================================================
     // Схема БД
     // =============================================================
@@ -358,6 +392,14 @@ CREATE TABLE IF NOT EXISTS note_folders(
     deleted    INTEGER NOT NULL DEFAULT 0,
     rev        INTEGER NOT NULL DEFAULT 0
 );
+CREATE TABLE IF NOT EXISTS canvases(
+    id         TEXT PRIMARY KEY,
+    title      TEXT NOT NULL DEFAULT '',
+    data       TEXT NOT NULL DEFAULT '',
+    updated_at TEXT NOT NULL DEFAULT '',
+    deleted    INTEGER NOT NULL DEFAULT 0,
+    rev        INTEGER NOT NULL DEFAULT 0
+);
 CREATE TABLE IF NOT EXISTS files(
     id         TEXT PRIMARY KEY,
     code       TEXT NOT NULL DEFAULT '',
@@ -383,6 +425,7 @@ CREATE TABLE IF NOT EXISTS outbox(
 CREATE INDEX IF NOT EXISTS idx_tasks_rev     ON tasks(rev);
 CREATE INDEX IF NOT EXISTS idx_notes_rev     ON notes(rev);
 CREATE INDEX IF NOT EXISTS idx_folders_rev   ON note_folders(rev);
+CREATE INDEX IF NOT EXISTS idx_canvases_rev  ON canvases(rev);
 CREATE INDEX IF NOT EXISTS idx_files_rev     ON files(rev);
 CREATE INDEX IF NOT EXISTS idx_notes_folder  ON notes(folder_id);
 CREATE INDEX IF NOT EXISTS idx_outbox_entity ON outbox(entity);
@@ -469,6 +512,18 @@ CREATE INDEX IF NOT EXISTS idx_note_activity_views  ON note_activity(view_count)
         BindText(st, 5, r.updated);
         sqlite3_bind_int(st, 6, r.deleted ? 1 : 0);
         sqlite3_bind_int64(st, 7, rev);
+        return sqlite3_step(st) == SQLITE_DONE;
+    }
+
+    bool UpsertCanvasRow(sqlite3_stmt* st, const CanvasRow& r, long long rev) {
+        sqlite3_reset(st);
+        sqlite3_clear_bindings(st);
+        BindText(st, 1, r.id);
+        BindText(st, 2, r.title);
+        BindText(st, 3, r.data);
+        BindText(st, 4, r.updated);
+        sqlite3_bind_int(st, 5, r.deleted ? 1 : 0);
+        sqlite3_bind_int64(st, 6, rev);
         return sqlite3_step(st) == SQLITE_DONE;
     }
 
@@ -664,6 +719,30 @@ CREATE INDEX IF NOT EXISTS idx_note_activity_views  ON note_activity(view_count)
         return true;
     }
 
+    bool LoadCanvasShadow() {
+        g_canvasShadow.clear();
+        Stmt st;
+        if (!st.Prepare(L"SELECT id,title,data,updated_at,deleted,rev FROM canvases"))
+            return false;
+        int rc;
+        while ((rc = sqlite3_step(st.get())) == SQLITE_ROW) {
+            CanvasRow r;
+            r.id = ColumnW(st.get(), 0);
+            r.title = ColumnW(st.get(), 1);
+            r.data = ColumnW(st.get(), 2);
+            r.updated = ColumnW(st.get(), 3);
+            r.deleted = ColumnLL(st.get(), 4) != 0;
+            const long long rev = ColumnLL(st.get(), 5);
+            if (rev > g_rowRev) g_rowRev = rev;
+            g_canvasShadow[r.id] = r.Sig();
+        }
+        if (rc != SQLITE_DONE) {
+            SetErrorDb(L"select canvases");
+            return false;
+        }
+        return true;
+    }
+
 } // namespace
 
 // =============================================================
@@ -706,7 +785,7 @@ namespace SqlStore {
         g_ready = true;
         OutputDebugStringW((L"[SqlStore] DB: " + g_dbPath + L"\n").c_str());
 
-        if (!LoadTaskShadow() || !LoadNoteShadows()) {
+        if (!LoadTaskShadow() || !LoadNoteShadows() || !LoadCanvasShadow()) {
             g_ready = false;
             sqlite3_close(g_db);
             g_db = nullptr;
@@ -729,6 +808,7 @@ namespace SqlStore {
         g_noteShadow.clear();
         g_textShadow.clear();
         g_folderShadow.clear();
+        g_canvasShadow.clear();
     }
 
     bool IsReady() { return g_ready; }
@@ -1055,6 +1135,99 @@ namespace SqlStore {
         g_noteShadow = std::move(noteShadow);
         g_textShadow = std::move(textShadow);
         g_folderShadow = std::move(folderShadow);
+        return true;
+    }
+
+    // =============================================================
+    // Холсты
+    // =============================================================
+    bool LoadCanvases(std::vector<Canvas>& outCanvases,
+        std::vector<Tombstone>& outDeletedCanvases)
+    {
+        std::lock_guard<std::recursive_mutex> lk(g_mutex);
+        outCanvases.clear();
+        outDeletedCanvases.clear();
+        if (!g_ready) return false;
+
+        Stmt st;
+        if (!st.Prepare(L"SELECT id,title,data,updated_at,deleted FROM canvases"))
+            return false;
+        int rc;
+        while ((rc = sqlite3_step(st.get())) == SQLITE_ROW) {
+            const std::wstring id = ColumnW(st.get(), 0);
+            if (id.empty()) continue;
+            const std::wstring updated = ColumnW(st.get(), 3);
+            if (ColumnLL(st.get(), 4) != 0) {
+                outDeletedCanvases.push_back(Tombstone{ id, updated });
+                continue;
+            }
+            Canvas c;
+            c.id = id;
+            c.title = ColumnW(st.get(), 1);
+            c.data = ColumnW(st.get(), 2);
+            c.modified = updated;
+            outCanvases.push_back(std::move(c));
+        }
+        if (rc != SQLITE_DONE) {
+            SetErrorDb(L"select canvases");
+            return false;
+        }
+        return true;
+    }
+
+    bool LoadCanvasesIntoMemory() {
+        std::vector<Canvas> canvases;
+        std::vector<Tombstone> deleted;
+        if (!LoadCanvases(canvases, deleted)) return false;
+        g_canvases = std::move(canvases);
+        g_deletedCanvases = std::move(deleted);
+        return true;
+    }
+
+    bool SaveCanvases(const std::vector<Canvas>& canvases,
+        const std::vector<Tombstone>& deletedCanvases)
+    {
+        std::lock_guard<std::recursive_mutex> lk(g_mutex);
+        if (!g_ready) return false;
+
+        std::map<std::wstring, CanvasRow> rows;
+        for (const auto& c : canvases) {
+            if (c.id.empty()) continue;
+            rows[c.id] = MakeCanvasRow(c);
+        }
+        for (const auto& t : deletedCanvases) {
+            if (t.id.empty()) continue;
+            if (rows.count(t.id)) continue;
+            rows[t.id] = MakeDeletedCanvasRow(t);
+        }
+        if (rows.empty() && !g_canvasShadow.empty()) {
+            SetError(L"save canvases: empty snapshot with non-empty database rejected");
+            return false;
+        }
+
+        std::map<std::wstring, std::wstring> shadow = g_canvasShadow;
+        Transaction tx;
+        if (!tx.Ok()) return false;
+        if (!SyncRows<CanvasRow>("canvases",
+            L"INSERT INTO canvases"
+            L"(id,title,data,updated_at,deleted,rev) "
+            L"VALUES(?1,?2,?3,?4,?5,?6) "
+            L"ON CONFLICT(id) DO UPDATE SET title=excluded.title, "
+            L"data=excluded.data, updated_at=excluded.updated_at, "
+            L"deleted=excluded.deleted, rev=excluded.rev",
+            rows, shadow, &UpsertCanvasRow, g_rowRev))
+        {
+            return false;
+        }
+        // Outbox-пометки холстов — в той же транзакции с данными.
+        if (ServerSync::HasDirty()) {
+            const ServerSync::DirtySnapshot pending = ServerSync::SnapshotDirty();
+            for (const auto& kv : pending.canvasGens) {
+                OutboxPut(L"canvas", kv.first, kv.second, L"upsert");
+            }
+        }
+        if (!tx.Commit()) return false;
+        g_canvasShadow = std::move(shadow);
         return true;
     }
 

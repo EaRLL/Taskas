@@ -112,6 +112,23 @@ CREATE TABLE IF NOT EXISTS note_texts (
     CONSTRAINT fk_note_texts_user FOREIGN KEY (user_id) REFERENCES users (id) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
+-- ---------- Холсты ----------
+-- Документ хранится целиком: data — JSON со страницами/сеткой/элементами.
+-- Синхронизация — last-write-wins по updated_at, как у задач и заметок.
+-- Удаление — надгробием deleted=1; retention чистит старые надгробия.
+CREATE TABLE IF NOT EXISTS canvases (
+    user_id     INT UNSIGNED    NOT NULL,
+    id          VARCHAR(64)     NOT NULL,
+    title       VARCHAR(255)    NOT NULL DEFAULT '',
+    data        MEDIUMTEXT      NOT NULL,
+    updated_at  DATETIME(3)     NOT NULL,
+    deleted     TINYINT         NOT NULL DEFAULT 0,
+    rev         BIGINT UNSIGNED NOT NULL,
+    PRIMARY KEY (user_id, id),
+    KEY idx_canvases_user_rev (user_id, rev),
+    CONSTRAINT fk_canvases_user FOREIGN KEY (user_id) REFERENCES users (id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
 -- ---------- Файлы (метаданные; содержимое — на диске, files/<sha256>) ----------
 -- short_code — короткий 4-значный код файла для UI («Обмен»): уникален среди
 -- ЖИВЫХ (deleted = 0) файлов одного пользователя, ведущие нули значимы.

@@ -42,5 +42,6 @@ namespace Ipc {
 
     void NotifyTasksChanged();
     void NotifyNotesChanged();
+    void NotifyCanvasesChanged();
 
 } // namespace Ipc

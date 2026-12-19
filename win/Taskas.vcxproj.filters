@@ -87,6 +87,9 @@
     <ClCompile Include="AppSync.cpp">
       <Filter>Исходные файлы</Filter>
     </ClCompile>
+    <ClCompile Include="CanvasStore.cpp">
+      <Filter>Исходные файлы</Filter>
+    </ClCompile>
     <ClCompile Include="NotesStore.cpp">
       <Filter>Исходные файлы</Filter>
     </ClCompile>
@@ -135,6 +138,9 @@
       <Filter>Файлы заголовков</Filter>
     </ClInclude>
     <ClInclude Include="NotesStore.h">
+      <Filter>Файлы заголовков</Filter>
+    </ClInclude>
+    <ClInclude Include="CanvasStore.h">
       <Filter>Файлы заголовков</Filter>
     </ClInclude>
     <ClInclude Include="SyncMode.h">

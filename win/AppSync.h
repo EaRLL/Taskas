@@ -54,7 +54,20 @@ struct Task {
     std::wstring modified;
 };
 
+// Холст: документ целиком. Геометрия и элементы лежат в data —
+// JSON в том же формате, который читает/пишет CanvasPanel; C++ хранит его
+// как непрозрачную строку и синхронизирует документ целиком по updated_at.
+struct Canvas {
+    std::wstring id;
+    std::wstring title;
+    std::wstring data;
+    std::wstring modified; // "YYYY_MM_DD_HH_MM_SS[_mmm]" — дата изменения
+};
+
+constexpr size_t kServerMaxCanvasBytes = 4u * 1024u * 1024u; // 4 МиБ UTF-8 JSON
+
 extern std::vector<Task> g_tasks;
+extern std::vector<Canvas> g_canvases;
 extern HWND g_hMainWnd;
 
 // =============================================================
@@ -71,6 +84,7 @@ struct Tombstone {
 extern std::vector<Tombstone> g_deletedTasks;
 extern std::vector<Tombstone> g_deletedNotes;
 extern std::vector<Tombstone> g_deletedNoteFolders;
+extern std::vector<Tombstone> g_deletedCanvases;
 
 // =============================================================
 // Сервер Taskas: общие структуры обмена между фоновым движком
@@ -106,6 +120,8 @@ struct ServerConflictInfo {
 bool MarkTaskDeleted(const std::wstring& id);
 // То же для заметок.
 bool MarkNoteDeleted(const std::wstring& id);
+// То же для холстов.
+bool MarkCanvasDeleted(const std::wstring& id);
 // Удаляет надгробия старше 90 дней (вызывается после синка).
 void PruneTombstones();
 
@@ -171,6 +187,8 @@ struct SyncDonePayload {
     std::vector<Tombstone>         serverDeletedNotes;
     std::vector<NoteFolder>        serverFolders;
     std::vector<Tombstone>         serverDeletedFolders;
+    std::vector<Canvas>            serverCanvases;
+    std::vector<Tombstone>         serverDeletedCanvases;
     // quick_search с сервера: применяется на главном потоке, если локально
     // нет dirty-правки (иначе pull не затирает — правка уйдёт push'ем).
     bool         serverHasQuickSearch = false;
@@ -181,6 +199,7 @@ struct SyncDonePayload {
     std::vector<std::wstring> serverSkippedTaskIds;
     std::vector<std::wstring> serverSkippedNoteIds;
     std::vector<std::wstring> serverSkippedFolderIds;
+    std::vector<std::wstring> serverSkippedCanvasIds;
     std::wstring serverSkipReason;
     std::wstring serverRev;            // ревизия, до которой клиент синхронизирован
     bool         serverResetRequired = false;

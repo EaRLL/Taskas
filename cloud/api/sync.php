@@ -6,7 +6,7 @@ declare(strict_types=1);
  * POST /api/sync.php — главный эндпоинт синхронизации.
  *
  * Запрос:
- *   {"base_rev":N,"changes":{"tasks":[...],"note_folders":[...],"notes":[...],"note_texts":[...],"files":[...]}}
+ *   {"base_rev":N,"changes":{"tasks":[...],"note_folders":[...],"notes":[...],"note_texts":[...],"canvases":[...],"files":[...]}}
  * Ответ:
  *   {"rev":M,"up_to_date":bool,"changes":{...},"conflicts":[...],
  *    "has_more":bool,"reset_required":bool,"applied":{...},"server_time":"..."}
@@ -40,6 +40,7 @@ const SYNC_MAX_ITEMS = 5_000;
 const SYNC_MAX_TASK_TEXT = 262_144;       // 256 КиБ
 const SYNC_MAX_TITLE = 255;
 const SYNC_MAX_NOTE_CONTENT = 1_048_576;  // 1 МиБ
+const SYNC_MAX_CANVAS_DATA = 4_194_304;   // 4 МиБ JSON на один холст
 const SYNC_MAX_EXTRA = 255;
 const SYNC_MAX_NAME = 255;
 const SYNC_MAX_SETTING_BYTES = 16_384;    // 16 КиБ UTF-8 на значение настройки
@@ -113,6 +114,7 @@ function sync_parse_changes(mixed $changes): array
         'note_folders' => [],
         'notes' => [],
         'note_texts' => [],
+        'canvases' => [],
         'files' => [],
         'settings' => [],
     ];
@@ -193,7 +195,7 @@ function sync_run(PDO $pdo, int $userId, int $baseRev, array $push): array
             'reset_required' => false,
             'applied' => [
                 'tasks' => 0, 'note_folders' => 0, 'notes' => 0,
-                'note_texts' => 0, 'files' => 0, 'settings' => 0,
+                'note_texts' => 0, 'canvases' => 0, 'files' => 0, 'settings' => 0,
             ],
             'server_time' => utc_now_iso(),
         ];
@@ -207,7 +209,7 @@ function sync_run(PDO $pdo, int $userId, int $baseRev, array $push): array
     if ($resetRequired) {
         $toApply = [
             'tasks' => [], 'note_folders' => [], 'notes' => [],
-            'note_texts' => [], 'files' => [], 'settings' => [],
+            'note_texts' => [], 'canvases' => [], 'files' => [], 'settings' => [],
         ];
     } else {
         $toApply = [
@@ -215,6 +217,7 @@ function sync_run(PDO $pdo, int $userId, int $baseRev, array $push): array
             'note_folders' => sync_check_note_folders($pdo, $userId, $push['note_folders'], $conflicts),
             'notes' => sync_check_notes($pdo, $userId, $push['notes'], $conflicts),
             'note_texts' => sync_check_note_texts($pdo, $userId, $push['note_texts'], $conflicts),
+            'canvases' => sync_check_canvases($pdo, $userId, $push['canvases'], $conflicts),
             'files' => sync_check_files($pdo, $userId, $push['files'], $conflicts, $issuedCodes),
             'settings' => sync_check_settings($pdo, $userId, $push['settings'], $conflicts),
         ];
@@ -228,7 +231,7 @@ function sync_run(PDO $pdo, int $userId, int $baseRev, array $push): array
     // 2. Выделяем ревизии и применяем изменения.
     $applied = [
         'tasks' => 0, 'note_folders' => 0, 'notes' => 0,
-        'note_texts' => 0, 'files' => 0, 'settings' => 0,
+        'note_texts' => 0, 'canvases' => 0, 'files' => 0, 'settings' => 0,
     ];
     $gcShas = [];
     $headAfter = $headBefore;
@@ -250,6 +253,10 @@ function sync_run(PDO $pdo, int $userId, int $baseRev, array $push): array
         foreach ($toApply['note_texts'] as $item) {
             sync_upsert_note_text($pdo, $userId, $item, $rev++);
             $applied['note_texts']++;
+        }
+        foreach ($toApply['canvases'] as $item) {
+            sync_upsert_canvas($pdo, $userId, $item, $rev++);
+            $applied['canvases']++;
         }
         foreach ($toApply['files'] as $item) {
             sync_upsert_file($pdo, $userId, $item, $rev++);
@@ -277,6 +284,7 @@ function sync_run(PDO $pdo, int $userId, int $baseRev, array $push): array
         'note_folders' => sync_pull_note_folders($pdo, $userId, $baseRev, $windowEnd),
         'notes' => sync_pull_notes($pdo, $userId, $baseRev, $windowEnd),
         'note_texts' => sync_pull_note_texts($pdo, $userId, $baseRev, $windowEnd),
+        'canvases' => sync_pull_canvases($pdo, $userId, $baseRev, $windowEnd),
         'files' => sync_pull_files($pdo, $userId, $baseRev, $windowEnd),
         'settings' => sync_pull_settings($pdo, $userId, $baseRev, $windowEnd),
     ];
@@ -768,6 +776,67 @@ function sync_check_note_texts(PDO $pdo, int $userId, array $items, array &$conf
 }
 
 /**
+ * Холсты: весь документ хранится в data (JSON) и синхронизируется
+ * одной строкой. LWW по updated_at; удаление — надгробием deleted=1.
+ *
+ * @return list<array{existing:bool,data:array<string,mixed>}>
+ */
+function sync_check_canvases(PDO $pdo, int $userId, array $items, array &$conflicts): array
+{
+    $result = [];
+    $seen = [];
+    $lookup = $pdo->prepare(
+        'SELECT title, data, updated_at, deleted, rev FROM canvases WHERE user_id = ? AND id = ? LIMIT 1'
+    );
+
+    foreach ($items as $item) {
+        try {
+            $id = sync_entity_id($item);
+            if (isset($seen[$id])) {
+                throw new SyncItemInvalid('duplicate_id');
+            }
+            $updatedAt = sync_required_datetime($item);
+
+            $lookup->execute([$userId, $id]);
+            $server = $lookup->fetch();
+            $serverAt = $server === false ? null : db_datetime_canonical((string) $server['updated_at']);
+            if ($serverAt !== null && strcmp($serverAt, $updatedAt) > 0) {
+                sync_add_conflict($conflicts, 'canvases', $id, 'server_newer', [
+                    'server_updated_at' => $serverAt,
+                    'server_rev' => (int) $server['rev'],
+                    'client_updated_at' => $updatedAt,
+                ]);
+                continue;
+            }
+
+            $deleted = sync_int($item, ['deleted'], 0, 0, 1);
+            $data = $deleted === 1 ? '' : sync_string($item, ['data'], SYNC_MAX_CANVAS_DATA);
+            if (strlen($data) > SYNC_MAX_CANVAS_DATA) {
+                throw new SyncItemInvalid('field_too_long');
+            }
+            $data = [
+                'id' => $id,
+                'title' => sync_string($item, ['title'], SYNC_MAX_TITLE),
+                'data' => $data,
+                'updated_at' => $updatedAt,
+                'deleted' => $deleted,
+            ];
+            $seen[$id] = true;
+            if ($server !== false && sync_row_unchanged($data, sync_row_canonical($server, (string) $serverAt), [
+                'title', 'data', 'updated_at', 'deleted',
+            ])) {
+                continue; // состояние не изменилось — не пишем и не тратим ревизию
+            }
+            $result[] = ['existing' => $server !== false, 'data' => $data];
+        } catch (SyncItemInvalid $e) {
+            sync_add_conflict($conflicts, 'canvases', sync_conflict_id($item), $e->reason);
+        }
+    }
+
+    return $result;
+}
+
+/**
  * Владеет ли пользователь содержимым blob'а.
  *
  * Подтверждением служит своя строка `files` с тем же sha256/size: она могла
@@ -1064,6 +1133,28 @@ function sync_upsert_note_text(PDO $pdo, int $userId, array $entry, int $rev): v
     )->execute([$userId, $d['note_id'], $d['content'], $d['updated_at'], $rev]);
 }
 
+function sync_upsert_canvas(PDO $pdo, int $userId, array $entry, int $rev): void
+{
+    $d = $entry['data'];
+    if ($entry['existing']) {
+        $pdo->prepare(
+            'UPDATE canvases SET title = ?, data = ?, updated_at = ?, deleted = ?, rev = ? '
+            . 'WHERE user_id = ? AND id = ?'
+        )->execute([
+            $d['title'], $d['data'], $d['updated_at'], $d['deleted'], $rev,
+            $userId, $d['id'],
+        ]);
+        return;
+    }
+    $pdo->prepare(
+        'INSERT INTO canvases (user_id, id, title, data, updated_at, deleted, rev) '
+        . 'VALUES (?, ?, ?, ?, ?, ?, ?)'
+    )->execute([
+        $userId, $d['id'], $d['title'], $d['data'], $d['updated_at'],
+        $d['deleted'], $rev,
+    ]);
+}
+
 function sync_upsert_file(PDO $pdo, int $userId, array $entry, int $rev): void
 {
     $d = $entry['data'];
@@ -1206,6 +1297,31 @@ function sync_pull_note_texts(PDO $pdo, int $userId, int $fromRev, int $toRev): 
             'note_id' => (string) $row['note_id'],
             'content' => (string) $row['content'],
             'updated_at' => db_datetime_canonical((string) $row['updated_at']),
+            'rev' => (int) $row['rev'],
+        ];
+    }
+    return $result;
+}
+
+function sync_pull_canvases(PDO $pdo, int $userId, int $fromRev, int $toRev): array
+{
+    if ($toRev <= $fromRev) {
+        return [];
+    }
+    $stmt = $pdo->prepare(
+        'SELECT id, title, data, updated_at, deleted, rev FROM canvases '
+        . 'WHERE user_id = ? AND rev > ? AND rev <= ? ORDER BY rev ASC'
+    );
+    $stmt->execute([$userId, $fromRev, $toRev]);
+
+    $result = [];
+    foreach ($stmt as $row) {
+        $result[] = [
+            'id' => (string) $row['id'],
+            'title' => (string) $row['title'],
+            'data' => (string) $row['data'],
+            'updated_at' => db_datetime_canonical((string) $row['updated_at']),
+            'deleted' => (int) $row['deleted'],
             'rev' => (int) $row['rev'],
         ];
     }

@@ -3,7 +3,7 @@ import {t,useLanguageVersion} from '../i18n';
 import {currentLocale} from '../lib/calendar';
 import './side-rail.css';
 
-export type AppTab='tasks'|'notes'|'calendar'|'tags'|'share';
+export type AppTab='tasks'|'notes'|'canvas'|'calendar'|'tags'|'share';
 
 const ICONS: Record<AppTab,React.ReactNode> = {
     tasks: (
@@ -17,6 +17,13 @@ const ICONS: Record<AppTab,React.ReactNode> = {
             <path d="M7 3.5h7l4 4V20.5H7z" />
             <path d="M14 3.5v4h4" />
             <path d="M9.5 12h6M9.5 15.5h6" />
+        </svg>
+    ),
+    canvas: (
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+            <rect x="3.5" y="4" width="17" height="16" rx="2.5" />
+            <path d="M6.5 16l3.5-3.5 2.5 2.5 4-4" />
+            <circle cx="8.5" cy="8.2" r="1.1" />
         </svg>
     ),
     calendar: (
@@ -64,6 +71,7 @@ const SideRail: React.FC<Props>=({active,onSelect}) => {
     const items: {tab: AppTab; label: string; icon: React.ReactNode}[]=[
         {tab: 'tasks',label: t('lng_tasks'),icon: ICONS.tasks},
         {tab: 'notes',label: t('lng_notes'),icon: ICONS.notes},
+        {tab: 'canvas',label: t('lng_canvas'),icon: ICONS.canvas},
         {tab: 'calendar',label: t('lng_calendar'),icon: ICONS.calendar},
         {tab: 'tags',label: t('lng_nav_labels'),icon: ICONS.tags},
         {tab: 'share',label: t('lng_share'),icon: ICONS.share},

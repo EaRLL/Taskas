@@ -86,6 +86,16 @@ bool MarkNoteDeleted(const std::wstring& id) {
     return g_notes.size() != before;
 }
 
+bool MarkCanvasDeleted(const std::wstring& id) {
+    UpsertTombstone(g_deletedCanvases, id);
+    size_t before = g_canvases.size();
+    g_canvases.erase(
+        std::remove_if(g_canvases.begin(), g_canvases.end(),
+            [&](const Canvas& c) { return c.id == id; }),
+        g_canvases.end());
+    return g_canvases.size() != before;
+}
+
 void PruneTombstones() {
     SYSTEMTIME now{};
     GetLocalTime(&now);
@@ -116,6 +126,7 @@ void PruneTombstones() {
     prune(g_deletedTasks);
     prune(g_deletedNotes);
     prune(g_deletedNoteFolders);
+    prune(g_deletedCanvases);
 }
 
 // Единый этап синхронизации.
@@ -491,25 +502,78 @@ namespace {
         }
     }
 
+    // Холсты: документ целиком, LWW по modified.
+    void ApplyServerCanvasDeltas(const std::vector<Canvas>& canvases,
+        const std::vector<Tombstone>& deletedCanvases,
+        std::vector<std::wstring>& resolved)
+    {
+        for (const auto& sc : canvases) {
+            auto it = std::find_if(g_canvases.begin(), g_canvases.end(),
+                [&](const Canvas& c) { return c.id == sc.id; });
+            if (it != g_canvases.end()) {
+                if (sc.modified >= it->modified) {
+                    *it = sc;
+                    resolved.push_back(sc.id);
+                }
+                continue;
+            }
+            auto tomb = std::find_if(g_deletedCanvases.begin(),
+                g_deletedCanvases.end(),
+                [&](const Tombstone& t) { return t.id == sc.id; });
+            if (tomb != g_deletedCanvases.end()) {
+                if (tomb->modified > sc.modified) continue;
+                g_deletedCanvases.erase(tomb);
+            }
+            g_canvases.push_back(sc);
+            resolved.push_back(sc.id);
+        }
+        for (const auto& dt : deletedCanvases) {
+            auto it = std::find_if(g_canvases.begin(), g_canvases.end(),
+                [&](const Canvas& c) { return c.id == dt.id; });
+            if (it != g_canvases.end()) {
+                if (it->modified > dt.modified) continue;
+                g_canvases.erase(it);
+                UpsertTombstoneLocal(g_deletedCanvases, dt.id, dt.modified);
+                resolved.push_back(dt.id);
+                continue;
+            }
+            auto tomb = std::find_if(g_deletedCanvases.begin(),
+                g_deletedCanvases.end(),
+                [&](const Tombstone& t) { return t.id == dt.id; });
+            if (tomb == g_deletedCanvases.end()) {
+                UpsertTombstoneLocal(g_deletedCanvases, dt.id, dt.modified);
+            }
+            else if (dt.modified > tomb->modified) {
+                tomb->modified = dt.modified;
+            }
+            resolved.push_back(dt.id);
+        }
+    }
+
     // Применить все дельты (pull или ответ push) к локальному состоянию.
     void ApplyServerDeltas(const std::vector<Task>& tasks,
         const std::vector<Tombstone>& deletedTasks,
         const std::vector<ServerNoteDelta>& notes,
         const std::vector<Tombstone>& deletedNotes,
         const std::vector<NoteFolder>& folders,
-        const std::vector<Tombstone>& deletedFolders)
+        const std::vector<Tombstone>& deletedFolders,
+        const std::vector<Canvas>& canvases,
+        const std::vector<Tombstone>& deletedCanvases)
     {
         std::vector<std::wstring> resolvedTasks;
         std::vector<std::wstring> resolvedNotes;
         std::vector<std::wstring> resolvedFolders;
+        std::vector<std::wstring> resolvedCanvases;
         ApplyServerTaskDeltas(tasks, deletedTasks, resolvedTasks);
         ApplyServerFolderDeltas(folders, deletedFolders, resolvedFolders);
         ApplyServerNoteDeltas(notes, deletedNotes, resolvedNotes);
+        ApplyServerCanvasDeltas(canvases, deletedCanvases, resolvedCanvases);
 
         // Эти id уже совпадают с сервером — повторно отправлять не нужно.
         for (const auto& id : resolvedTasks) ServerSync::UnmarkTaskDirty(id);
         for (const auto& id : resolvedNotes) ServerSync::UnmarkNoteDirty(id);
         for (const auto& id : resolvedFolders) ServerSync::UnmarkFolderDirty(id);
+        for (const auto& id : resolvedCanvases) ServerSync::UnmarkCanvasDirty(id);
 
         SortTasks();
     }
@@ -520,6 +584,7 @@ namespace {
         const std::wstring ts = NotesStore_MakeId();
         SqlStore::SaveNotes(g_notes, g_noteFolders, g_deletedNotes,
             g_deletedNoteFolders, ts);
+        SqlStore::SaveCanvases(g_canvases, g_deletedCanvases);
     }
 
     // Запомнить ревизию сервера в sync_state (не в settings).
@@ -655,6 +720,8 @@ void App_ServerSyncAsync() {
             payload->serverDeletedNotes = std::move(pr.deletedNotes);
             payload->serverFolders = std::move(pr.folders);
             payload->serverDeletedFolders = std::move(pr.deletedFolders);
+            payload->serverCanvases = std::move(pr.canvases);
+            payload->serverDeletedCanvases = std::move(pr.deletedCanvases);
             payload->serverHasQuickSearch = pr.hasQuickSearch;
             payload->serverQuickSearch = std::move(pr.quickSearch);
 
@@ -681,7 +748,8 @@ namespace {
         g_serverPendingDirty = snap;
 
         if (snap.ids.taskIds.empty() && snap.ids.noteIds.empty() &&
-            snap.ids.folderIds.empty() && !snap.ids.settings) {
+            snap.ids.folderIds.empty() && snap.ids.canvasIds.empty() &&
+            !snap.ids.settings) {
             FinishServerCycleOk();
             ServerMaybeRunAgain();
             return;
@@ -704,6 +772,8 @@ namespace {
         std::vector<Tombstone> delNotes = g_deletedNotes;
         std::vector<NoteFolder> folders = g_noteFolders;
         std::vector<Tombstone> delFolders = g_deletedNoteFolders;
+        std::vector<Canvas> canvases = g_canvases;
+        std::vector<Tombstone> delCanvases = g_deletedCanvases;
 
         try {
             std::thread([hwnd, cfg,
@@ -714,7 +784,9 @@ namespace {
                 notes = std::move(notes),
                 delNotes = std::move(delNotes),
                 folders = std::move(folders),
-                delFolders = std::move(delFolders)]()
+                delFolders = std::move(delFolders),
+                canvases = std::move(canvases),
+                delCanvases = std::move(delCanvases)]()
                 {
                     SyncCountGuard countGuard;
                     SyncRunningGuard syncGuard(g_syncRunning);
@@ -729,6 +801,7 @@ namespace {
                     try {
                         ok = ServerSync::Push(cfg, snap.ids, quickSearch, tasks,
                             delTasks, notes, delNotes, folders, delFolders,
+                            canvases, delCanvases,
                             rev, err, &outcome);
                     }
                     catch (...) {
@@ -748,6 +821,7 @@ namespace {
                     payload->serverSkippedTaskIds = std::move(outcome.skipped.taskIds);
                     payload->serverSkippedNoteIds = std::move(outcome.skipped.noteIds);
                     payload->serverSkippedFolderIds = std::move(outcome.skipped.folderIds);
+                    payload->serverSkippedCanvasIds = std::move(outcome.skipped.canvasIds);
                     payload->serverSkipReason = std::move(outcome.skipped.reason);
                     payload->serverTasks = std::move(outcome.tasks);
                     payload->serverDeletedTasks = std::move(outcome.deletedTasks);
@@ -755,6 +829,8 @@ namespace {
                     payload->serverDeletedNotes = std::move(outcome.deletedNotes);
                     payload->serverFolders = std::move(outcome.folders);
                     payload->serverDeletedFolders = std::move(outcome.deletedFolders);
+                    payload->serverCanvases = std::move(outcome.canvases);
+                    payload->serverDeletedCanvases = std::move(outcome.deletedCanvases);
                     payload->serverHasQuickSearch = outcome.hasQuickSearch;
                     payload->serverQuickSearch = std::move(outcome.quickSearch);
 
@@ -800,7 +876,8 @@ namespace {
     void DropFromDirtySnapshot(ServerSync::DirtySnapshot& snap,
         const std::vector<std::wstring>& taskIds,
         const std::vector<std::wstring>& noteIds,
-        const std::vector<std::wstring>& folderIds)
+        const std::vector<std::wstring>& folderIds,
+        const std::vector<std::wstring>& canvasIds)
     {
         auto isDropped = [](const std::wstring& id,
             const std::vector<std::wstring>& drop) {
@@ -833,6 +910,15 @@ namespace {
             [&](const std::pair<std::wstring, uint64_t>& kv) {
                 return isDropped(kv.first, folderIds); }),
             snap.folderGens.end());
+        snap.ids.canvasIds.erase(std::remove_if(snap.ids.canvasIds.begin(),
+            snap.ids.canvasIds.end(),
+            [&](const std::wstring& id) { return isDropped(id, canvasIds); }),
+            snap.ids.canvasIds.end());
+        snap.canvasGens.erase(std::remove_if(snap.canvasGens.begin(),
+            snap.canvasGens.end(),
+            [&](const std::pair<std::wstring, uint64_t>& kv) {
+                return isDropped(kv.first, canvasIds); }),
+            snap.canvasGens.end());
     }
 
     void App_OnServerSyncDone(SyncDonePayload* payload) {
@@ -849,6 +935,8 @@ namespace {
         std::vector<Tombstone> delNotes = std::move(payload->serverDeletedNotes);
         std::vector<NoteFolder> folders = std::move(payload->serverFolders);
         std::vector<Tombstone> delFolders = std::move(payload->serverDeletedFolders);
+        std::vector<Canvas> canvases = std::move(payload->serverCanvases);
+        std::vector<Tombstone> delCanvases = std::move(payload->serverDeletedCanvases);
         std::vector<ServerConflictInfo> conflicts =
             std::move(payload->serverConflicts);
         std::vector<std::wstring> skippedTaskIds =
@@ -857,6 +945,8 @@ namespace {
             std::move(payload->serverSkippedNoteIds);
         std::vector<std::wstring> skippedFolderIds =
             std::move(payload->serverSkippedFolderIds);
+        std::vector<std::wstring> skippedCanvasIds =
+            std::move(payload->serverSkippedCanvasIds);
         std::wstring skipReason = std::move(payload->serverSkipReason);
         const bool hasQuickSearch = payload->serverHasQuickSearch;
         std::wstring quickSearch = std::move(payload->serverQuickSearch);
@@ -872,11 +962,15 @@ namespace {
         }
 
         // 1. Применить дельты (pull или ответ push) к локальному состоянию.
-        ApplyServerDeltas(tasks, delTasks, notes, delNotes, folders, delFolders);
+        ApplyServerDeltas(tasks, delTasks, notes, delNotes, folders, delFolders,
+            canvases, delCanvases);
 
         // 2. Запомнить ревизию и сохранить локальное состояние в SQLite.
         ApplyServerRev(rev);
         PersistServerLocalState();
+        if (!canvases.empty() || !delCanvases.empty()) {
+            Ipc::NotifyCanvasesChanged();
+        }
 
         // 2b. Серверный quick_search: применяем, только если локально нет
         // несохранённой правки. При dirty pull не затирает — правка уйдёт
@@ -923,17 +1017,20 @@ namespace {
         std::vector<std::wstring> rejectedTaskIds = std::move(skippedTaskIds);
         std::vector<std::wstring> rejectedNoteIds = std::move(skippedNoteIds);
         std::vector<std::wstring> rejectedFolderIds = std::move(skippedFolderIds);
+        std::vector<std::wstring> rejectedCanvasIds = std::move(skippedCanvasIds);
         std::wstring rejectReason = skipReason;
         // Отказ настройки (settings/quick_search) обрабатывается отдельно:
         // её id нельзя класть в rejectedNoteIds (подтвердилась бы как заметка),
         // а outbox/dirty настройки должны остаться и уйти повтором.
         bool settingsRejected = false;
         const size_t localSkippedCount = rejectedTaskIds.size() +
-            rejectedNoteIds.size() + rejectedFolderIds.size();
+            rejectedNoteIds.size() + rejectedFolderIds.size() +
+            rejectedCanvasIds.size();
         for (const auto& ci : conflicts) {
             if (ci.reason == L"server_newer") continue;   // решается перечитыванием
             if (ci.entity == L"tasks") rejectedTaskIds.push_back(ci.id);
             else if (ci.entity == L"note_folders") rejectedFolderIds.push_back(ci.id);
+            else if (ci.entity == L"canvases") rejectedCanvasIds.push_back(ci.id);
             else if (ci.entity == L"settings") settingsRejected = true;
             else rejectedNoteIds.push_back(ci.id);        // notes / note_texts
             const std::wstring why = ServerConflictReasonText(ci.reason);
@@ -961,16 +1058,18 @@ namespace {
             committed.settingsGen = 0;
         }
         if (!rejectedTaskIds.empty() || !rejectedNoteIds.empty() ||
-            !rejectedFolderIds.empty()) {
+            !rejectedFolderIds.empty() || !rejectedCanvasIds.empty()) {
             DropFromDirtySnapshot(committed, rejectedTaskIds, rejectedNoteIds,
-                rejectedFolderIds);
+                rejectedFolderIds, rejectedCanvasIds);
         }
         ServerSync::CommitDirty(committed);
         FinishServerCycleOk();
         if (!rejectedTaskIds.empty() || !rejectedNoteIds.empty() ||
-            !rejectedFolderIds.empty() || settingsRejected) {
+            !rejectedFolderIds.empty() || !rejectedCanvasIds.empty() ||
+            settingsRejected) {
             const size_t rejected = rejectedTaskIds.size() +
                 rejectedNoteIds.size() + rejectedFolderIds.size() +
+                rejectedCanvasIds.size() +
                 (settingsRejected ? 1 : 0);
             if (rejectReason.empty()) rejectReason = Tr(L"lng_unknown_reason");
             const std::wstring warn = Lang_Format(

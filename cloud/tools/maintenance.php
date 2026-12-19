@@ -137,7 +137,7 @@ try {
 }
 
 // Компакция надгробий — физическое удаление записей, удалённых больше
-// TOMBSTONE_RETENTION_DAYS назад (tasks/notes/note_texts/files, deleted = 1).
+// TOMBSTONE_RETENTION_DAYS назад (tasks/notes/note_texts/canvases/files, deleted = 1).
 // Тоже без флагов в каждом прогоне; защита от «воскрешения» — prune_before в user_rev.
 try {
     $tombDays = $tombstoneOverride ?? (int) cfg('TOMBSTONE_RETENTION_DAYS', 90);
@@ -146,11 +146,12 @@ try {
         echo "tombstones: disabled (TOMBSTONE_RETENTION_DAYS=0)\n";
     } elseif ($dryRun) {
         echo sprintf(
-            "tombstones: would prune tasks=%d note_folders=%d notes=%d note_texts=%d files=%d blobs=%d bytes=%d (days=%d, cutoff=%s)\n",
+            "tombstones: would prune tasks=%d note_folders=%d notes=%d note_texts=%d canvases=%d files=%d blobs=%d bytes=%d (days=%d, cutoff=%s)\n",
             $tp['tasks'],
             $tp['note_folders'],
             $tp['notes'],
             $tp['note_texts'],
+            $tp['canvases'],
             $tp['files'],
             $tp['blobs'],
             $tp['bytes'],
@@ -159,11 +160,12 @@ try {
         );
     } else {
         echo sprintf(
-            "tombstones: pruned tasks=%d note_folders=%d notes=%d note_texts=%d files=%d blobs=%d bytes=%d (days=%d, cutoff=%s, watermark_users=%d)\n",
+            "tombstones: pruned tasks=%d note_folders=%d notes=%d note_texts=%d canvases=%d files=%d blobs=%d bytes=%d (days=%d, cutoff=%s, watermark_users=%d)\n",
             $tp['tasks'],
             $tp['note_folders'],
             $tp['notes'],
             $tp['note_texts'],
+            $tp['canvases'],
             $tp['files'],
             $tp['blobs'],
             $tp['bytes'],

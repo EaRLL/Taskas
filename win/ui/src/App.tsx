@@ -4,6 +4,7 @@ import {sendMessage,onMessage} from './ipc';
 import {TasksProvider,useTasks} from './store/tasks';
 import {NotesProvider,useNotes} from './store/notes';
 import {ShareProvider} from './store/share';
+import {CanvasesProvider} from './store/canvases';
 import {ThemeProvider} from './store/theme';
 import {SyncStatusProvider,useSyncStatus} from './store/syncStatus';
 import TaskList from './components/TaskList';
@@ -15,6 +16,7 @@ import TagCloud from './components/TagCloud';
 import NotesPanel from './components/NotesPanel';
 import NoteWindow from './components/NoteWindow';
 import SharePanel from './components/SharePanel';
+import CanvasPanel from './components/CanvasPanel';
 import StatusBar from './components/StatusBar';
 import SideRail,{type AppTab} from './components/SideRail';
 import TaskBoard from './components/TaskBoard';
@@ -221,6 +223,7 @@ const AppInner: React.FC=() => {
     const [customColumns,setCustomColumns]=useState<CustomBoardColumn[]>([]);
     const [taskScale,setTaskScale]=useState(DEFAULT_TASK_SCALE);
     const [taskScalePreview,setTaskScalePreview]=useState<number|null>(null);
+    const [canvasTitle,setCanvasTitle]=useState<string|null>(null);
 
     // Версия и состояние окна для кастомной шапки (без нативного заголовка).
     useEffect(() => {
@@ -325,6 +328,7 @@ const AppInner: React.FC=() => {
     const sectionLabel=tab==='tasks'
         ? `${t('lng_tasks')} / ${effectiveTaskView==='board'? t('lng_task_view_board'):t('lng_task_view_list')}`
         : tab==='notes'? t('lng_notes')
+        : tab==='canvas'? (canvasTitle? `${t('lng_canvas')} / ${canvasTitle}` : t('lng_canvas'))
         : tab==='calendar'? t('lng_calendar')
         : tab==='tags'? t('lng_nav_labels')
         : t('lng_share');
@@ -486,6 +490,9 @@ const AppInner: React.FC=() => {
                         </>
                     )}
                     {tab==='notes'&&<NotesPanel disabled={uiLocked} />}
+                    {tab==='canvas'&&(
+                        <CanvasPanel disabled={uiLocked} onActiveTitleChange={setCanvasTitle} />
+                    )}
                     {tab==='calendar'&&(
                         <CalendarPanel
                             disabled={uiLocked}
@@ -584,8 +591,10 @@ const App: React.FC=() => {
                     <TasksProvider>
                         <NotesProvider>
                             <ShareProvider>
-                                <MarkdownExtras onIssue={handleScriptIssue} />
-                                <AppInner />
+                                <CanvasesProvider>
+                                    <MarkdownExtras onIssue={handleScriptIssue} />
+                                    <AppInner />
+                                </CanvasesProvider>
                             </ShareProvider>
                         </NotesProvider>
                     </TasksProvider>

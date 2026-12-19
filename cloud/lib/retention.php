@@ -30,12 +30,12 @@ require_once __DIR__ . '/files.php';
 /**
  * Удалить надгробия старше $days дней.
  *
- * @return array{tasks:int,note_folders:int,notes:int,note_texts:int,files:int,blobs:int,bytes:int,cutoff:string,disabled:bool,watermark_users:int}
+ * @return array{tasks:int,note_folders:int,notes:int,note_texts:int,canvases:int,files:int,blobs:int,bytes:int,cutoff:string,disabled:bool,watermark_users:int}
  */
 function prune_tombstones(PDO $pdo, int $days, int $limit = 500, bool $dryRun = false): array
 {
     $result = [
-        'tasks' => 0, 'note_folders' => 0, 'notes' => 0, 'note_texts' => 0, 'files' => 0,
+        'tasks' => 0, 'note_folders' => 0, 'notes' => 0, 'note_texts' => 0, 'canvases' => 0, 'files' => 0,
         'blobs' => 0, 'bytes' => 0, 'cutoff' => '', 'disabled' => false, 'watermark_users' => 0,
     ];
     if ($days <= 0) {
@@ -59,6 +59,7 @@ function prune_tombstones(PDO $pdo, int $days, int $limit = 500, bool $dryRun = 
         $result['tasks'] = $count($pdo, 'tasks');
         $result['note_folders'] = $count($pdo, 'note_folders');
         $result['notes'] = $count($pdo, 'notes');
+        $result['canvases'] = $count($pdo, 'canvases');
         $result['files'] = $count($pdo, 'files');
         $stmt = $pdo->prepare(
             'SELECT COUNT(*) FROM note_texts t JOIN notes n '
@@ -118,6 +119,14 @@ function prune_tombstones(PDO $pdo, int $days, int $limit = 500, bool $dryRun = 
     $notesSel->execute();
     $noteRows = $notesSel->fetchAll();
 
+    $canvasesSel = $pdo->prepare(
+        'SELECT user_id, id, rev FROM canvases WHERE deleted = 1 AND updated_at < ? ORDER BY rev ASC LIMIT ?'
+    );
+    $canvasesSel->bindValue(1, $cutoff, PDO::PARAM_STR);
+    $canvasesSel->bindValue(2, $limit, PDO::PARAM_INT);
+    $canvasesSel->execute();
+    $canvasRows = $canvasesSel->fetchAll();
+
     $filesSel = $pdo->prepare(
         'SELECT user_id, id, rev, sha256 FROM files WHERE deleted = 1 AND updated_at < ? ORDER BY rev ASC LIMIT ?'
     );
@@ -126,7 +135,7 @@ function prune_tombstones(PDO $pdo, int $days, int $limit = 500, bool $dryRun = 
     $filesSel->execute();
     $fileRows = $filesSel->fetchAll();
 
-    /** @var array<int,array{tasks:list<array<string,mixed>>,note_folders:list<array<string,mixed>>,notes:list<array<string,mixed>>,files:list<array<string,mixed>>}> $byUser */
+    /** @var array<int,array{tasks:list<array<string,mixed>>,note_folders:list<array<string,mixed>>,notes:list<array<string,mixed>>,canvases:list<array<string,mixed>>,files:list<array<string,mixed>>}> $byUser */
     $byUser = [];
     foreach ($taskRows as $row) {
         $byUser[(int) $row['user_id']]['tasks'][] = $row;
@@ -136,6 +145,9 @@ function prune_tombstones(PDO $pdo, int $days, int $limit = 500, bool $dryRun = 
     }
     foreach ($noteRows as $row) {
         $byUser[(int) $row['user_id']]['notes'][] = $row;
+    }
+    foreach ($canvasRows as $row) {
+        $byUser[(int) $row['user_id']]['canvases'][] = $row;
     }
     foreach ($fileRows as $row) {
         $byUser[(int) $row['user_id']]['files'][] = $row;
@@ -149,7 +161,7 @@ function prune_tombstones(PDO $pdo, int $days, int $limit = 500, bool $dryRun = 
             // строку, которую параллельно восстановили или обновили.
             rev_lock_next($pdo, $uid);
 
-            $counts = ['tasks' => 0, 'note_folders' => 0, 'notes' => 0, 'note_texts' => 0, 'files' => 0];
+            $counts = ['tasks' => 0, 'note_folders' => 0, 'notes' => 0, 'note_texts' => 0, 'canvases' => 0, 'files' => 0];
             $maxRev = 0;
 
             $delTask = $pdo->prepare(
@@ -191,6 +203,17 @@ function prune_tombstones(PDO $pdo, int $days, int $limit = 500, bool $dryRun = 
                 $counts['note_texts'] += $delText->rowCount();
             }
 
+            $delCanvas = $pdo->prepare(
+                'DELETE FROM canvases WHERE user_id = ? AND id = ? AND deleted = 1 AND updated_at < ? AND rev = ?'
+            );
+            foreach ($group['canvases'] ?? [] as $row) {
+                $delCanvas->execute([$uid, (string) $row['id'], $cutoff, (int) $row['rev']]);
+                if ($delCanvas->rowCount() === 1) {
+                    $counts['canvases']++;
+                    $maxRev = max($maxRev, (int) $row['rev']);
+                }
+            }
+
             $delFile = $pdo->prepare(
                 'DELETE FROM files WHERE user_id = ? AND id = ? AND deleted = 1 AND updated_at < ? AND rev = ?'
             );
@@ -220,6 +243,7 @@ function prune_tombstones(PDO $pdo, int $days, int $limit = 500, bool $dryRun = 
         $result['note_folders'] += $counts['note_folders'];
         $result['notes'] += $counts['notes'];
         $result['note_texts'] += $counts['note_texts'];
+        $result['canvases'] += $counts['canvases'];
         $result['files'] += $counts['files'];
         $result['watermark_users'] += $counts['watermark'];
 

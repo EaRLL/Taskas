@@ -21,6 +21,7 @@
 #include "PinDialog.h"
 #include "UtfConv.h"
 #include "NotesStore.h"
+#include "CanvasStore.h"
 #include "SyncMode.h"
 #include "SqlStore.h"
 #include "UiHost.h"
@@ -527,6 +528,7 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, PWSTR, int nCmdShow) {
 
     // Локальная модель: задачи и заметки из SQLite в память.
     NotesStore_LoadLocal();
+    CanvasStore_LoadLocal();
     SqlStore::LoadTasksIntoMemory();
     // Порядок строк в SQLite не обязан совпадать с сортировкой списка:
     // пересортировываем так же, как после любого изменения в UI.

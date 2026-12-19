@@ -315,8 +315,27 @@ namespace Ipc {
         Reply(j);
     }
 
+    static json CanvasToJson(const Canvas& c) {
+        json item;
+        item["id"] = W2U8(c.id);
+        item["title"] = W2U8(c.title);
+        item["data"] = W2U8(c.data);
+        item["modified"] = W2U8(c.modified);
+        return item;
+    }
+
+    static void ReplyCanvases(const char* type) {
+        json j;
+        j["type"] = type;
+        json arr = json::array();
+        for (const auto& c : g_canvases) arr.push_back(CanvasToJson(c));
+        j["payload"]["canvases"] = std::move(arr);
+        Reply(j);
+    }
+
     void NotifyTasksChanged() { ReplyTasks("TASKS_UPDATED"); }
     void NotifyNotesChanged() { ReplyNotes("NOTES_UPDATED"); }
+    void NotifyCanvasesChanged() { ReplyCanvases("CANVASES_UPDATED"); }
 
     // Ответ окну заметки на SAVE_NOTE_TEXT. UI (NoteWindow.tsx) ждёт именно
     // NOTE_SAVE_RESULT с payload.id, а не NOTES_UPDATED: без него окно
@@ -1618,6 +1637,106 @@ namespace Ipc {
         if (type == "GET_NOTES") {
             ReloadNotesFromDisk();
             ReplyNotes("NOTES");
+            return;
+        }
+        if (type == "GET_CANVASES") {
+            ReplyCanvases("CANVASES");
+            return;
+        }
+        if (type == "SAVE_CANVAS") {
+            if (!j.contains("payload") || !j["payload"].contains("canvas") ||
+                !j["payload"]["canvas"].is_object())
+            {
+                ReplyError("SAVE_CANVAS: missing payload.canvas", "canvas_save");
+                return;
+            }
+            const auto& c = j["payload"]["canvas"];
+            if (!c.contains("id") || !c["id"].is_string() ||
+                !c.contains("data") || !c["data"].is_string())
+            {
+                ReplyError(W2U8(Tr(L"lng_failed_save")), "canvas_save");
+                return;
+            }
+            const std::wstring id = U82W(c.value("id", std::string{}));
+            if (!IsValidClientEntityId(id)) {
+                ReplyError(W2U8(Tr(L"lng_invalid_identifier")), "canvas_save");
+                return;
+            }
+            std::wstring title = U82W(c.value("title", std::string{}));
+            if (title.size() > 255) title.resize(255);
+            const std::wstring data = U82W(c.value("data", std::string{}));
+
+            Canvas* existing = nullptr;
+            for (auto& item : g_canvases) {
+                if (item.id == id) { existing = &item; break; }
+            }
+            if (existing && existing->title == title && existing->data == data) {
+                // UI может прислать тот же снимок при переключении вкладки —
+                // не двигаем modified, rev и outbox без реального изменения.
+                ReplyCanvases("CANVASES_UPDATED");
+                return;
+            }
+            Canvas old;
+            const bool had = existing != nullptr;
+            if (had) old = *existing;
+            if (existing) {
+                existing->title = title;
+                existing->data = data;
+                existing->modified = NotesStore_MakeId();
+            }
+            else {
+                Canvas cnew;
+                cnew.id = id;
+                cnew.title = title;
+                cnew.data = data;
+                cnew.modified = NotesStore_MakeId();
+                g_canvases.push_back(std::move(cnew));
+            }
+            if (!SqlStore::SaveCanvases(g_canvases, g_deletedCanvases)) {
+                if (had) {
+                    for (auto& item : g_canvases) {
+                        if (item.id == id) { item = old; break; }
+                    }
+                }
+                else {
+                    g_canvases.erase(
+                        std::remove_if(g_canvases.begin(), g_canvases.end(),
+                            [&](const Canvas& item) { return item.id == id; }),
+                        g_canvases.end());
+                }
+                ReplyError(W2U8(Tr(L"lng_failed_save")), "canvas_save", id);
+                return;
+            }
+            if (W2U8(data).size() > kServerMaxCanvasBytes) {
+                App_SetStatus(Tr(L"lng_canvas_size_limit_exceeded_4_mib"), false);
+            }
+            ServerSync::MarkCanvasDirty(id);
+            if (g_syncMode == SyncMode::Server && ServerSync::IsConfigured()) {
+                App_ServerSyncAsync();
+            }
+            ReplyCanvases("CANVASES_UPDATED");
+            return;
+        }
+        if (type == "DELETE_CANVAS") {
+            if (!j.contains("payload") || !j["payload"].contains("id")) {
+                ReplyError("DELETE_CANVAS: missing payload.id", "canvas_delete");
+                return;
+            }
+            const std::wstring id = U82W(j["payload"].value("id", std::string{}));
+            if (!IsValidClientEntityId(id)) {
+                ReplyError(W2U8(Tr(L"lng_invalid_identifier")), "canvas_delete");
+                return;
+            }
+            MarkCanvasDeleted(id);
+            if (!SqlStore::SaveCanvases(g_canvases, g_deletedCanvases)) {
+                ReplyError(W2U8(Tr(L"lng_failed_save")), "canvas_delete", id);
+                return;
+            }
+            ServerSync::MarkCanvasDirty(id);
+            if (g_syncMode == SyncMode::Server && ServerSync::IsConfigured()) {
+                App_ServerSyncAsync();
+            }
+            ReplyCanvases("CANVASES_UPDATED");
             return;
         }
         if (type == "GET_NOTE_TEXT") {

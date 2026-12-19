@@ -17,12 +17,12 @@ function stageText(status: {stage: number; errorText: string; stageCur?: number;
         case 2: return {text: t('lng_connected_successfully'),isError: false};
         case 3: return {text: t('lng_syncing_tasks'),isError: false};
         case 4: return {text: t('lng_syncing_tasks'),isError: false};
-        case 5: return {text: t('lng_syncing_notes'),isError: false};
+        case 5: return {text: t('lng_syncing_data'),isError: false};
         case 6: {
             const cur=status.stageCur??0;
             const tot=status.stageTotal??0;
-            if(tot>0&&cur>0) return {text: t('lng_syncing_notes_2',{cur,total:tot}),isError: false};
-            return {text: t('lng_syncing_notes'),isError: false};
+            if(tot>0&&cur>0) return {text: t('lng_syncing_data_2',{cur,total:tot}),isError: false};
+            return {text: t('lng_syncing_data'),isError: false};
         }
         case 8: return {text: '⚠ '+(status.errorText||t('lng_sync_error')),isError: true};
         // Неизвестная стадия: лучше показать, что синхронизация идёт,

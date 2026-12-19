@@ -25,12 +25,17 @@ import TaskDateDialog from './components/dialogs/TaskDateDialog';
 import {Task,isSETTINGS,isWINDOW_STATE,isMARKDOWN_EXTRAS,MarkdownAsset} from './ipc/types';
 import {YMD} from './lib/calendar';
 import {
+    DEFAULT_BOARD_FIXED_WIDTH,
     DEFAULT_BOARD_COLUMNS,
     DEFAULT_TASK_SCALE,
-    hasBoardColumns,
+    hasAnyBoardColumns,
+    normalizeBoardFixedWidth,
     normalizeBoardColumns,
+    normalizeCustomColumns,
     normalizeTaskScale,
+    type BoardFixedWidth,
     type BoardColumns,
+    type CustomBoardColumn,
 } from './lib/taskDisplay';
 import {t} from './i18n';
 
@@ -212,6 +217,8 @@ const AppInner: React.FC=() => {
     const [maximized,setMaximized]=useState(false);
     const [headerChecked,setHeaderChecked]=useState(false);
     const [boardColumns,setBoardColumns]=useState<BoardColumns>(DEFAULT_BOARD_COLUMNS);
+    const [boardFixedWidth,setBoardFixedWidth]=useState<BoardFixedWidth>(DEFAULT_BOARD_FIXED_WIDTH);
+    const [customColumns,setCustomColumns]=useState<CustomBoardColumn[]>([]);
     const [taskScale,setTaskScale]=useState(DEFAULT_TASK_SCALE);
     const [taskScalePreview,setTaskScalePreview]=useState<number|null>(null);
 
@@ -221,6 +228,8 @@ const AppInner: React.FC=() => {
             if(isSETTINGS(msg)) {
                 setAppVersion(msg.payload.version??'');
                 setBoardColumns(normalizeBoardColumns(msg.payload.tasks?.boardColumns));
+                setBoardFixedWidth(normalizeBoardFixedWidth(msg.payload.tasks?.boardFixedWidth));
+                setCustomColumns(normalizeCustomColumns(msg.payload.tasks?.customColumns));
                 setTaskScale(normalizeTaskScale(msg.payload.tasks?.scale));
             } else if(isWINDOW_STATE(msg)) {
                 setMaximized(msg.payload.maximized);
@@ -297,7 +306,7 @@ const AppInner: React.FC=() => {
     const reschedulingTask: Task|null=
         rescheduleTaskId? tasks.find((t) => t.id===rescheduleTaskId)??null:null;
 
-    const boardAvailable=hasBoardColumns(boardColumns);
+    const boardAvailable=hasAnyBoardColumns(boardColumns,customColumns);
     const effectiveTaskView: TaskView=boardAvailable? taskView:'list';
     // Масштаб обновляется сразу при движении ползунка, но сохраняется только
     // по «Применить». Закрытие/отмена настроек возвращает сохранённое значение.
@@ -469,6 +478,8 @@ const AppInner: React.FC=() => {
                                         onAddTask={(date) => { setAddDate(date); setShowAdd(true); }}
                                         disabled={uiLocked}
                                         boardColumns={boardColumns}
+                                        customColumns={customColumns}
+                                        boardFixedWidth={boardFixedWidth}
                                     />
                                 )}
                             </div>

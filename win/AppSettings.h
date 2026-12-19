@@ -39,6 +39,9 @@ extern bool         g_tasksBoardToday;
 extern bool         g_tasksBoardTomorrow;
 extern bool         g_tasksBoardLater;
 extern bool         g_tasksBoardNone;
+extern bool         g_tasksBoardFixedWidth;
+extern int          g_tasksBoardFixedWidthPx;
+extern std::wstring g_tasksBoardCustomColumns;
 extern int          g_tasksScalePercent;
 // Размер главного окна (локально; позиция не запоминается — окно центрируется).
 extern int          g_windowWidth;

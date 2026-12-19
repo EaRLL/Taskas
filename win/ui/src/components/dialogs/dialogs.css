@@ -126,6 +126,177 @@
     font-variant-numeric: tabular-nums;
 }
 
+.task-scale-slider:disabled {
+    opacity: 0.45;
+    cursor: default;
+}
+
+/* Настройки → Задачи → Доска: фиксированная ширина колонок. */
+.task-toggle-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    margin-bottom: 4px;
+}
+
+.task-toggle-label {
+    color: var(--taskas-text);
+    font-size: var(--taskas-fs-small);
+    font-weight: 600;
+    line-height: 1.3;
+    cursor: pointer;
+}
+
+.task-toggle {
+    position: relative;
+    flex: 0 0 auto;
+    width: 40px;
+    height: 22px;
+    display: inline-flex;
+    cursor: pointer;
+}
+
+.task-toggle input {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    margin: 0;
+    opacity: 0;
+}
+
+.task-toggle-track {
+    position: absolute;
+    inset: 0;
+    border-radius: 999px;
+    background: var(--taskas-border);
+    transition: background-color 0.15s ease;
+}
+
+.task-toggle-thumb {
+    position: absolute;
+    top: 3px;
+    left: 3px;
+    width: 16px;
+    height: 16px;
+    border-radius: 50%;
+    background: var(--taskas-surface);
+    box-shadow: 0 1px 2px rgba(0, 0, 0, 0.25);
+    transition: transform 0.15s ease, background-color 0.15s ease;
+}
+
+.task-toggle input:checked + .task-toggle-track {
+    background: var(--taskas-accent);
+}
+
+.task-toggle input:checked + .task-toggle-track .task-toggle-thumb {
+    transform: translateX(18px);
+    background: var(--taskas-on-accent);
+}
+
+.task-toggle input:focus-visible + .task-toggle-track {
+    outline: 2px solid var(--taskas-accent);
+    outline-offset: 2px;
+}
+
+/* Настройки → Задачи → Доска: поле «Свои колонки» с облачками. */
+.task-custom-columns-field {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+    min-height: 40px;
+    padding: 6px 8px;
+    border: 1px solid var(--taskas-border);
+    border-radius: var(--taskas-radius-sm);
+    background: var(--taskas-bg);
+    box-sizing: border-box;
+}
+
+.task-custom-column-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    max-width: 100%;
+    height: 26px;
+    padding: 0 4px 0 8px;
+    border: 1px solid var(--taskas-border);
+    border-radius: 999px;
+    background: var(--taskas-surface-2);
+    color: var(--taskas-text);
+    font-size: var(--taskas-fs-xs);
+    font-weight: 600;
+    line-height: 1;
+}
+
+.task-custom-column-dot {
+    width: 9px;
+    height: 9px;
+    flex: 0 0 auto;
+    border-radius: 50%;
+}
+
+.task-custom-column-text {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.task-custom-column-remove {
+    width: 18px;
+    height: 18px;
+    flex: 0 0 auto;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    padding: 0;
+    border: none;
+    border-radius: 50%;
+    background: transparent;
+    color: var(--taskas-text-dim);
+    font-family: inherit;
+    font-size: 15px;
+    line-height: 1;
+    cursor: pointer;
+}
+
+.task-custom-column-remove:hover {
+    background: var(--taskas-row-hover);
+    color: var(--taskas-text);
+}
+
+.task-custom-column-remove:focus-visible {
+    outline: 2px solid var(--taskas-accent);
+    outline-offset: 1px;
+}
+
+.task-custom-columns-add {
+    width: 28px;
+    height: 28px;
+    flex: 0 0 auto;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    padding: 0;
+    border: 1px dashed var(--taskas-border);
+    border-radius: 8px;
+    background: transparent;
+    color: var(--taskas-accent);
+    cursor: pointer;
+    transition: background-color 0.12s ease, border-color 0.12s ease;
+}
+
+.task-custom-columns-add:hover {
+    background: var(--taskas-accent-soft);
+    border-color: transparent;
+}
+
+.task-custom-columns-add:focus-visible {
+    outline: 2px solid var(--taskas-accent);
+    outline-offset: 1px;
+}
+
 .modal-input, .modal-textarea {
     background: var(--taskas-bg);
     border: 1px solid var(--taskas-border);

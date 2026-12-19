@@ -1,19 +1,29 @@
 import React,{useEffect,useRef,useState} from 'react';
 import Modal from './Modal';
+import CustomColumnDialog from './CustomColumnDialog';
 import {SettingsPayload,SettingsSavePayload,isSETTINGS,isSERVER_TEST_RESULT} from '../../ipc/types';
 import type {LanguageInfo} from '../../i18n';
 import {t} from '../../i18n';
 import {sendMessage,onMessage} from '../../ipc';
 import {
+    BOARD_FIXED_WIDTH_MAX,
+    BOARD_FIXED_WIDTH_MIN,
+    BOARD_FIXED_WIDTH_STEP,
     BOARD_COLUMN_KEYS,
+    DEFAULT_BOARD_FIXED_WIDTH,
     DEFAULT_BOARD_COLUMNS,
     DEFAULT_TASK_SCALE,
     TASK_SCALE_MAX,
     TASK_SCALE_MIN,
+    createCustomColumnId,
+    normalizeBoardFixedWidth,
     normalizeBoardColumns,
+    normalizeCustomColumns,
     normalizeTaskScale,
+    type BoardFixedWidth,
     type BoardColumnKey,
     type BoardColumns,
+    type CustomBoardColumn,
 } from '../../lib/taskDisplay';
 import './dialogs.css';
 
@@ -56,6 +66,8 @@ const SettingsDialog: React.FC<{
     const [hideCompleted,setHideCompleted]=useState(false);
     const [quickSearch,setQuickSearch]=useState('');
     const [boardColumns,setBoardColumns]=useState<BoardColumns>(DEFAULT_BOARD_COLUMNS);
+    const [boardFixedWidth,setBoardFixedWidth]=useState<BoardFixedWidth>(DEFAULT_BOARD_FIXED_WIDTH);
+    const [customColumns,setCustomColumns]=useState<CustomBoardColumn[]>([]);
     const [taskScale,setTaskScale]=useState(DEFAULT_TASK_SCALE);
     const [sync,setSync]=useState(2);
     // Язык интерфейса: применяется только по кнопке «Применить».
@@ -81,6 +93,7 @@ const SettingsDialog: React.FC<{
     const [applying,setApplying]=useState(false);
     const [applyError,setApplyError]=useState<string|null>(null);
     const [confirmCancel,setConfirmCancel]=useState(false);
+    const [showColumnDialog,setShowColumnDialog]=useState(false);
 
     // Снимок полей, загруженных из настроек: по нему считаем «есть правки».
     const loadedRef=useRef<string|null>(null);
@@ -93,7 +106,7 @@ const SettingsDialog: React.FC<{
 
     const buildPayload=(): SettingsSavePayload => ({
         system: {autoSaveMinutes: autoSave,saveOnExit,hideCompleted,sync},
-        tasks: {quickSearch,boardColumns,scale:taskScale},
+        tasks: {quickSearch,boardColumns,scale:taskScale,boardFixedWidth,customColumns},
         markdown: {CssFiles: cssFiles,JsFiles: jsFiles,JsEnabled: jsEnabled},
         // Пароль отправляем только на замену. Пустое поле = «не менять»,
         // иначе C++ затрёт сохранённый пароль пустой строкой.
@@ -121,6 +134,8 @@ const SettingsDialog: React.FC<{
             quickSearch: p.tasks?.quickSearch ?? '',
             boardColumns: normalizeBoardColumns(p.tasks?.boardColumns),
             scale: normalizeTaskScale(p.tasks?.scale),
+            boardFixedWidth: normalizeBoardFixedWidth(p.tasks?.boardFixedWidth),
+            customColumns: normalizeCustomColumns(p.tasks?.customColumns),
         },
         markdown: {
             CssFiles: p.markdown.CssFiles,
@@ -150,6 +165,8 @@ const SettingsDialog: React.FC<{
         setSync(p.system.sync);
         setQuickSearch(p.tasks?.quickSearch ?? '');
         setBoardColumns(normalizeBoardColumns(p.tasks?.boardColumns));
+        setBoardFixedWidth(normalizeBoardFixedWidth(p.tasks?.boardFixedWidth));
+        setCustomColumns(normalizeCustomColumns(p.tasks?.customColumns));
         setTaskScale(normalizeTaskScale(p.tasks?.scale));
         setCssFiles(p.markdown.CssFiles);
         setJsFiles(p.markdown.JsFiles);
@@ -324,6 +341,7 @@ const SettingsDialog: React.FC<{
     ];
 
     return (
+        <>
         <Modal
             title={t('lng_settings')}
             className="settings-modal"
@@ -471,6 +489,103 @@ const SettingsDialog: React.FC<{
                                 </div>
                                 <div className="modal-hint">
                                     {t('lng_board_columns_hint')}
+                                </div>
+                            </div>
+
+                            <div className="modal-field">
+                                <div className="task-toggle-row">
+                                    <label className="task-toggle-label" htmlFor="taskas-set-board-fixed-width">
+                                        {t('lng_board_fixed_width')}
+                                    </label>
+                                    <label className="task-toggle">
+                                        <input
+                                            id="taskas-set-board-fixed-width"
+                                            type="checkbox"
+                                            role="switch"
+                                            checked={boardFixedWidth.enabled}
+                                            onChange={(e) => setBoardFixedWidth((prev) => ({
+                                                ...prev,
+                                                enabled: e.target.checked,
+                                            }))}
+                                        />
+                                        <span className="task-toggle-track" aria-hidden="true">
+                                            <span className="task-toggle-thumb" />
+                                        </span>
+                                    </label>
+                                </div>
+                                <div className="task-scale-control">
+                                    <span className="task-scale-end">{BOARD_FIXED_WIDTH_MIN} px</span>
+                                    <input
+                                        id="taskas-set-board-fixed-width-px"
+                                        className="task-scale-slider"
+                                        type="range"
+                                        min={BOARD_FIXED_WIDTH_MIN}
+                                        max={BOARD_FIXED_WIDTH_MAX}
+                                        step={BOARD_FIXED_WIDTH_STEP}
+                                        value={boardFixedWidth.width}
+                                        onChange={(e) => {
+                                            const width=Number(e.target.value);
+                                            setBoardFixedWidth((prev) => ({...prev,width}));
+                                        }}
+                                        disabled={!boardFixedWidth.enabled}
+                                        aria-label={t('lng_board_column_width')}
+                                    />
+                                    <span className="task-scale-end">{BOARD_FIXED_WIDTH_MAX} px</span>
+                                    <span className="task-scale-value">{boardFixedWidth.width} px</span>
+                                </div>
+                                <div className="modal-hint">
+                                    {t('lng_board_fixed_width_hint')}
+                                </div>
+                            </div>
+
+                            <div className="modal-field">
+                                <div className="modal-label">
+                                    {t('lng_board_custom_columns')}
+                                </div>
+                                <div
+                                    className="task-custom-columns-field"
+                                    role="group"
+                                    aria-label={t('lng_board_custom_columns')}
+                                >
+                                    {customColumns.map((column) => (
+                                        <span className="task-custom-column-chip" key={column.id}>
+                                            <span
+                                                className="task-custom-column-dot"
+                                                style={{backgroundColor: column.color}}
+                                                aria-hidden="true"
+                                            />
+                                            <span className="task-custom-column-text" title={column.query}>
+                                                {column.query}
+                                            </span>
+                                            <button
+                                                type="button"
+                                                className="task-custom-column-remove"
+                                                title={t('lng_remove_custom_column',{name: column.query})}
+                                                aria-label={t('lng_remove_custom_column',{name: column.query})}
+                                                onClick={() => setCustomColumns((prev) =>
+                                                    prev.filter((x) => x.id!==column.id)
+                                                )}
+                                            >
+                                                ×
+                                            </button>
+                                        </span>
+                                    ))}
+                                    <button
+                                        type="button"
+                                        className="task-custom-columns-add"
+                                        title={t('lng_add_custom_column')}
+                                        aria-label={t('lng_add_custom_column')}
+                                        onClick={() => setShowColumnDialog(true)}
+                                    >
+                                        <svg width="14" height="14" viewBox="0 0 24 24" fill="none"
+                                            stroke="currentColor" strokeWidth="2" strokeLinecap="round"
+                                            aria-hidden="true">
+                                            <path d="M12 5v14M5 12h14" />
+                                        </svg>
+                                    </button>
+                                </div>
+                                <div className="modal-hint">
+                                    {t('lng_board_custom_columns_hint')}
                                 </div>
                             </div>
 
@@ -628,6 +743,19 @@ const SettingsDialog: React.FC<{
                 </div>
             </div>
         </Modal>
+        {showColumnDialog&&(
+            <CustomColumnDialog
+                onClose={() => setShowColumnDialog(false)}
+                onAdd={(column) => {
+                    setCustomColumns((prev) => [...prev, {
+                        id: createCustomColumnId(),
+                        query: column.query,
+                        color: column.color,
+                    }]);
+                }}
+            />
+        )}
+        </>
     );
 };
 

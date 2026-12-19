@@ -1,7 +1,7 @@
 // types.ts — типы сообщений IPC и модели данных.
 
 import type {LanguageInfo,LanguagePayload} from '../i18n';
-import type {BoardColumns} from '../lib/taskDisplay';
+import type {BoardColumns,BoardFixedWidth,CustomBoardColumn} from '../lib/taskDisplay';
 
 export type TaskState=0|1|2;
 export type TaskPriority=-1|0|1|2|3|4;
@@ -89,6 +89,10 @@ export interface SettingsPayload {
         boardColumns?: BoardColumns;
         /** Локальный масштаб блока задач, 50..150 %. */
         scale?: number;
+        /** Локальный режим фиксированной ширины колонок доски. */
+        boardFixedWidth?: BoardFixedWidth;
+        /** Локальные пользовательские колонки доски. */
+        customColumns?: CustomBoardColumn[];
     };
     markdown: {
         CssFiles: string;
@@ -125,6 +129,8 @@ export interface SettingsSavePayload {
         quickSearch: string;
         boardColumns: BoardColumns;
         scale: number;
+        boardFixedWidth: BoardFixedWidth;
+        customColumns: CustomBoardColumn[];
     };
     markdown: SettingsPayload['markdown'];
     server: {url: string; login: string; password?: string};

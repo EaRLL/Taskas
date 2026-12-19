@@ -25,6 +25,9 @@ bool         g_tasksBoardToday = true;
 bool         g_tasksBoardTomorrow = true;
 bool         g_tasksBoardLater = true;
 bool         g_tasksBoardNone = true;
+bool         g_tasksBoardFixedWidth = false;
+int          g_tasksBoardFixedWidthPx = 400;
+std::wstring g_tasksBoardCustomColumns = L"[]";
 int          g_tasksScalePercent = 100;
 int          g_windowWidth = 1040;
 int          g_windowHeight = 735;
@@ -209,6 +212,13 @@ bool AppSettings_Load() {
     g_tasksBoardTomorrow = GetBool(L"tasks.board.tomorrow", true);
     g_tasksBoardLater = GetBool(L"tasks.board.later", true);
     g_tasksBoardNone = GetBool(L"tasks.board.none", true);
+    g_tasksBoardFixedWidth = GetBool(L"tasks.board.fixedWidth", false);
+    {
+        const int width = GetInt(L"tasks.board.fixedWidthPx", 400);
+        g_tasksBoardFixedWidthPx = width < 400 ? 400 : (width > 1500 ? 1500 : width);
+    }
+    g_tasksBoardCustomColumns = GetStr(L"tasks.board.customColumns", L"[]");
+    if (g_tasksBoardCustomColumns.empty()) g_tasksBoardCustomColumns = L"[]";
     {
         const int scale = GetInt(L"tasks.scale", 100);
         g_tasksScalePercent = scale < 50 ? 50 : (scale > 150 ? 150 : scale);
@@ -273,6 +283,9 @@ bool AppSettings_Save() {
     kv.emplace_back(L"tasks.board.tomorrow", BoolToW(g_tasksBoardTomorrow));
     kv.emplace_back(L"tasks.board.later", BoolToW(g_tasksBoardLater));
     kv.emplace_back(L"tasks.board.none", BoolToW(g_tasksBoardNone));
+    kv.emplace_back(L"tasks.board.fixedWidth", BoolToW(g_tasksBoardFixedWidth));
+    kv.emplace_back(L"tasks.board.fixedWidthPx", IntToW(g_tasksBoardFixedWidthPx));
+    kv.emplace_back(L"tasks.board.customColumns", g_tasksBoardCustomColumns);
     kv.emplace_back(L"tasks.scale", IntToW(g_tasksScalePercent));
     kv.emplace_back(L"window.width", IntToW(g_windowWidth));
     kv.emplace_back(L"window.height", IntToW(g_windowHeight));

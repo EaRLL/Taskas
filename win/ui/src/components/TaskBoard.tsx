@@ -5,7 +5,12 @@ import {todayYMD,type YMD} from '../lib/calendar';
 import {t,useLanguageVersion} from '../i18n';
 import TaskRow from './TaskRow';
 import type {TaskFilterType} from './TaskFilterChips';
-import {type BoardColumnKey,type BoardColumns} from '../lib/taskDisplay';
+import {
+    type BoardColumnKey,
+    type BoardColumns,
+    type BoardFixedWidth,
+    type CustomBoardColumn,
+} from '../lib/taskDisplay';
 import './task-board.css';
 
 type BoardTasks=Record<BoardColumnKey,Task[]>;
@@ -24,6 +29,22 @@ function nextDay(y: YMD): YMD {
     return {year: d.getFullYear(),month: d.getMonth()+1,day: d.getDate()};
 }
 
+function sortBoardList(list: Task[],recent: boolean): void {
+    list.sort((a,b) => {
+        // Важные задачи всегда выше обычных, но без текстовых
+        // разделителей внутри колонки.
+        const ia=a.state===0? 0:1;
+        const ib=b.state===0? 0:1;
+        if(ia!==ib) return ia-ib;
+        if(recent) return b.id.localeCompare(a.id);
+        const da=dueDayNumber(a);
+        const db=dueDayNumber(b);
+        const va=da===null? Number.MAX_SAFE_INTEGER:da;
+        const vb=db===null? Number.MAX_SAFE_INTEGER:db;
+        return va-vb;
+    });
+}
+
 interface Props {
     activeFilter: TaskFilterType;
     onEditTask?: (id: string) => void;
@@ -31,10 +52,12 @@ interface Props {
     onSelectTag?: (tag: string) => void;
     onAddTask?: (date: YMD|null) => void;
     boardColumns: BoardColumns;
+    customColumns: CustomBoardColumn[];
+    boardFixedWidth: BoardFixedWidth;
     disabled?: boolean;
 }
 
-const TaskBoard: React.FC<Props>=({activeFilter,onEditTask,onRescheduleTask,onSelectTag,onAddTask,boardColumns,disabled}) => {
+const TaskBoard: React.FC<Props>=({activeFilter,onEditTask,onRescheduleTask,onSelectTag,onAddTask,boardColumns,customColumns,boardFixedWidth,disabled}) => {
     const {tasks,loading,error,searchQuery,toggleTask,updateTaskText,refresh}=useTasks();
     useLanguageVersion();
     const [,setDayTick]=useState(0);
@@ -50,7 +73,7 @@ const TaskBoard: React.FC<Props>=({activeFilter,onEditTask,onRescheduleTask,onSe
     const tomorrow=nextDay(today);
     const todayDay=Date.UTC(today.year,today.month-1,today.day)/DAY_MS;
 
-    const grouped=useMemo(() => {
+    const {grouped,customGrouped}=useMemo(() => {
         const out: BoardTasks={
             overdue: [],
             today: [],
@@ -58,6 +81,8 @@ const TaskBoard: React.FC<Props>=({activeFilter,onEditTask,onRescheduleTask,onSe
             later: [],
             none: [],
         };
+        const customOut: Record<string,Task[]>={};
+        for(const column of customColumns) customOut[column.id]=[];
 
         const filterColumn=activeFilter==='overdue'? 'overdue'
             : activeFilter==='today'? 'today'
@@ -82,25 +107,17 @@ const TaskBoard: React.FC<Props>=({activeFilter,onEditTask,onRescheduleTask,onSe
             }
             if(filterColumn&&column!==filterColumn) continue;
             out[column].push(task);
+            for(const custom of customColumns) {
+                // Поиск по всем открытым задачам: '#' и текст ищутся в тексте
+                // задачи, '@' — в метках (та же семантика, что у поиска).
+                if(taskMatchesQuery(task,custom.query)) customOut[custom.id].push(task);
+            }
         }
 
-        for(const column of Object.keys(out) as BoardColumnKey[]) {
-            out[column].sort((a,b) => {
-                // Важные задачи всегда выше обычных, но без текстовых
-                // разделителей внутри колонки.
-                const ia=a.state===0? 0:1;
-                const ib=b.state===0? 0:1;
-                if(ia!==ib) return ia-ib;
-                if(recent) return b.id.localeCompare(a.id);
-                const da=dueDayNumber(a);
-                const db=dueDayNumber(b);
-                const va=da===null? Number.MAX_SAFE_INTEGER:da;
-                const vb=db===null? Number.MAX_SAFE_INTEGER:db;
-                return va-vb;
-            });
-        }
-        return out;
-    },[tasks,searchQuery,activeFilter,today.year,today.month,today.day,todayDay]);
+        for(const column of Object.keys(out) as BoardColumnKey[]) sortBoardList(out[column],recent);
+        for(const column of customColumns) sortBoardList(customOut[column.id],recent);
+        return {grouped: out,customGrouped: customOut};
+    },[tasks,searchQuery,activeFilter,today.year,today.month,today.day,todayDay,customColumns]);
 
     if(loading) {
         return (
@@ -131,7 +148,11 @@ const TaskBoard: React.FC<Props>=({activeFilter,onEditTask,onRescheduleTask,onSe
         {key: 'none',title: t('lng_board_none'),addDate: null},
     ];
     const visibleColumns=columns.filter((column) => boardColumns[column.key]);
-    if(visibleColumns.length===0) return null;
+    const totalColumns=visibleColumns.length+customColumns.length;
+    if(totalColumns===0) return null;
+    const gridStyle: React.CSSProperties=boardFixedWidth.enabled
+        ? {gridTemplateColumns: `repeat(${totalColumns}, ${boardFixedWidth.width}px)`,justifyContent: 'start'}
+        : {gridTemplateColumns: `repeat(${totalColumns}, minmax(190px, 1fr))`};
 
     return (
         <div className="task-board-wrap">
@@ -139,7 +160,8 @@ const TaskBoard: React.FC<Props>=({activeFilter,onEditTask,onRescheduleTask,onSe
                 className="task-board"
                 role="list"
                 aria-label={t('lng_tasks')}
-                style={{gridTemplateColumns: `repeat(${visibleColumns.length}, minmax(190px, 1fr))`}}
+                style={gridStyle}
+                data-fixed-width={boardFixedWidth.enabled? 'true':'false'}
             >
                 {visibleColumns.map((column) => {
                     const list=grouped[column.key];
@@ -186,6 +208,42 @@ const TaskBoard: React.FC<Props>=({activeFilter,onEditTask,onRescheduleTask,onSe
                                         onUpdateText={updateTaskText}
                                         disabled={disabled}
                                         dueMode={dueMode}
+                                    />
+                                ))}
+                            </div>
+                        </section>
+                    );
+                })}
+                {customColumns.map((column) => {
+                    const list=customGrouped[column.id]??[];
+                    return (
+                        <section
+                            key={`custom-${column.id}`}
+                            className="task-board-column task-board-column-custom"
+                            role="listitem"
+                            aria-label={column.query}
+                            style={{'--board-accent': column.color} as React.CSSProperties}
+                        >
+                            <div className="task-board-col-head">
+                                <span className="task-board-col-dot" aria-hidden="true" />
+                                <span className="task-board-col-title" title={column.query}>{column.query}</span>
+                                <span className="task-board-col-count">{list.length}</span>
+                            </div>
+                            <div className="task-board-cards">
+                                {list.length===0&&(
+                                    <div className="task-board-empty">{t('lng_no_tasks_2')}</div>
+                                )}
+                                {list.map((task) => (
+                                    <TaskRow
+                                        key={task.id}
+                                        task={task}
+                                        onToggle={toggleTask}
+                                        onEdit={onEditTask}
+                                        onReschedule={onRescheduleTask}
+                                        onSelectTag={onSelectTag}
+                                        onUpdateText={updateTaskText}
+                                        disabled={disabled}
+                                        dueMode="footer"
                                     />
                                 ))}
                             </div>

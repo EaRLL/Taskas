@@ -484,6 +484,17 @@ namespace Ipc {
         boardColumns["none"] = g_tasksBoardNone;
         tasks["boardColumns"] = boardColumns;
         tasks["scale"] = g_tasksScalePercent;
+        json boardFixedWidth;
+        boardFixedWidth["enabled"] = g_tasksBoardFixedWidth;
+        boardFixedWidth["width"] = g_tasksBoardFixedWidthPx;
+        tasks["boardFixedWidth"] = boardFixedWidth;
+        try {
+            tasks["customColumns"] = json::parse(W2U8(g_tasksBoardCustomColumns));
+        }
+        catch (...) {
+            tasks["customColumns"] = json::array();
+        }
+        if (!tasks["customColumns"].is_array()) tasks["customColumns"] = json::array();
         s["tasks"] = tasks;
 
         json md;
@@ -1438,6 +1449,49 @@ namespace Ipc {
                 if (tasks.contains("scale") && tasks["scale"].is_number_integer()) {
                     const int scale = tasks["scale"].get<int>();
                     g_tasksScalePercent = scale < 50 ? 50 : (scale > 150 ? 150 : scale);
+                }
+                if (tasks.contains("boardFixedWidth") && tasks["boardFixedWidth"].is_object()) {
+                    const auto& fw = tasks["boardFixedWidth"];
+                    if (fw.contains("enabled") && fw["enabled"].is_boolean())
+                        g_tasksBoardFixedWidth = fw["enabled"].get<bool>();
+                    if (fw.contains("width") && fw["width"].is_number_integer()) {
+                        const int width = fw["width"].get<int>();
+                        g_tasksBoardFixedWidthPx = width < 400 ? 400 : (width > 1500 ? 1500 : width);
+                    }
+                }
+                if (tasks.contains("customColumns") && tasks["customColumns"].is_array()) {
+                    json sanitized = json::array();
+                    for (const auto& item : tasks["customColumns"]) {
+                        if (!item.is_object()) continue;
+                        std::wstring query;
+                        if (item.contains("query") && item["query"].is_string())
+                            query = TrimWs(U82W(item["query"].get<std::string>()));
+                        if (query.empty()) continue;
+                        // Ограничиваем длину, чтобы локальные настройки не росли
+                        // бесконечно; UI использует те же разумные пределы.
+                        if (query.size() > 200) query.resize(200);
+                        std::wstring id;
+                        if (item.contains("id") && item["id"].is_string())
+                            id = TrimWs(U82W(item["id"].get<std::string>()));
+                        if (id.size() > 80) id.resize(80);
+                        if (id.empty()) id = L"custom-" + std::to_wstring(sanitized.size() + 1);
+                        std::string color = "#6E9C7F";
+                        if (item.contains("color") && item["color"].is_string()) {
+                            const std::string candidate = item["color"].get<std::string>();
+                            bool ok = candidate.size() == 7 && candidate[0] == '#';
+                            for (size_t i = 1; ok && i < candidate.size(); ++i) {
+                                const char c = candidate[i];
+                                ok = (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F');
+                            }
+                            if (ok) color = candidate;
+                        }
+                        json outItem;
+                        outItem["id"] = W2U8(id);
+                        outItem["query"] = W2U8(query);
+                        outItem["color"] = color;
+                        sanitized.push_back(outItem);
+                    }
+                    g_tasksBoardCustomColumns = U82W(sanitized.dump());
                 }
             }
             if (p.contains("markdown") && p["markdown"].is_object()) {

@@ -8,14 +8,15 @@
 #include "SqlStore.h"
 
 #include <algorithm>
+#include <bcrypt.h>
+
+#pragma comment(lib, "bcrypt.lib")
 
 std::vector<Note>       g_notes;
 std::vector<NoteFolder> g_noteFolders;
 
 // =============================================================
-// Проверка формата id: "YYYY_MM_DD_HH_MM_SS" или "YYYY_MM_DD_HH_MM_SS_NNN".
-// Разрешены только цифры и '_' в строго фиксированных позициях, поэтому из
-// id нельзя собрать путь наружу ("..", "\", "/" отсекаются).
+// Проверка формата id: "YYYY_MM_DD_HH_MM_SS", "..._NNN" или "..._<16 hex>".
 // =============================================================
 bool NotesStore_IsValidId(const std::wstring& id) {
     auto digits = [&](size_t start, size_t count) {
@@ -35,21 +36,45 @@ bool NotesStore_IsValidId(const std::wstring& id) {
     if (!digits(17, 2)) return false;
     if (id.size() == kBaseLen) return true;
     if (id[kBaseLen] != L'_' || id.size() == kBaseLen + 1) return false;
-    return digits(kBaseLen + 1, id.size() - kBaseLen - 1);
+    const size_t suffixLen = id.size() - kBaseLen - 1;
+    if (digits(kBaseLen + 1, suffixLen)) return true;   // "_NNN"
+    if (suffixLen != 16) return false;
+    for (size_t i = kBaseLen + 1; i < id.size(); ++i) {
+        const wchar_t c = id[i];
+        const bool ok = (c >= L'0' && c <= L'9') || (c >= L'a' && c <= L'f');
+        if (!ok) return false;
+    }
+    return true;
 }
 
 // =============================================================
 // id
 // =============================================================
 std::wstring NotesStore_MakeId() {
-    SYSTEMTIME st; GetLocalTime(&st);
+    SYSTEMTIME st; GetSystemTime(&st);
     wchar_t buf[64];
-    // Миллисекунды в id: без них два CREATE_NOTE в одну секунду давали
-    // одинаковый id, и вторая заметка затирала первую.
     swprintf_s(buf, L"%04d_%02d_%02d_%02d_%02d_%02d_%03d",
         st.wYear, st.wMonth, st.wDay,
         st.wHour, st.wMinute, st.wSecond, st.wMilliseconds);
     return buf;
+}
+
+std::wstring NotesStore_MakeEntityId() {
+    BYTE rnd[8] = {};
+    if (BCryptGenRandom(nullptr, rnd, sizeof(rnd), BCRYPT_USE_SYSTEM_PREFERRED_RNG) != 0)
+        return L"";
+    SYSTEMTIME st; GetSystemTime(&st);
+    wchar_t prefix[32];
+    swprintf_s(prefix, L"%04d_%02d_%02d_%02d_%02d_%02d",
+        st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond);
+    static const wchar_t* kHex = L"0123456789abcdef";
+    std::wstring suffix;
+    suffix.reserve(16);
+    for (BYTE b : rnd) {
+        suffix.push_back(kHex[b >> 4]);
+        suffix.push_back(kHex[b & 0x0F]);
+    }
+    return std::wstring(prefix) + L"_" + suffix;
 }
 
 bool NotesStore_IsValidFolderId(const std::wstring& id) {
@@ -150,6 +175,7 @@ bool NotesStore_SetLocalText(const std::wstring& id, const std::wstring& text) {
     Note* n = FindNote(g_notes, id);
     if (!n) return false;
     n->text = text;
-    n->modified = NotesStore_MakeId();
+    n->textModified = NotesStore_MakeId();
+    n->hasText = true;
     return true;
 }

@@ -17,13 +17,14 @@ interface TagStat {
 }
 
 function lastUsedFromTaskId(id: string): Date|null {
-    // id = YYYY_MM_DD_HH_MM_SS (makeTaskId).
-    const m=/^(\d{4})_(\d{2})_(\d{2})_(\d{2})_(\d{2})_(\d{2})$/.exec(id);
+    // Текущий формат makeTaskId: "<UTC YYYY_MM_DD_HH_MM_SS>_<16 hex>".
+    // Существующие id старого формата "YYYY_MM_DD_HH_MM_SS" хранят локальное время.
+    const m=/^(\d{4})_(\d{2})_(\d{2})_(\d{2})_(\d{2})_(\d{2})(?:_([0-9a-f]{16}))?$/.exec(id);
     if(!m) return null;
-    const d=new Date(
-        Number(m[1]),Number(m[2])-1,Number(m[3]),
-        Number(m[4]),Number(m[5]),Number(m[6])
-    );
+    const parts=[Number(m[1]),Number(m[2])-1,Number(m[3]),
+        Number(m[4]),Number(m[5]),Number(m[6])] as const;
+    // Новый id — UTC-момент; старый — локальное время создания задачи.
+    const d=m[7]? new Date(Date.UTC(...parts)): new Date(...parts);
     return Number.isNaN(d.getTime())? null:d;
 }
 

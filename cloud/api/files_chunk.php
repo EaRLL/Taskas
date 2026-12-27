@@ -41,6 +41,7 @@ json_endpoint('POST', static function (): void {
     upload_abort_guard_keep($uploadId);
 
     // Данные чанка: сначала multipart-файл, иначе raw body.
+    $maxChunk = FILE_CHUNK_SIZE * 2;
     $data = null;
     if ($_FILES !== []) {
         $file = null;
@@ -67,30 +68,30 @@ json_endpoint('POST', static function (): void {
         if (!is_uploaded_file($file['tmp_name'])) {
             throw new ApiError('bad_request', 'Chunk upload failed');
         }
+        // Размер проверяется до чтения файла в память.
+        $declared = (int) ($file['size'] ?? 0);
+        if ($declared > $maxChunk) {
+            throw new ApiError('payload_too_large', 'Chunk is too large', 413);
+        }
         $raw = file_get_contents($file['tmp_name']);
         if ($raw === false) {
             throw new ApiError('bad_request', 'Cannot read chunk');
         }
         $data = $raw;
     } else {
-        // В raw-режиме размер ограничен только post_max_size (40 МиБ),
-        // поэтому проверяем Content-Length ДО чтения тела в память.
+        // Raw body читается потоково с остановкой на лимите: Content-Length
+        // задаётся клиентом и может быть занижен или отсутствовать.
         $declaredLength = (int) ($_SERVER['CONTENT_LENGTH'] ?? 0);
-        if ($declaredLength > FILE_CHUNK_SIZE * 2) {
+        if ($declaredLength > $maxChunk) {
             throw new ApiError('payload_too_large', 'Chunk is too large', 413);
         }
-        $raw = file_get_contents('php://input');
-        if ($raw === false || $raw === '') {
+        $data = read_raw_body($maxChunk);
+        if ($data === '') {
             throw new ApiError('bad_request', 'Empty chunk');
         }
-        if (strlen($raw) > FILE_CHUNK_SIZE * 2) {
-            throw new ApiError('payload_too_large', 'Chunk is too large', 413);
-        }
-        $data = $raw;
     }
 
-    // Защита от «чанка» неразумного размера.
-    if (strlen($data) > FILE_CHUNK_SIZE * 2) {
+    if (strlen($data) > $maxChunk) {
         throw new ApiError('payload_too_large', 'Chunk is too large', 413);
     }
 

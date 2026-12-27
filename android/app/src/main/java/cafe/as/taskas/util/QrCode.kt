@@ -28,6 +28,10 @@ object QrCode {
         return null
     }
 
+    fun parseMd5(raw: String): String? =
+        Regex("""(?:^|[|&\s])md5=([0-9a-fA-F]{32})(?:[|&\s]|$)""")
+            .find(raw)?.groupValues?.get(1)?.lowercase()
+
     /** @return Bitmap размером [sizePx]×[sizePx] или null, если закодировать не удалось. */
     fun bitmap(content: String, sizePx: Int = 512): Bitmap? = try {
         val hints = mapOf(

@@ -46,6 +46,10 @@ class ServerSyncSession(
     private val zone: ZoneId = ZoneId.systemDefault()
 ) {
 
+    private companion object {
+        const val MAX_BATCH_ROUNDS = 1000
+    }
+
     /** Порт локального хранилища: в приложении — SQLite, в тестах — память. */
     interface LocalStatePort {
         fun loadTasks(): List<Task>
@@ -110,6 +114,18 @@ class ServerSyncSession(
         val deletedFolders: List<Tombstone>
     )
 
+    /** Результат полной сверки, применённой и сохранённой под одним локом. */
+    private data class FullSnapshotSave(
+        val ok: Boolean,
+        val revision: Long,
+        val tasks: List<Task>,
+        val deletedTasks: List<Tombstone>,
+        val notes: List<Note>,
+        val deletedNotes: List<Tombstone>,
+        val folders: List<NoteFolder>,
+        val deletedFolders: List<Tombstone>
+    )
+
     suspend fun run(): Outcome {
         val protocol = ServerSyncProtocol(api, zone)
         val initial = loadSnapshot()
@@ -130,6 +146,8 @@ class ServerSyncSession(
         var receivedFolders = 0
         var conflicts = 0
         var skipped = 0
+        /** id, уже учтённые как skipped (повторно в следующих пакетах не считаются). */
+        val skippedKeysAll = LinkedHashSet<Pair<String, String>>()
         var pushedTasks = 0
         var pushedNotes = 0
         var pushedFolders = 0
@@ -140,6 +158,8 @@ class ServerSyncSession(
         var resetRetryUsed = false
         var retriedReset = false
         var fullSnapshotPull = recoveryPending
+        var batchRounds = 0
+        var fullRepullExcludeKeys: Set<Pair<String, String>> = emptySet()
 
         try {
             while (true) {
@@ -154,55 +174,38 @@ class ServerSyncSession(
                     local.setLastRev(RECOVERY_PENDING_REV)
                 }
 
-                val taskApplied = ServerMerge.applyTaskDeltas(
-                    tasks, deletedTasks, pull.tasks, pull.deletedTasks
-                )
-                val noteApplied = ServerMerge.applyNoteDeltas(
-                    notes, deletedNotes, pull.noteDeltas, pull.deletedNotes
-                )
-                val folderApplied = ServerMerge.applyFolderDeltas(
-                    folders, deletedFolders, pull.folders, pull.deletedFolders
-                )
-                tasks = taskApplied.tasks
-                deletedTasks = taskApplied.deleted
-                notes = noteApplied.notes
-                deletedNotes = noteApplied.deleted
-                folders = folderApplied.folders
-                deletedFolders = folderApplied.deleted
-
+                var savedByFullSnapshot = false
                 if (fullSnapshotPull) {
-                    // Полный снимок сервера (reset): подтверждённые локальные
-                    // строки, которых на сервере больше нет, удаляем, чтобы не
-                    // воскресить их следующей правкой. Dirty/outbox-строки
-                    // сохраняем — их отправит повторный push.
-                    val dirty = outbox.snapshot()
-                    val serverTaskIds = HashSet<String>()
-                    pull.tasks.forEach { serverTaskIds += it.id }
-                    pull.deletedTasks.forEach { serverTaskIds += it.id }
-                    val serverNoteIds = HashSet<String>()
-                    pull.noteDeltas.forEach { serverNoteIds += it.note.id }
-                    pull.deletedNotes.forEach { serverNoteIds += it.id }
-                    val serverFolderIds = HashSet<String>()
-                    pull.folders.forEach { serverFolderIds += it.id }
-                    pull.deletedFolders.forEach { serverFolderIds += it.id }
-                    tasks = tasks.filter {
-                        it.id in serverTaskIds || it.id in dirty.taskIds
+                    val excludeKeys = fullRepullExcludeKeys
+                    fullRepullExcludeKeys = emptySet()
+                    val fullSave = saveFullSnapshot(pull, excludeKeys)
+                    if (!fullSave.ok) {
+                        return Outcome(false, "Не удалось сохранить локальные данные после синхронизации")
                     }
-                    deletedTasks = deletedTasks.filter {
-                        it.id in serverTaskIds || it.id in dirty.taskIds
-                    }
-                    notes = notes.filter {
-                        it.id in serverNoteIds || it.id in dirty.noteIds
-                    }
-                    deletedNotes = deletedNotes.filter {
-                        it.id in serverNoteIds || it.id in dirty.noteIds
-                    }
-                    folders = folders.filter {
-                        it.id in serverFolderIds || it.id in dirty.folderIds
-                    }
-                    deletedFolders = deletedFolders.filter {
-                        it.id in serverFolderIds || it.id in dirty.folderIds
-                    }
+                    tasks = fullSave.tasks
+                    deletedTasks = fullSave.deletedTasks
+                    notes = fullSave.notes
+                    deletedNotes = fullSave.deletedNotes
+                    folders = fullSave.folders
+                    deletedFolders = fullSave.deletedFolders
+                    localRevision = fullSave.revision
+                    savedByFullSnapshot = true
+                } else {
+                    val taskApplied = ServerMerge.applyTaskDeltas(
+                        tasks, deletedTasks, pull.tasks, pull.deletedTasks
+                    )
+                    val noteApplied = ServerMerge.applyNoteDeltas(
+                        notes, deletedNotes, pull.noteDeltas, pull.deletedNotes
+                    )
+                    val folderApplied = ServerMerge.applyFolderDeltas(
+                        folders, deletedFolders, pull.folders, pull.deletedFolders
+                    )
+                    tasks = taskApplied.tasks
+                    deletedTasks = taskApplied.deleted
+                    notes = noteApplied.notes
+                    deletedNotes = noteApplied.deleted
+                    folders = folderApplied.folders
+                    deletedFolders = folderApplied.deleted
                 }
 
                 receivedTasks += pull.tasks.size + pull.deletedTasks.size
@@ -210,26 +213,38 @@ class ServerSyncSession(
                 receivedFolders += pull.folders.size + pull.deletedFolders.size
 
                 baseRev = pull.rev
-                val pullSave = saveMerged(
-                    tasks, deletedTasks, notes, deletedNotes, folders, deletedFolders, localRevision
-                )
-                if (!pullSave.ok) {
-                    return Outcome(false, "Не удалось сохранить локальные данные после синхронизации")
+                if (!savedByFullSnapshot) {
+                    val pullSave = saveMerged(
+                        tasks, deletedTasks, notes, deletedNotes, folders, deletedFolders, localRevision
+                    )
+                    if (!pullSave.ok) {
+                        return Outcome(false, "Не удалось сохранить локальные данные после синхронизации")
+                    }
+                    tasks = pullSave.tasks
+                    deletedTasks = pullSave.deletedTasks
+                    notes = pullSave.notes
+                    deletedNotes = pullSave.deletedNotes
+                    folders = pullSave.folders
+                    deletedFolders = pullSave.deletedFolders
+                    localRevision = pullSave.revision
                 }
-                tasks = pullSave.tasks
-                deletedTasks = pullSave.deletedTasks
-                notes = pullSave.notes
-                deletedNotes = pullSave.deletedNotes
-                folders = pullSave.folders
-                deletedFolders = pullSave.deletedFolders
-                localRevision = pullSave.revision
                 local.setLastRev(baseRev)
                 // Полный снимок применён и сохранён — маркер recovery снят.
                 fullSnapshotPull = false
 
-                // ---------------- push ----------------
-                val snapshot = outbox.snapshot()
-                if (snapshot.isEmpty()) {
+                val freshAndDirty = local.withLocalWriteLock {
+                    loadSnapshot() to outbox.snapshot()
+                }
+                val fresh = freshAndDirty.first
+                tasks = fresh.tasks
+                deletedTasks = fresh.deletedTasks
+                notes = fresh.notes
+                deletedNotes = fresh.deletedNotes
+                folders = fresh.folders
+                deletedFolders = fresh.deletedFolders
+                localRevision = fresh.revision
+                val allDirty = freshAndDirty.second
+                if (allDirty.isEmpty()) {
                     return buildOutcome(
                         ok = true, baseRev = baseRev, conflicts = conflicts,
                         receivedTasks = receivedTasks, receivedNotes = receivedNotes,
@@ -237,6 +252,34 @@ class ServerSyncSession(
                         pushedTasks = pushedTasks, pushedNotes = pushedNotes,
                         pushedFolders = pushedFolders,
                         skipped = skipped, resetApplied = resetApplied, changed = false,
+                        retriedConcurrentEdit = retriedConcurrentEdit,
+                        retriedReset = retriedReset
+                    )
+                }
+                // Очередной пакет: ≤5000 элементов на секцию и бюджет UTF-8 JSON.
+                val snapshot = ServerPushBuilder.selectBatch(
+                    snapshot = allDirty,
+                    tasks = tasks,
+                    deletedTasks = deletedTasks,
+                    notes = notes,
+                    deletedNotes = deletedNotes,
+                    folders = folders,
+                    deletedFolders = deletedFolders,
+                    zone = zone
+                )
+                if (snapshot.isEmpty()) {
+                    // Очередь не пуста, но ни один элемент не помещается в пакет
+                    // (патологические данные больше бюджета поодиночке). Это не
+                    // «всё актуально»: сообщаем честно, outbox остаётся на месте.
+                    return Outcome(
+                        ok = false,
+                        message = "Не удалось сформировать пакет отправки: элементы очереди " +
+                            "превышают допустимый размер пакета. Данные остались локально; " +
+                            "синхронизация не завершена.",
+                        rev = baseRev,
+                        conflicts = conflicts,
+                        skipped = skipped,
+                        resetApplied = resetApplied,
                         retriedConcurrentEdit = retriedConcurrentEdit,
                         retriedReset = retriedReset
                     )
@@ -252,10 +295,22 @@ class ServerSyncSession(
                     deletedFolders = deletedFolders,
                     zone = zone
                 )
-                skipped += built.skipped
+                // Пропущенные id остаются в outbox и попадают в каждый следующий
+                // пакет; в счётчике учитываем их по одному разу.
+                val newlySkipped = built.skippedKeys - skippedKeysAll
+                skippedKeysAll += newlySkipped
+                skipped += newlySkipped.size
                 // Пропущенные/несериализованные id не снимаем: отправлять было
                 // нечего, подтверждения от сервера по ним нет.
                 if (built.changes.isEmpty()) {
+                    // Запроса нет, но часть пометок подтверждается без него
+                    // (note_texts удалённой/отсутствующей заметки): снимаем их,
+                    // чтобы outbox не остался навсегда «грязным». Skipped и
+                    // несериализованные id остаются до следующего запуска.
+                    val autoAccepted = built.sentKeys - built.skippedKeys
+                    if (autoAccepted.isNotEmpty()) {
+                        outbox.commit(snapshot.accepting(autoAccepted))
+                    }
                     return buildOutcome(
                         ok = true, baseRev = baseRev, conflicts = conflicts,
                         receivedTasks = receivedTasks, receivedNotes = receivedNotes,
@@ -356,8 +411,22 @@ class ServerSyncSession(
                 if (push.needsFullRepull && !fullRepullDone) {
                     fullRepullDone = true
                     fullSnapshotPull = true
+                    // Конфликтные server_newer id не перекрываем локальной dirty-
+                    // версией в полном снимке: серверная версия становится
+                    // локальной, повторный push подтверждает её как неизменную.
+                    fullRepullExcludeKeys = push.conflicts
+                        .filter { it.isServerNewer }
+                        .map { it.entity to it.id }
+                        .toSet()
                     baseRev = 0
                     local.setLastRev(RECOVERY_PENDING_REV)
+                    continue
+                }
+
+                if (outbox.hasDirty() && push.conflicts.isEmpty()) {
+                    if (++batchRounds > MAX_BATCH_ROUNDS) {
+                        return Outcome(false, "Слишком много пакетов отправки — синхронизация прервана")
+                    }
                     continue
                 }
 
@@ -397,14 +466,67 @@ class ServerSyncSession(
         )
     }
 
+    private fun saveFullSnapshot(
+        pull: ServerSyncProtocol.PullBatch,
+        excludeKeys: Set<Pair<String, String>>
+    ): FullSnapshotSave = local.withLocalWriteLock {
+        // Лок — реентерабельный (LocalWriteTracker/ReentrantLock), поэтому
+        // loadSnapshot() и outbox.snapshot() выполняются в той же критической
+        // секции, что и запись ниже.
+        val localSnap = loadSnapshot()
+        val dirty = outbox.snapshot()
+        val dirtyOverlay = if (excludeKeys.isEmpty()) dirty else dirty.excluding(excludeKeys)
+        val state = ServerMerge.applyFullSnapshot(
+            localTasks = localSnap.tasks,
+            localDeletedTasks = localSnap.deletedTasks,
+            localNotes = localSnap.notes,
+            localDeletedNotes = localSnap.deletedNotes,
+            localFolders = localSnap.folders,
+            localDeletedFolders = localSnap.deletedFolders,
+            serverTasks = pull.tasks,
+            serverDeletedTasks = pull.deletedTasks,
+            serverNoteDeltas = pull.noteDeltas,
+            serverDeletedNotes = pull.deletedNotes,
+            serverFolders = pull.folders,
+            serverDeletedFolders = pull.deletedFolders,
+            dirty = dirtyOverlay
+        )
+        if (!local.saveTasks(state.tasks, state.deletedTasks) ||
+            !local.saveNotes(state.notes, state.deletedNotes) ||
+            !local.saveNoteFolders(state.folders, state.deletedFolders)
+        ) {
+            return@withLocalWriteLock FullSnapshotSave(
+                ok = false,
+                revision = local.localRevision(),
+                tasks = state.tasks,
+                deletedTasks = state.deletedTasks,
+                notes = state.notes,
+                deletedNotes = state.deletedNotes,
+                folders = state.folders,
+                deletedFolders = state.deletedFolders
+            )
+        }
+        FullSnapshotSave(
+            ok = true,
+            revision = local.localRevision(),
+            tasks = state.tasks,
+            deletedTasks = state.deletedTasks,
+            notes = state.notes,
+            deletedNotes = state.deletedNotes,
+            folders = state.folders,
+            deletedFolders = state.deletedFolders
+        )
+    }
+
     /**
      * Какие отправленные id можно подтвердить после push.
      *
      * Консервативное правило: отправленное минус skipped минус все серверные
-     * конфликты. Для живой заметки изменение считается принятым только если
-     * приняты и метаданные (`notes`), и текст (`note_texts`); конфликт по
-     * любой из частей оставляет outbox-метку. При `reset_required` сервер push
-     * не применял — не подтверждаем ничего. Пустой id в конфликте не позволяет
+     * конфликты. Метки `notes` и `note_texts` подтверждаются независимо: для
+     * живой заметки заголовок и текст — самостоятельные сущности со своими
+     * timestamp/dirty, поэтому конфликт по одной части оставляет в outbox только
+     * её, а принятая часть снимается. При `reset_required` сервер push не
+     * применял — не подтверждаем ничего. Пустой id в конфликте не позволяет
      * однозначно сопоставить элемент — также ничего не подтверждаем.
      */
     private fun acceptedKeys(
@@ -417,22 +539,9 @@ class ServerSyncSession(
         val conflictKeys = conflicts.asSequence()
             .map { it.entity to it.id }
             .toSet()
-        val noteConflictIds = conflicts.asSequence()
-            .filter { it.entity == Outbox.ENTITY_NOTES || it.entity == Outbox.ENTITY_NOTE_TEXTS }
-            .map { it.id }
-            .toSet()
-
         val accepted = LinkedHashSet<Pair<String, String>>()
         for (key in built.sentKeys) {
             if (key in built.skippedKeys || key in conflictKeys) continue
-            if (key.first == Outbox.ENTITY_NOTES) {
-                if (key.second in noteConflictIds) continue
-                if (key.second in built.sentNoteTextIds &&
-                    (Outbox.ENTITY_NOTE_TEXTS to key.second) in conflictKeys
-                ) {
-                    continue
-                }
-            }
             accepted += key
         }
         return accepted
@@ -476,8 +585,8 @@ class ServerSyncSession(
             val diskNoteDeltas = diskNotes.map { note ->
                 ServerNoteDelta(
                     note = note,
-                    hasText = note.text.isNotEmpty(),
-                    textModified = note.modified,
+                    hasText = note.hasText,
+                    textModified = note.textModified.ifEmpty { note.modified },
                     hasFolderId = true
                 )
             }

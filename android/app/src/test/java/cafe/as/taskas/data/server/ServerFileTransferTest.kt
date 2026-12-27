@@ -111,6 +111,68 @@ class ServerFileTransferTest {
     }
 
     @Test
+    fun `expected md5 from qr is verified on download`() {
+        val bytes = ByteArray(2048) { (it * 7 % 251).toByte() }
+        val upload = runBlocking { ServerFileTransfer.upload(api(), ByteSource(bytes, "qr.bin")) }
+        assertTrue(upload.ok)
+
+        val ok = runBlocking {
+            ServerFileTransfer.downloadByCode(
+                api(), upload.code, ByteArrayOutputStream(), expectedMd5 = upload.contentMd5
+            )
+        }
+        assertTrue(ok.error, ok.ok)
+        assertTrue(ok.verified)
+        assertEquals(upload.contentMd5, ok.md5)
+
+        // MD5 в QR может быть в верхнем регистре.
+        val upper = runBlocking {
+            ServerFileTransfer.downloadByCode(
+                api(), upload.code, ByteArrayOutputStream(), expectedMd5 = upload.contentMd5.uppercase()
+            )
+        }
+        assertTrue(upper.error, upper.ok)
+        assertTrue(upper.verified)
+        assertEquals(upload.contentMd5, upper.md5)
+    }
+
+    @Test
+    fun `download rejects content that does not match expected md5 from qr`() {
+        val bytes = ByteArray(2048) { (it * 3 % 251).toByte() }
+        val upload = runBlocking { ServerFileTransfer.upload(api(), ByteSource(bytes, "other.bin")) }
+        assertTrue(upload.ok)
+        val wrongMd5 = if (upload.contentMd5 == "0".repeat(32)) "1".repeat(32) else "0".repeat(32)
+
+        val bad = runBlocking {
+            ServerFileTransfer.downloadByCode(
+                api(), upload.code, ByteArrayOutputStream(), expectedMd5 = wrongMd5
+            )
+        }
+        assertFalse("старый QR не должен принимать другое содержимое", bad.ok)
+        assertFalse(bad.verified)
+        assertEquals("содержимое не соответствует ожидаемому из QR (MD5)", bad.error)
+        assertEquals("MD5 фактического содержимого должен быть в исходе", upload.contentMd5, bad.md5)
+        assertEquals(upload.sha256, bad.sha256)
+
+        // Битый expectedMd5 — тоже отказ, а не пропуск проверки.
+        val malformed = runBlocking {
+            ServerFileTransfer.downloadByCode(
+                api(), upload.code, ByteArrayOutputStream(), expectedMd5 = "not-an-md5"
+            )
+        }
+        assertFalse(malformed.ok)
+        assertFalse(malformed.verified)
+        assertEquals("содержимое не соответствует ожидаемому из QR (MD5)", malformed.error)
+
+        // Без expectedMd5 (ручной ввод кода) работает прежняя проверка SHA-256.
+        val plain = runBlocking {
+            ServerFileTransfer.downloadByCode(api(), upload.code, ByteArrayOutputStream())
+        }
+        assertTrue(plain.error, plain.ok)
+        assertTrue(plain.verified)
+    }
+
+    @Test
     fun `second upload of same content is deduplicated with same code`() {
         val bytes = ByteArray(3000) { it.toByte() }
         val first = runBlocking {

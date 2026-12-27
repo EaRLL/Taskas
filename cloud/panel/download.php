@@ -15,9 +15,10 @@ declare(strict_types=1);
  *     несуществующих — 404), удалённые (deleted = 1) не отдаются;
  *   * отдаёт файл потоком, без раскрытия путей и внутренних идентификаторов.
  *
- * CSRF для GET не нужен: запрос ничего не меняет. Сессия панели — HttpOnly +
- * SameSite=Lax, поэтому сторонний сайт не сможет инициировать скачивание
- * «от имени» пользователя с чтением ответа.
+ * GET не меняет пользовательские данные (только служебное продление
+ * last_used_at). Сессия панели — HttpOnly + SameSite=Lax, поэтому сторонний
+ * сайт не сможет инициировать скачивание «от имени» пользователя с чтением
+ * ответа.
  */
 
 require_once __DIR__ . '/layout.php';
@@ -34,10 +35,22 @@ function panel_download_404(array $user): never
     exit;
 }
 
-// Снаружи допустим только ЧПУ /panel/download/NNNN (nginx подставляет code).
-// Прямой запрос к download.php?code=… отклоняем: у панели один публичный адрес.
-$requestUri = (string) ($_SERVER['REQUEST_URI'] ?? '');
-if (str_contains($requestUri, 'download.php')) {
+// Снаружи допустим только ЧПУ {base}/panel/download/NNNN: правило веб-сервера
+// (nginx try_files / mod_rewrite) переписывает его на этот скрипт. После
+// переписывания SCRIPT_NAME указывает уже на download.php (и в nginx, и в
+// Apache), поэтому факт ЧПУ определяем по фактическому пути запроса
+// (REQUEST_URI), а не по SCRIPT_NAME. Прямой запрос к download.php?code=…
+// отклоняем: у панели один публичный адрес и один источник кода — путь.
+$requestPath = parse_url((string) ($_SERVER['REQUEST_URI'] ?? ''), PHP_URL_PATH);
+if (!is_string($requestPath)) {
+    $requestPath = '';
+}
+$requestPath = rawurldecode($requestPath);
+$downloadPrefix = panel_base_path() . '/panel/download/';
+$shortCode = strncmp($requestPath, $downloadPrefix, strlen($downloadPrefix)) === 0
+    ? substr($requestPath, strlen($downloadPrefix))
+    : '';
+if (preg_match('/\A[0-9]{4}\z/', $shortCode) !== 1) {
     http_response_code(404);
     header('Content-Type: text/plain; charset=utf-8');
     echo 'Not found';
@@ -46,16 +59,12 @@ if (str_contains($requestUri, 'download.php')) {
 
 // Нет сессии — отправляем на вход (UX); чужой/несуществующий код — 404.
 if (panel_user() === null) {
-    header('Location: /panel/login.php', true, 302);
+    header('Location: ' . panel_url('login.php'), true, 302);
     exit;
 }
 $user = panel_require_login();
 
-$code = $_GET['code'] ?? null;
-if (!is_valid_short_code($code)) {
-    panel_download_404($user);
-}
-$code = (string) $code;
+$code = $shortCode;
 
 try {
     $pdo = db();
@@ -77,8 +86,13 @@ if ($row === null) {
 $fileId = (string) $row['id'];
 $sha = (string) $row['sha256'];
 $size = (int) $row['size'];
-$name = (string) $row['name'];
-$mime = sanitize_mime((string) $row['mime']);
+// Имя нормализуется при выдаче так же, как в API: sanitize_file_name гарантирует
+// отсутствие путей, управляющих символов и ведущих точек (в БД с этого момента
+// хранятся только нормализованные имена, но старое значение не должно привести
+// к опасному заголовку).
+$name = sanitize_file_name((string) $row['name']);
+// Типы, исполняемые браузером, не отдаём с того же origin.
+$mime = serveable_mime((string) $row['mime']);
 $blob = file_blob_path($sha);
 
 if ($size < 0 || !is_file($blob)) {
@@ -91,20 +105,18 @@ if ($blobSize === false || (int) $blobSize !== $size) {
     panel_download_404($user);
 }
 
+// Скачивание из панели — использование файла: продлеваем last_used_at для
+// ретеншена (updated_at/rev не меняются).
+file_touch_last_used($pdo, (int) $user['id'], $fileId);
+
 $handle = @fopen($blob, 'rb');
 if ($handle === false) {
     error_log('[taskas] panel download: cannot open blob for file ' . $fileId);
     panel_download_404($user);
 }
 
-// Имя файла: ASCII-fallback + точное UTF-8 (RFC 5987), как в API.
-$safeName = $name !== '' ? $name : 'file';
-$ascii = preg_replace('/[^\x20-\x7E]/', '_', $safeName) ?? '';
-$ascii = str_replace(['"', '\\'], '_', $ascii);
-if ($ascii === '' || trim($ascii, '_') === '') {
-    $ascii = 'file';
-}
-$encoded = rawurlencode($safeName);
+// Имя файла: единая сборка заголовков с API (ASCII-fallback + точное UTF-8).
+file_name_headers($name, $fileId);
 
 while (ob_get_level() > 0) {
     ob_end_clean();
@@ -113,7 +125,6 @@ while (ob_get_level() > 0) {
 http_response_code(200);
 header('Content-Type: ' . $mime);
 header('Content-Length: ' . $size);
-header('Content-Disposition: attachment; filename="' . $ascii . '"; filename*=UTF-8\'\'' . $encoded);
 header('X-Content-Type-Options: nosniff');
 header('Cache-Control: private, no-store');
 header('Referrer-Policy: same-origin');

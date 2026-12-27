@@ -63,12 +63,13 @@ json_endpoint('POST', static function (): void {
         $existingCode = is_string($existing['short_code'] ?? null) ? (string) $existing['short_code'] : null;
         // Блокируем счётчик ДО назначения кода (short_code_ensure сам
         // берёт строку FOR UPDATE и не перезаписывает уже назначенный код).
-        // Заодно продлеваем «последнее использование» — ретеншен считает срок
-        // по updated_at, чтобы повторно загруженный файл не сгорал от первой загрузки.
+        // Продлевается только last_used_at — «последнее использование» для
+        // ретеншена. updated_at не трогаем: это LWW-поле sync, и его сдвиг
+        // без новой ревизии оставил бы клиентов с вечным server_newer.
         $code = db_tx(static function (PDO $pdo) use ($userId, $existingId, $existingCode): string {
             rev_lock_next($pdo, $userId);
             $code = short_code_ensure($pdo, $userId, $existingId, $existingCode);
-            $pdo->prepare('UPDATE files SET updated_at = ? WHERE user_id = ? AND id = ?')
+            $pdo->prepare('UPDATE files SET last_used_at = ? WHERE user_id = ? AND id = ?')
                 ->execute([utc_now(), $userId, $existingId]);
             return $code;
         });

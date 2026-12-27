@@ -3,8 +3,10 @@ package cafe.`as`.taskas.util
 import java.time.DateTimeException
 import java.time.LocalDate
 import java.time.LocalDateTime
+import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
 import java.time.temporal.ChronoUnit
+import java.security.SecureRandom
 import java.util.Locale
 
 object DateUtils {
@@ -24,21 +26,22 @@ object DateUtils {
         DateTimeFormatter.ofPattern(MODIFIED_FORMAT, Locale.ROOT)
 
     /** Текущий timestamp в формате десктопа: "YYYY_MM_DD_HH_MM_SS". */
-    fun nowTimestamp(): String = LocalDateTime.now().format(timestampFormatter)
+    fun nowTimestamp(): String = LocalDateTime.now(ZoneOffset.UTC).format(timestampFormatter)
 
     /** Время изменения отдельной задачи: "YYYY_MM_DD_HH_MM_SS_mmm". */
-    fun nowModified(): String = LocalDateTime.now().format(modifiedFormatter)
+    fun nowModified(): String = LocalDateTime.now(ZoneOffset.UTC).format(modifiedFormatter)
 
     /**
-     * Новый id задачи: тот же формат, что на десктопе, плюс суффикс `_1`, `_2`
-     * при совпадении в пределах одной секунды (порт `ui/src/lib/makeTaskId.ts`).
-     * Формат менять нельзя: по id сортируется режим «Последние» (id desc).
+     * Новый id задачи: UTC-префикс `YYYY_MM_DD_HH_MM_SS` + `_` + 16 hex-символов
+     * нижнего регистра (64 бита из [SecureRandom]). Случайный суффикс разрешает
+     * коллизии внутри секунды; [existingIds] не используется. Формат менять
+     * нельзя: по id сортируется режим «Последние» (id desc), а UTC-префикс
+     * сохраняет временной порядок.
      */
     fun newTaskId(existingIds: Set<String>): String {
         val base = nowTimestamp()
-        if (base !in existingIds) return base
-        var suffix = 1
-        while ("${base}_$suffix" in existingIds) suffix++
+        val random = ByteArray(8).also { SECURE_RANDOM.nextBytes(it) }
+        val suffix = random.joinToString(separator = "") { "%02x".format(it.toInt() and 0xff) }
         return "${base}_$suffix"
     }
 
@@ -79,4 +82,6 @@ object DateUtils {
             else -> formatDueDate(year, month, day)
         }
     }
+
+    private val SECURE_RANDOM = SecureRandom()
 }

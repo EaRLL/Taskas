@@ -61,6 +61,11 @@ object ServerSyncManager {
                 )
             }
             val config = configOf(settings)
+            val owner = ownerKey(config)
+            val previousOwner = SyncStateStore.getOwner(context)
+            if (previousOwner.isNotBlank() && previousOwner != owner) {
+                return ServerSyncSession.Outcome(false, "Сменился аккаунт: локальные данные изолированы; выберите профиль данных")
+            }
             // Первый синк на этом устройстве (base_rev ещё не известен):
             // один раз помещаем всё локальное в outbox. Флаг в sync_state
             // гарантирует, что это не повторится на каждом запуске.
@@ -77,7 +82,12 @@ object ServerSyncManager {
                 outbox = SqliteOutbox(database),
                 zone = zone
             )
-            return session.run()
+            val outcome = session.run()
+            // Владелец фиксируется только после успешной аутентификации/цикла.
+            if (outcome.ok && previousOwner.isBlank()) {
+                SyncStateStore.setOwner(context, owner)
+            }
+            return outcome
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
         } catch (e: ServerException) {
@@ -92,6 +102,8 @@ object ServerSyncManager {
             running.set(false)
         }
     }
+
+    internal fun ownerKey(config: ServerConfig): String = ServerOwner.key(config.baseUrl, config.login)
 
     /** Пометить всё локальное к отправке (смена режима/первый синк). */
     fun markAllLocalDirty(context: Context) {

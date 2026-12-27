@@ -16,11 +16,16 @@ struct Tombstone;
 
 // Заметка: метаданные + текст.
 struct Note {
-    std::wstring id;         // "YYYY_MM_DD_HH_MM_SS[_mmm]" — дата создания
+    std::wstring id;
     std::wstring title;
     std::wstring folderId;   // "" — «Без папки»
-    std::wstring modified;   // "YYYY_MM_DD_HH_MM_SS[_mmm]" — дата изменения
+    // Метаданные (title/folder/удаление): UTC-момент "YYYY_MM_DD_HH_MM_SS[_mmm]".
+    std::wstring modified;
     std::wstring text;       // Markdown-содержимое
+    // Текст (note_texts): собственный UTC-момент. Пустая строка — строки текста
+    // локально нет (hasText == false); пустой текст при hasText == true — значение.
+    std::wstring textModified;
+    bool hasText = false;
 };
 
 // Папка заметок: parentId == L"" — корень. color — RRGGBB без '#'.
@@ -35,7 +40,7 @@ struct NoteFolder {
 extern std::vector<Note>       g_notes;
 extern std::vector<NoteFolder> g_noteFolders;
 
-// Идентификатор папки: [A-Za-z0-9_-]{1,64}. Генерируется NotesStore_MakeId().
+// Идентификатор папки: [A-Za-z0-9_-]{1,64}. Генерируется NotesStore_MakeEntityId().
 bool NotesStore_IsValidFolderId(const std::wstring& id);
 
 // Загружает заметки/папки/надгробия из SQLite в память (главный поток).
@@ -44,12 +49,16 @@ bool NotesStore_LoadLocal();
 // Сохраняет g_notes + g_noteFolders + надгробия в SQLite (одна транзакция).
 bool NotesStore_SaveLocal();
 
+// Текущий UTC-момент в клиентском формате (также для modified/надгробий).
 std::wstring NotesStore_MakeId();
 
-// Проверка формата id заметки: "YYYY_MM_DD_HH_MM_SS" с необязательным
-// суффиксом "_NNN" (миллисекунды/счётчик для уникальности). Нужна, чтобы
-// id, пришедший из IPC или с сервера, нельзя было превратить в путь
-// с "..\" (path traversal).
+// Новый идентификатор сущности: "<UTC YYYY_MM_DD_HH_MM_SS>_<16 hex lowercase>".
+// Случайный суффикс не зависит от локально известных id.
+std::wstring NotesStore_MakeEntityId();
+
+// Формат id заметки: "YYYY_MM_DD_HH_MM_SS" + необязательный суффикс:
+// старый "_NNN" (цифры) или новый "_<16 hex lowercase>". Только цифры, '_' и
+// hex в фиксированных позициях — путь наружу из id собрать нельзя.
 bool NotesStore_IsValidId(const std::wstring& id);
 
 // RAW-версии: работают с БД, глобалы не трогают (используются фоновым синком).
@@ -65,6 +74,6 @@ bool NotesStore_SaveLocalRaw(const std::vector<Note>& notes,
 
 // Текст заметки хранится в памяти (g_notes) и уходит в БД через SaveNotes.
 // Get — вернуть text из g_notes (true, если заметка найдена);
-// Set — обновить text и modified в g_notes.
+// Set — обновить text и textModified в g_notes (метаданные не меняются).
 bool NotesStore_GetLocalText(const std::wstring& id, std::wstring& outText);
 bool NotesStore_SetLocalText(const std::wstring& id, const std::wstring& text);

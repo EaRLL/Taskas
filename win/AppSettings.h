@@ -33,6 +33,8 @@ extern bool         g_saveOnExit;
 extern bool         g_hideCompleted;
 // Быстрый поиск задач: строка с #хештегами/@метками через пробел.
 extern std::wstring g_tasksQuickSearch;
+// UTC-момент последней правки quick_search (клиентский формат) для LWW.
+extern std::wstring g_tasksQuickSearchModified;
 // Локальные настройки представления задач (не синхронизируются с сервером).
 extern bool         g_tasksBoardOverdue;
 extern bool         g_tasksBoardToday;

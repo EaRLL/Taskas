@@ -15,6 +15,7 @@ object SyncStateStore {
 
     const val KEY_BASE_REV = "base_rev"
     const val KEY_INITIAL_PUSH_QUEUED = "outbox.initial_queued"
+    const val KEY_OWNER = "sync.owner"
 
     private fun db(context: Context): TaskasDatabase = TaskasDatabase.get(context)
 
@@ -68,4 +69,8 @@ object SyncStateStore {
     fun resetInitialPushQueued(context: Context) {
         put(context, KEY_INITIAL_PUSH_QUEUED, "0")
     }
+
+    fun getOwner(context: Context): String = get(context, KEY_OWNER)
+
+    fun setOwner(context: Context, owner: String) = put(context, KEY_OWNER, owner)
 }

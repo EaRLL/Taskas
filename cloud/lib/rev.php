@@ -14,6 +14,11 @@ declare(strict_types=1);
 /**
  * Заблокировать счётчик и вернуть следующую ревизию (без увеличения).
  * Вызывать только внутри транзакции.
+ *
+ * Первая строка создаётся идемпотентно: два одновременных первых запроса
+ * одного пользователя (например, Windows и Android после ручного INSERT в
+ * users, где user_rev ещё нет) иначе конкурируют за вставку и один из них
+ * получает deadlock или duplicate key.
  */
 function rev_lock_next(PDO $pdo, int $userId): int
 {
@@ -21,16 +26,15 @@ function rev_lock_next(PDO $pdo, int $userId): int
         throw new LogicException('rev_lock_next() must be called inside a transaction');
     }
 
+    // INSERT IGNORE гарантирует существование строки без гонки; блокировку
+    // берём перечитыванием. Пользователь существует (FK не даст создать зря).
+    $pdo->prepare('INSERT IGNORE INTO user_rev (user_id, next_rev) VALUES (?, 1)')->execute([$userId]);
+
     $stmt = $pdo->prepare('SELECT next_rev FROM user_rev WHERE user_id = ? FOR UPDATE');
     $stmt->execute([$userId]);
     $value = $stmt->fetchColumn();
 
-    if ($value === false) {
-        // Строку создаём только если пользователь есть (FK не даст создать зря).
-        $pdo->prepare('INSERT INTO user_rev (user_id, next_rev) VALUES (?, 1)')->execute([$userId]);
-        return 1;
-    }
-    return (int) $value;
+    return $value === false ? 1 : (int) $value;
 }
 
 /**

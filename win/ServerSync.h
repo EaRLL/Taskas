@@ -13,9 +13,9 @@
 // изменения.
 //
 // Форматы времени:
-//   клиент ("YYYY_MM_DD_HH_MM_SS[_mmm]", локальное время)
+//   клиент ("YYYY_MM_DD_HH_MM_SS[_mmm]", UTC-момент)
 //   сервер ("YYYY-MM-DD HH:MM:SS.mmm", UTC по договорённости)
-// Конвертация — в этом модуле (без внешних библиотек).
+// Конвертация — только форматирование UTC в этом модуле (без внешних библиотек).
 #pragma once
 #define NOMINMAX
 #include <windows.h>
@@ -53,15 +53,26 @@ namespace ServerSync {
     // ---- Dirty-наборы (изменённые/удалённые сущности) ----
     // Пометки ставятся на главном потоке (IPC), читаются в фоне.
     void MarkTaskDirty(const std::wstring& id);
-    void MarkNoteDirty(const std::wstring& id);
+    // Метаданные (notes) и текст (note_texts) помечаются и подтверждаются раздельно.
+    void MarkNoteMetaDirty(const std::wstring& id);
+    void MarkNoteTextDirty(const std::wstring& id);
+    void MarkNoteDirty(const std::wstring& id);   // обе части (новая заметка)
     void MarkFolderDirty(const std::wstring& id);
     void MarkCanvasDirty(const std::wstring& id);
     // Пометить всё локальное (первый синк в режиме Server).
     void MarkAllDirty();
     void UnmarkTaskDirty(const std::wstring& id);
-    void UnmarkNoteDirty(const std::wstring& id);
+    void UnmarkNoteMetaDirty(const std::wstring& id);
+    void UnmarkNoteTextDirty(const std::wstring& id);
+    void UnmarkNoteDirty(const std::wstring& id);   // обе части
     void UnmarkFolderDirty(const std::wstring& id);
     void UnmarkCanvasDirty(const std::wstring& id);
+
+    bool IsTaskDirty(const std::wstring& id);
+    bool IsNoteMetaDirty(const std::wstring& id);
+    bool IsNoteTextDirty(const std::wstring& id);
+    bool IsFolderDirty(const std::wstring& id);
+    bool IsCanvasDirty(const std::wstring& id);
 
     // ---- Настройки: quick_search (сущность setting/quick_search) ----
     // Пометка переживает перезапуск (outbox). Старт/MarkAllDirty НЕ помечают
@@ -74,7 +85,8 @@ namespace ServerSync {
 
     struct DirtySets {
         std::vector<std::wstring> taskIds;     // изменённые/удалённые задачи
-        std::vector<std::wstring> noteIds;
+        std::vector<std::wstring> noteMetaIds; // изменённые notes (meta/tombstone)
+        std::vector<std::wstring> noteTextIds; // изменённые note_texts
         std::vector<std::wstring> folderIds;
         std::vector<std::wstring> canvasIds;
         bool settings = false;                 // quick_search изменён локально
@@ -85,13 +97,27 @@ namespace ServerSync {
     struct DirtySnapshot {
         DirtySets ids;
         std::vector<std::pair<std::wstring, uint64_t>> taskGens;
-        std::vector<std::pair<std::wstring, uint64_t>> noteGens;
+        std::vector<std::pair<std::wstring, uint64_t>> noteMetaGens;
+        std::vector<std::pair<std::wstring, uint64_t>> noteTextGens;
         std::vector<std::pair<std::wstring, uint64_t>> folderGens;
         std::vector<std::pair<std::wstring, uint64_t>> canvasGens;
         uint64_t settingsGen = 0;              // поколение на момент снимка
     };
     DirtySnapshot SnapshotDirty();
-    void CommitDirty(const DirtySnapshot& snapshot);
+    // Снимает dirty/outbox только если данные и ревизия успешно сохранены.
+    void CommitDirty(const DirtySnapshot& snapshot, bool persistedOk);
+
+    // Выбрать из снимка очередной пакет push: не более SYNC_MAX_ITEMS элементов
+    // в каждой секции и фактический UTF-8 размер JSON в пределах бюджета.
+    // Пара заметка+текст не разрывается. hasMore — остались невыбранные
+    // валидные элементы (будут отправлены следующим пакетом).
+    DirtySnapshot SelectPushBatch(const DirtySnapshot& all,
+        const std::wstring& quickSearch,
+        const std::vector<Task>& tasks, const std::vector<Tombstone>& delTasks,
+        const std::vector<Note>& notes, const std::vector<Tombstone>& delNotes,
+        const std::vector<NoteFolder>& folders, const std::vector<Tombstone>& delFolders,
+        const std::vector<Canvas>& canvases, const std::vector<Tombstone>& delCanvases,
+        bool& hasMore);
 
     // ---- Pull ----
     struct PullResult {
@@ -107,6 +133,7 @@ namespace ServerSync {
         // quick_search с сервера (локально применяет AppSync, если нет dirty).
         bool                           hasQuickSearch = false;
         std::wstring                   quickSearch;
+        std::wstring                   quickSearchModified; // клиентский UTC-формат
         std::wstring rev;
         bool resetRequired = false;
         std::wstring error;
@@ -123,7 +150,8 @@ namespace ServerSync {
     // dirty/outbox и покажет пользователю причину.
     struct SkippedIds {
         std::vector<std::wstring> taskIds;
-        std::vector<std::wstring> noteIds;
+        std::vector<std::wstring> noteMetaIds;
+        std::vector<std::wstring> noteTextIds;
         std::vector<std::wstring> folderIds;
         std::vector<std::wstring> canvasIds;
         std::wstring reason;   // первая причина — для сообщения пользователю
@@ -141,6 +169,7 @@ namespace ServerSync {
         // quick_search из ответа push (если сервер прислал новее base_rev).
         bool                            hasQuickSearch = false;
         std::wstring                    quickSearch;
+        std::wstring                    quickSearchModified;
         std::vector<ServerConflictInfo> conflicts;
         SkippedIds                      skipped;       // не отправлено локально
         // Есть конфликт server_newer, но сервер не прислал версию элемента —
@@ -159,6 +188,7 @@ namespace ServerSync {
     // outRev — ревизия, до которой клиент синхронизирован после push.
     bool Push(const taskas_server::Config& cfg, const DirtySets& dirty,
         const std::wstring& quickSearch,
+        const std::wstring& quickSearchModified,
         const std::vector<Task>& tasks, const std::vector<Tombstone>& delTasks,
         const std::vector<Note>& notes, const std::vector<Tombstone>& delNotes,
         const std::vector<NoteFolder>& folders,
@@ -169,10 +199,10 @@ namespace ServerSync {
         PushOutcome* out = nullptr);
 
     // ---- Конверсия времени/дат ----
-    // Клиентское локальное "YYYY_MM_DD_HH_MM_SS[_mmm]" → UTC
+    // Клиентское UTC "YYYY_MM_DD_HH_MM_SS[_mmm]" → UTC
     // "YYYY-MM-DD HH:MM:SS.mmm". false — строка не разобралась.
     bool ClientTimeToServer(const std::wstring& clientTs, std::wstring& outServerUtc);
-    // UTC "YYYY-MM-DD HH:MM:SS[.mmm]" → клиентское локальное.
+    // UTC "YYYY-MM-DD HH:MM:SS[.mmm]" → клиентский UTC-формат.
     bool ServerTimeToClient(const std::wstring& serverUtc, std::wstring& outClientLocal);
     // SYSTEMTIME (год/месяц/день) → "YYYY-MM-DD".
     bool ClientDueToServer(const SYSTEMTIME& due, std::wstring& outDate);

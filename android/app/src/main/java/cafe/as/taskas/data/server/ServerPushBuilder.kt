@@ -5,6 +5,7 @@ import cafe.`as`.taskas.data.model.Note
 import cafe.`as`.taskas.data.model.NoteFolder
 import cafe.`as`.taskas.data.model.Task
 import cafe.`as`.taskas.data.model.Tombstone
+import com.google.gson.Gson
 import java.time.ZoneId
 
 /**
@@ -14,8 +15,9 @@ import java.time.ZoneId
  * - живая сущность отправляется полным объектом, удалённая — надгробием
  *   (`deleted: 1`);
  * - для живой заметки дополнительно уходит `note_texts` (текст отдельной
- *   сущностью, как на сервере); `folder_id` отправляется всегда, чтобы
- *   правка заметки на Android не сбрасывала папку на сервере;
+ *   сущностью, как на сервере); `folder_id` отправляется, если папка жива в
+ *   локальном состоянии (иначе `""` — корень), чтобы правка заметки на Android
+ *   не сбрасывала живую папку и не застревала навсегда в `invalid_folder_id`;
  * - папки заметок (`note_folders`) отправляются как отдельная сущность;
  * - невалидные id и значения сверх лимитов сервера **не отправляются** (не
  *   обрезаются, чтобы не потерять данные локально) и считаются в [Built.skipped];
@@ -63,6 +65,9 @@ object ServerPushBuilder {
         for (tomb in deletedFolders) {
             if (tomb.id !in deletedFolderById) deletedFolderById[tomb.id] = tomb
         }
+        // Живые папки локального состояния: заметка с неживым folder_id уходит
+        // в корень (""), иначе сервер навсегда отклонял бы её invalid_folder_id.
+        val liveFolderIds: Set<String> = folderById.keys
 
         val taskChanges = ArrayList<ServerTaskChange>()
         val noteChanges = ArrayList<ServerNoteChange>()
@@ -105,14 +110,12 @@ object ServerPushBuilder {
             }
             val live = noteById[id]
             if (live != null) {
-                if (!noteFitsLimits(live)) {
+                if (!noteMetaFitsLimits(live)) {
                     skippedKeys += Outbox.ENTITY_NOTES to id
                     continue
                 }
-                noteChanges += ServerMapper.noteChange(live, zone)
-                noteTextChanges += ServerMapper.noteTextChange(live, zone)
+                noteChanges += ServerMapper.noteChange(live, zone, liveFolderIds)
                 sentKeys += Outbox.ENTITY_NOTES to id
-                sentNoteTextIds += id
                 continue
             }
             val deleted = deletedNoteById[id]
@@ -122,6 +125,26 @@ object ServerPushBuilder {
             }
             noteChanges += ServerMapper.noteTombstoneChange(deleted, zone)
             sentKeys += Outbox.ENTITY_NOTES to id
+        }
+        for (id in snapshot.noteTextIds) {
+            if (!ServerMapper.isValidId(id)) {
+                skippedKeys += Outbox.ENTITY_NOTE_TEXTS to id
+                continue
+            }
+            val live = noteById[id]
+            if (live == null || !live.hasText) {
+                // У удалённой/отсутствующей заметки нет отдельной строки текста —
+                // подтверждаем пометку без запроса.
+                sentKeys += Outbox.ENTITY_NOTE_TEXTS to id
+                continue
+            }
+            if (!noteTextFitsLimits(live)) {
+                skippedKeys += Outbox.ENTITY_NOTE_TEXTS to id
+                continue
+            }
+            noteTextChanges += ServerMapper.noteTextChange(live, zone)
+            sentKeys += Outbox.ENTITY_NOTE_TEXTS to id
+            sentNoteTextIds += id
         }
 
         for (id in snapshot.folderIds) {
@@ -166,21 +189,141 @@ object ServerPushBuilder {
     }
 
     fun taskFitsLimits(task: Task): Boolean {
-        if (ServerMapper.utf8Length(task.text) > ServerLimits.MAX_TASK_TEXT_BYTES) return false
+        if (ServerMapper.codePointLength(task.text) > ServerLimits.MAX_TASK_TEXT_BYTES) return false
         val extras = listOf(task.extra1, task.extra2, task.extra3, task.extra4, task.extra5)
-        return extras.all { ServerMapper.utf8Length(it) <= ServerLimits.MAX_EXTRA_BYTES }
+        return extras.all { ServerMapper.codePointLength(it) <= ServerLimits.MAX_EXTRA_BYTES }
     }
 
     fun noteFitsLimits(note: Note): Boolean {
-        if (ServerMapper.utf8Length(note.title) > ServerLimits.MAX_NOTE_TITLE_BYTES) return false
-        return ServerMapper.utf8Length(note.text) <= ServerLimits.MAX_NOTE_TEXT_BYTES
+        if (ServerMapper.codePointLength(note.title) > ServerLimits.MAX_NOTE_TITLE_BYTES) return false
+        return ServerMapper.codePointLength(note.text) <= ServerLimits.MAX_NOTE_TEXT_BYTES
+    }
+
+    /** Метаданные notes: только заголовок; текст проверяется отдельно. */
+    fun noteMetaFitsLimits(note: Note): Boolean =
+        ServerMapper.codePointLength(note.title) <= ServerLimits.MAX_NOTE_TITLE_BYTES
+
+    fun noteTextFitsLimits(note: Note): Boolean =
+        ServerMapper.codePointLength(note.text) <= ServerLimits.MAX_NOTE_TEXT_BYTES
+
+    /**
+     * Выбрать из снимка outbox очередной пакет: не более [maxItemsPerSection]
+     * элементов на секцию и фактический UTF-8 размер JSON в пределах [maxBytes].
+     * Пара notes+note_texts одного id не разрывается; пустые/пропускаемые
+     * элементы (размер 0) включаются всегда, чтобы сессия получила skipped.
+     */
+    fun selectBatch(
+        snapshot: Outbox.Snapshot,
+        tasks: List<Task>,
+        deletedTasks: List<Tombstone>,
+        notes: List<Note>,
+        deletedNotes: List<Tombstone>,
+        folders: List<NoteFolder> = emptyList(),
+        deletedFolders: List<Tombstone> = emptyList(),
+        zone: ZoneId = ZoneId.systemDefault(),
+        maxItemsPerSection: Int = 5000,
+        maxBytes: Int = 24 * 1024 * 1024
+    ): Outbox.Snapshot {
+        if (snapshot.entries.isEmpty()) return snapshot
+        val taskById = tasks.associateBy { it.id }
+        val deletedTaskById = deletedTasks.associateBy { it.id }
+        val noteById = notes.associateBy { it.id }
+        val deletedNoteById = deletedNotes.associateBy { it.id }
+        val folderById = folders.associateBy { it.id }
+        val deletedFolderById = deletedFolders.associateBy { it.id }
+        // Тот же выбор folder_id, что и в build(): оценка размера должна
+        // соответствовать фактически отправляемому noteChange.
+        val liveFolderIds: Set<String> = folderById.keys
+        val gson = Gson()
+        fun sizeOf(value: Any?): Int =
+            if (value == null) 0 else gson.toJson(value).toByteArray(Charsets.UTF_8).size + 1
+
+        fun entrySize(entry: Outbox.Entry): Int = when (entry.entity) {
+            Outbox.ENTITY_TASKS -> {
+                if (!ServerMapper.isValidId(entry.id)) 0
+                else {
+                    val live = taskById[entry.id]
+                    if (live != null) {
+                        if (taskFitsLimits(live)) sizeOf(ServerMapper.taskChange(live, zone)) else 0
+                    } else {
+                        val tomb = deletedTaskById[entry.id]
+                        if (tomb != null) sizeOf(ServerMapper.taskTombstoneChange(tomb, zone)) else 0
+                    }
+                }
+            }
+            Outbox.ENTITY_NOTES -> {
+                if (!ServerMapper.isValidId(entry.id)) 0
+                else {
+                    val live = noteById[entry.id]
+                    if (live != null) {
+                        if (noteMetaFitsLimits(live)) {
+                            sizeOf(ServerMapper.noteChange(live, zone, liveFolderIds))
+                        } else 0
+                    } else {
+                        val tomb = deletedNoteById[entry.id]
+                        if (tomb != null) sizeOf(ServerMapper.noteTombstoneChange(tomb, zone)) else 0
+                    }
+                }
+            }
+            Outbox.ENTITY_NOTE_TEXTS -> {
+                if (!ServerMapper.isValidId(entry.id)) 0
+                else {
+                    val live = noteById[entry.id]
+                    if (live != null && live.hasText && noteTextFitsLimits(live))
+                        sizeOf(ServerMapper.noteTextChange(live, zone)) else 0
+                }
+            }
+            Outbox.ENTITY_NOTE_FOLDERS -> {
+                if (!ServerMapper.isValidId(entry.id)) 0
+                else {
+                    val live = folderById[entry.id]
+                    if (live != null) {
+                        if (folderFitsLimits(live)) sizeOf(ServerMapper.noteFolderChange(live, zone)) else 0
+                    } else {
+                        val tomb = deletedFolderById[entry.id]
+                        if (tomb != null) sizeOf(ServerMapper.noteFolderTombstoneChange(tomb, zone)) else 0
+                    }
+                }
+            }
+            else -> 0
+        }
+
+        val textEntryById = HashMap<String, Outbox.Entry>()
+        for (e in snapshot.entries) if (e.entity == Outbox.ENTITY_NOTE_TEXTS) textEntryById[e.id] = e
+        val metaEntryIds = snapshot.noteIds
+        val selected = ArrayList<Outbox.Entry>(snapshot.entries.size)
+        val counts = HashMap<String, Int>()
+        var bytes = 0
+        for (entry in snapshot.entries) {
+            // Пару notes+note_texts одного id обрабатываем в группе notes.
+            if (entry.entity == Outbox.ENTITY_NOTE_TEXTS && entry.id in metaEntryIds) continue
+            val group = if (entry.entity == Outbox.ENTITY_NOTES) {
+                listOfNotNull(entry, textEntryById[entry.id])
+            } else listOf(entry)
+            val sizes = group.map { entrySize(it) }
+            val total = sizes.sum()
+            if (total == 0) {
+                selected += group
+                continue
+            }
+            var countOk = true
+            for (e in group) {
+                if ((counts[e.entity] ?: 0) + 1 > maxItemsPerSection) countOk = false
+            }
+            if (countOk && bytes + total <= maxBytes) {
+                selected += group
+                bytes += total
+                for (e in group) counts[e.entity] = (counts[e.entity] ?: 0) + 1
+            }
+        }
+        return Outbox.Snapshot(selected)
     }
 
     fun folderFitsLimits(folder: NoteFolder): Boolean {
         if (!ServerMapper.isValidId(folder.id)) return false
         if (folder.parentId.isNotEmpty() && !ServerMapper.isValidId(folder.parentId)) return false
         if (folder.parentId == folder.id) return false
-        if (ServerMapper.utf8Length(folder.name) > ServerLimits.MAX_NOTE_TITLE_BYTES) return false
+        if (ServerMapper.codePointLength(folder.name) > ServerLimits.MAX_NOTE_TITLE_BYTES) return false
         return true
     }
 }

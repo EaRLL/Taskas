@@ -4,12 +4,18 @@ declare(strict_types=1);
 
 require_once __DIR__ . '/db.php';
 require_once __DIR__ . '/json.php';
+require_once __DIR__ . '/throttle.php';
 
 /**
  * lib/auth.php — HTTP Basic авторизация пользователей.
  *
  * Пароль проверяется password_verify() против bcrypt-хеша users.pass_hash.
  * HTTPS обязателен (иначе Basic-пароль уходит открытым текстом).
+ *
+ * Проверка пароля дорогая (~50 мс bcrypt) и доступна анонимно, поэтому каждая
+ * неудача учитывается в auth_throttle по scope «api»: и по логину (блокировка
+ * перебора), и по IP (бюджет bcrypt-вычислений). Панель использует тот же
+ * механизм со scope «panel».
  */
 
 // Хеш-заглушка для выравнивания времени ответа при несуществующем логине
@@ -105,21 +111,41 @@ function basic_auth_user(): ?array
         return null;
     }
 
+    // Блокировку/бюджет проверяем ДО кэша: иначе закэшированный успешный вход
+    // обходил бы блокировку, наступившую из-за неудачных попыток с того же IP.
+    $pdo = db();
+    $ip = throttle_client_ip();
+    $state = throttle_check($pdo, THROTTLE_SCOPE_API, $credentials['login'], $ip);
+    if ($state['locked']) {
+        // Перебор с этого адреса уже заблокирован: пароль не проверяем.
+        throttle_reject($state);
+    }
+
     // Парольный хеш — самый дорогой шаг (bcrypt ~50 мс). На нагруженном сервере
-    // кэшируем итог на минуту, если установлен APCu. Отключение пароля
-    // применяется не позже чем через 60 с.
+    // кэшируем только УСПЕШНЫЙ итог на минуту, если установлен APCu. Неудачи не
+    // кэшируются: каждая повторная попытка обязана учитываться throttle_fail().
+    // Отключение пароля применяется не позже чем через 60 с.
     $cacheKey = 'taskas_auth_' . hash('sha256', $credentials['login'] . "\0" . $credentials['password']);
     if (function_exists('apcu_fetch')) {
         $hit = apcu_fetch($cacheKey, $success);
-        if ($success === true) {
+        if ($success === true && is_array($hit)) {
+            // Успешный вход из кэша — такой же успешный вход: сбрасываем
+            // накопленные неудачи (логин, IP), как в ветке после bcrypt-проверки.
+            throttle_reset($pdo, THROTTLE_SCOPE_API, $credentials['login'], $ip);
             $cached = true;
-            $result = is_array($hit) ? $hit : null;
+            $result = $hit;
             return $result;
         }
     }
 
     $result = login_by_password($credentials['login'], $credentials['password']);
-    if (function_exists('apcu_store')) {
+    if ($result === null) {
+        throttle_fail($pdo, THROTTLE_SCOPE_API, $credentials['login'], $ip);
+    } else {
+        throttle_reset($pdo, THROTTLE_SCOPE_API, $credentials['login'], $ip);
+    }
+
+    if ($result !== null && function_exists('apcu_store')) {
         apcu_store($cacheKey, $result, 60);
     }
 

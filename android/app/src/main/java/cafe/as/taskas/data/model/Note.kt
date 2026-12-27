@@ -16,6 +16,10 @@ data class Note(
     @SerializedName("title") var title: String = "",
     @SerializedName("modified") var modified: String = "",
     @SerializedName("text") var text: String = "",
+    /** Independent timestamp for the note_texts row. */
+    @Transient var textModified: String = "",
+    /** Есть ли локально строка note_texts (presence); пустой текст — валидное значение. */
+    @Transient var hasText: Boolean = true,
     /** Папка заметки; пусто — корень. */
     @SerializedName("folder_id") var folderId: String = "",
     /** Ревизия строки на сервере (только локальная БД, в JSON не пишется). */

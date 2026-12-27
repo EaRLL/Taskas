@@ -12,6 +12,7 @@
 #include "UtfConv.h"
 #include "AppSettings.h"
 #include "PinDialog.h"
+#include "tests/PinAttemptPolicy.h"
 
 #pragma comment(lib, "gdiplus.lib")
 #pragma comment(lib, "dwmapi.lib")
@@ -251,7 +252,9 @@ namespace {
         bool borderFlashOn = false;
         int borderFlashLeft = 0;
         // Число неверных попыток ввода PIN — для нарастающей задержки.
-        int failedAttempts = 0;
+        PinAttemptPolicy::State attempts;
+        // Текущая серия ввода уже засчитана как одна неудачная попытка:
+        // промежуточные префиксы более длинного PIN не считаются отдельно.
     };
 
     const wchar_t* kPinClass = L"PinDialogClass";
@@ -284,6 +287,13 @@ namespace {
     // считается неверным, а не «совпавшим по короткой соли».
     bool IsValidPinSalt(const std::wstring& salt) {
         return salt.size() == kPinSaltHexLen && IsHexDigits(salt);
+    }
+
+    // Нарастающая задержка после засчитанной неудачной серии ввода PIN.
+    void ApplyPinDelay(PinState* st) {
+        if (!st) return;
+        const int delayMs = PinAttemptPolicy::DelayMs(st->attempts);
+        if (delayMs > 0) Sleep((DWORD)delayMs);
     }
 
     // Новая соль в виде 32 hex-символов. Пустая строка — сбой BCryptGenRandom.
@@ -386,7 +396,14 @@ namespace {
             wchar_t c = (wchar_t)wParam;
             if (c == L'\b') {
                 if (!st->entered.empty()) {
+                    const bool canVerify = !st->expectedHash.empty();
                     st->entered.pop_back();
+                    // Уход ниже PIN_MIN после введённых >= PIN_MIN цифр завершает
+                    // серию как неудачную; промежуточные префиксы не считаются.
+                    if (PinAttemptPolicy::OnBackspace(st->attempts,
+                        (int)st->entered.size(), canVerify, PIN_MIN)) {
+                        ApplyPinDelay(st);
+                    }
                     st->errorShown = false;
                     InvalidateRect(GetParent(hwnd), nullptr, FALSE);
                     InvalidateRect(hwnd, nullptr, FALSE);
@@ -414,9 +431,21 @@ namespace {
                 if (!hash.empty() &&
                     Sha256_ConstEqual(hash, ExpectedHashAscii(st->expectedHash))) {
                     st->confirmed = true;
+                    PinAttemptPolicy::OnReset(st->attempts);
                     PostMessageW(GetParent(hwnd), WM_PIN_MATCHED, 1, 0);
                     return 0;
                 }
+                // Префикс 4..7 цифр не засчитывается: серия ещё может
+                // завершиться правильным PIN. Неудача — только PIN_MAX без
+                // совпадения (или подтверждение/Backspace ниже PIN_MIN).
+                if (PinAttemptPolicy::OnDigit(st->attempts,
+                    (int)st->entered.size(), !hash.empty(), PIN_MAX)) {
+                    ApplyPinDelay(st);
+                }
+            }
+            else {
+                PinAttemptPolicy::OnDigit(st->attempts,
+                    (int)st->entered.size(), false, PIN_MAX);
             }
             return 0;
         }
@@ -570,6 +599,7 @@ namespace {
             if (!hash.empty() &&
                 Sha256_ConstEqual(hash, ExpectedHashAscii(st->expectedHash))) {
                 st->confirmed = true;
+                PinAttemptPolicy::OnReset(st->attempts);
                 DestroyWindow(hwnd);
                 return 0;
             }
@@ -578,11 +608,13 @@ namespace {
             // PIN — 4-8 цифр, PBKDF2 считается за десятки миллисекунд,
             // поэтому без задержки перебор занимает минуты. После 5 неверных
             // попыток добавляем нарастающую паузу (2 с → 30 с).
-            ++st->failedAttempts;
-            if (st->failedAttempts >= 5) {
-                DWORD delayMs = 2000u * (DWORD)(st->failedAttempts - 4);
-                if (delayMs > 30000u) delayMs = 30000u;
-                Sleep(delayMs);
+            // Та же серия ввода уже засчитана автоматической проверкой —
+            // подтверждение не удваивает попытку. Если автопроверка не сработала
+            // (например, пустой/неверный хэш), подтверждение учитывает её само.
+            // Неудача засчитывается только если серия ещё не была засчитана
+            // автоматически (PIN_MAX без совпадения).
+            if (PinAttemptPolicy::OnConfirmMismatch(st->attempts)) {
+                ApplyPinDelay(st);
             }
             InvalidateRect(hwnd, nullptr, FALSE);
             InvalidateRect(st->hField, nullptr, FALSE);

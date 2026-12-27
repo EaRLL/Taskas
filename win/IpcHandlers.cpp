@@ -11,11 +11,13 @@
 #include "ThemeStore.h"
 #include "SyncMode.h"
 #include "NotesStore.h"
+#include "CanvasStore.h"
 #include "SqlStore.h"
 #include "ServerFiles.h"
 #include "NativeNoteWindow.h"
 #include "ServerClient.h"
 #include "ServerSync.h"
+#include "NoteTextEdit.h"
 
 #include <nlohmann/json.hpp>
 #include <windows.h>
@@ -47,6 +49,24 @@ namespace Ipc {
     static HWND g_hMainWnd = nullptr;
     static std::atomic<bool> g_uploadCancel{ false };
     static std::atomic<bool> g_downloadCancel{ false };
+
+    // Длина строки в Unicode code points (суррогатная пара — один символ).
+    static size_t CodePointCountW(const std::wstring& w) {
+        size_t n = 0;
+        for (size_t i = 0; i < w.size(); ++i) {
+            const wchar_t c = w[i];
+            if (c >= 0xD800 && c <= 0xDBFF && i + 1 < w.size() &&
+                w[i + 1] >= 0xDC00 && w[i + 1] <= 0xDFFF) {
+                ++i;
+            }
+            ++n;
+        }
+        return n;
+    }
+
+    static constexpr size_t kMaxTaskTextCodePoints = 262144;
+    static constexpr size_t kMaxNoteTextCodePoints = 1048576;
+    static constexpr size_t kMaxShortFieldCodePoints = 255;
 
     void SetMainWindow(HWND hwnd) { g_hMainWnd = hwnd; }
 
@@ -902,7 +922,7 @@ namespace Ipc {
     }
 
     // ---- Notes helpers ----
-    static void ReloadNotesFromDisk() {
+    static bool ReloadNotesFromDisk() {
         std::vector<Note> local;
         std::vector<NoteFolder> folders;
         std::wstring ts;
@@ -913,13 +933,10 @@ namespace Ipc {
             g_noteFolders = std::move(folders);
             g_deletedNotes = std::move(deleted);
             g_deletedNoteFolders = std::move(deletedFolders);
+            return true;
         }
-        else {
-            g_notes.clear();
-            g_noteFolders.clear();
-            g_deletedNotes.clear();
-            g_deletedNoteFolders.clear();
-        }
+        // Ошибка чтения не должна уничтожать живую рабочую копию заметок.
+        return false;
     }
 
     // Снимок заметок (тексты, папки и надгробия) в SQLite.
@@ -1030,10 +1047,10 @@ namespace Ipc {
 
     static std::wstring MakeUniqueFolderId() {
         for (int i = 0; i < 100; ++i) {
-            std::wstring id = NotesStore_MakeId();
+            std::wstring id = NotesStore_MakeEntityId();
             if (!FindNoteFolder(id)) return id;
         }
-        return NotesStore_MakeId();
+        return NotesStore_MakeEntityId();
     }
 
     // Файлы «Обмена» ходят ТОЛЬКО на собственный сервер Taskas.
@@ -1306,7 +1323,13 @@ namespace Ipc {
             OutputDebugStringW(L"[Ipc] JSON parse error\n");
             return;
         }
+        if (!j.is_object()) {
+            OutputDebugStringW(L"[Ipc] JSON is not an object\n");
+            ReplyError("invalid ipc message");
+            return;
+        }
 
+        try {
         std::string type = j.value("type", std::string{});
         OutputDebugStringA(("[Ipc] main-thread: " + type + "\n").c_str());
 
@@ -1381,23 +1404,50 @@ namespace Ipc {
                 ReplyError(W2U8(Tr(L"lng_save_task_invalid_task_id_latin_letters_digits")));
                 return;
             }
-            if (incoming.text.size() > 65536) incoming.text = incoming.text.substr(0, 65536);
+            // Лимиты полей — Unicode code points; сверх лимита — отказ без
+            // изменения текста и без молчаливого усечения.
+            if (CodePointCountW(incoming.text) > kMaxTaskTextCodePoints ||
+                CodePointCountW(incoming.extra1) > kMaxShortFieldCodePoints ||
+                CodePointCountW(incoming.extra2) > kMaxShortFieldCodePoints ||
+                CodePointCountW(incoming.extra3) > kMaxShortFieldCodePoints ||
+                CodePointCountW(incoming.extra4) > kMaxShortFieldCodePoints ||
+                CodePointCountW(incoming.extra5) > kMaxShortFieldCodePoints) {
+                ReplyError(W2U8(Tr(L"lng_size_limit_exceeded")));
+                return;
+            }
             // Отметка времени изменения: нужна для per-item слияния задач.
             // NotesStore_MakeId даёт миллисекунды — точнее, чем секундное
             // разрешение, и одинаково на всех устройствах.
             incoming.modified = NotesStore_MakeId();
             bool found = false;
+            Task oldTask;
             for (auto& t : g_tasks) {
-                if (t.id == incoming.id) { t = incoming; found = true; break; }
+                if (t.id == incoming.id) { oldTask = t; t = incoming; found = true; break; }
             }
             if (!found) g_tasks.push_back(incoming);
             SortTasks();
             // Изменение всегда попадает в outbox (SQLite) — даже в оффлайне,
             // чтобы при включении сервера уехало только изменённое.
+            const bool wasDirty = ServerSync::IsTaskDirty(incoming.id);
             ServerSync::MarkTaskDirty(incoming.id);
-            SqlStore::SaveTasks(g_tasks, g_deletedTasks);
+            if (!SqlStore::SaveTasks(g_tasks, g_deletedTasks)) {
+                if (found) {
+                    for (auto& t : g_tasks) if (t.id == incoming.id) { t = oldTask; break; }
+                }
+                else {
+                    g_tasks.erase(std::remove_if(g_tasks.begin(), g_tasks.end(),
+                        [&](const Task& t) { return t.id == incoming.id; }), g_tasks.end());
+                }
+                if (!wasDirty) ServerSync::UnmarkTaskDirty(incoming.id);
+                SortTasks();
+                ReplyError(W2U8(Tr(L"lng_failed_save")));
+                NotifyTasksChanged();
+                return;
+            }
             App_ResetAutoSaveCounter();
             NotifyTasksChanged();
+            if (g_syncMode == SyncMode::Server && ServerSync::IsConfigured())
+                App_ServerSyncAsync();
             return;
         }
         if (type == "DELETE_TASK") {
@@ -1408,16 +1458,23 @@ namespace Ipc {
             if (id.empty()) { ReplyError("DELETE_TASK: empty id"); return; }
             // Ставим надгробие, чтобы удаление доехало до других устройств
             // и задача не «воскресла» из старой копии на сервере.
-            bool removed = MarkTaskDeleted(id);
-            if (removed) {
+            const bool wasDirty = ServerSync::IsTaskDirty(id);
+            MarkTaskDeleted(id);
+            SortTasks();
+            if (!SqlStore::SaveTasks(g_tasks, g_deletedTasks)) {
+                SqlStore::LoadTasksIntoMemory();
                 SortTasks();
-                SqlStore::SaveTasks(g_tasks, g_deletedTasks);
-                App_ResetAutoSaveCounter();
+                if (!wasDirty) ServerSync::UnmarkTaskDirty(id);
+                ReplyError(W2U8(Tr(L"lng_failed_save")));
+                NotifyTasksChanged();
+                return;
             }
-            // Пометка ставится и при removed=false: надгробие всё равно
-            // обновилось и должно доехать до сервера.
+            App_ResetAutoSaveCounter();
+            // Надгробие сохранено — пометка для отправки на сервер.
             ServerSync::MarkTaskDirty(id);
             NotifyTasksChanged();
+            if (g_syncMode == SyncMode::Server && ServerSync::IsConfigured())
+                App_ServerSyncAsync();
             return;
         }
         if (type == "GET_SETTINGS") { ReplySettings(); return; }
@@ -1578,22 +1635,25 @@ namespace Ipc {
                 }
             }
 
+            const bool quickSearchChanged = (g_tasksQuickSearch != oldQuickSearch);
+            if (quickSearchChanged) g_tasksQuickSearchModified = NotesStore_MakeId();
+            const bool serverChanged =
+                (oldServerUrl != g_serverUrl) ||
+                (oldServerLogin != g_serverLogin) ||
+                (oldServerPassword != g_serverPassword);
             AppSettings_Save();
+            if (serverChanged) App_OnServerCredentialsChanged();
 
             // quick_search — синхронизируемая настройка (setting/quick_search).
             // При реальном изменении помечаем dirty (SQLite outbox, переживает
             // перезапуск): в серверном режиме сразу запускаем цикл sync.
             // Оффлайн-пометка уйдёт при первом серверном синке.
-            if (g_tasksQuickSearch != oldQuickSearch) {
+            if (quickSearchChanged) {
                 ServerSync::MarkSettingsDirty();
                 if (g_syncMode == SyncMode::Server) App_ServerSyncAsync();
             }
 
             bool syncChanged = (oldSync != g_syncMode);
-            bool serverChanged =
-                (oldServerUrl != g_serverUrl) ||
-                (oldServerLogin != g_serverLogin) ||
-                (oldServerPassword != g_serverPassword);
             bool themeChanged = (oldThemeName != ThemeStore::CurrentThemeName());
             bool languageChanged = (oldLanguage != g_language) ||
                 (oldDebug != Lang_IsDebug());
@@ -1635,7 +1695,9 @@ namespace Ipc {
             return;
         }
         if (type == "GET_NOTES") {
-            ReloadNotesFromDisk();
+            if (!ReloadNotesFromDisk()) {
+                ReplyError(W2U8(Tr(L"lng_failed_load_notes")), "notes");
+            }
             ReplyNotes("NOTES");
             return;
         }
@@ -1663,7 +1725,10 @@ namespace Ipc {
                 return;
             }
             std::wstring title = U82W(c.value("title", std::string{}));
-            if (title.size() > 255) title.resize(255);
+            if (CodePointCountW(title) > kMaxShortFieldCodePoints) {
+                ReplyError(W2U8(Tr(L"lng_size_limit_exceeded")), "canvas_save", id);
+                return;
+            }
             const std::wstring data = U82W(c.value("data", std::string{}));
 
             Canvas* existing = nullptr;
@@ -1729,6 +1794,7 @@ namespace Ipc {
             }
             MarkCanvasDeleted(id);
             if (!SqlStore::SaveCanvases(g_canvases, g_deletedCanvases)) {
+                CanvasStore_LoadLocal();
                 ReplyError(W2U8(Tr(L"lng_failed_save")), "canvas_delete", id);
                 return;
             }
@@ -1844,6 +1910,11 @@ namespace Ipc {
             std::wstring id = U82W(j["payload"].value("id", std::string{}));
             std::wstring title = U82W(j["payload"].value("title", std::string{}));
             std::wstring text = U82W(j["payload"].value("text", std::string{}));
+            if (CodePointCountW(title) > kMaxShortFieldCodePoints) {
+                ReplyError(W2U8(Tr(L"lng_size_limit_exceeded")), "note_save");
+                ReplyNoteSaveResult(L"", false, false, Tr(L"lng_size_limit_exceeded"));
+                return;
+            }
             if (id.empty()) {
                 ReplyError(W2U8(Tr(L"lng_invalid_note_id_2")), "note_save");
                 ReplyNoteSaveResult(L"", false, false, Tr(L"lng_invalid_note_id_2"));
@@ -1854,57 +1925,61 @@ namespace Ipc {
                 ReplyNoteSaveResult(id, false, false, Tr(L"lng_invalid_note_id"));
                 return;
             }
-            // Defense-in-depth: сохранение БЕЗ реального изменения текста
-            // (и заголовка) не должно двигать modified/updated_at/rev, писать
-            // в SQLite и запускать синхронизацию. UI такие SAVE
-            // не отправляет, но старые версии UI, гонки и сторонние вызовы IPC
-            // могли это делать — режем на уровне C++.
-            {
-                const Note* cur = nullptr;
-                for (const auto& n : g_notes) {
-                    if (n.id == id) { cur = &n; break; }
-                }
-                const bool titleChanged = cur && !title.empty() && cur->title != title;
-                if (cur && cur->text == text && !titleChanged) {
-                    OutputDebugStringW(L"[Ipc] SAVE_NOTE_TEXT: unchanged - skipped\n");
-                    ReplyNoteSaveResult(id, true, false, L"", true, cur->modified);
-                    return;
-                }
+            // Метаданные (title/folder/удаление) и текст имеют раздельные
+            // timestamp и dirty; неизменённая часть не двигается.
+            Note* cur = nullptr;
+            for (auto& n : g_notes) {
+                if (n.id == id) { cur = &n; break; }
             }
-            // Текст — в памяти (SQLite), отдельных .md нет.
-            bool found = NotesStore_SetLocalText(id, text);
-            std::wstring newMod = NotesStore_MakeId();
-            if (found) {
-                for (auto& n : g_notes) {
-                    if (n.id == id) {
-                        if (!title.empty()) n.title = title;
-                        n.modified = newMod;
-                        break;
-                    }
-                }
+            if (cur && !NoteTextEdit::TextChanged(*cur, text) &&
+                !NoteTextEdit::TitleChanged(*cur, title)) {
+                OutputDebugStringW(L"[Ipc] SAVE_NOTE_TEXT: unchanged - skipped\n");
+                ReplyNoteSaveResult(id, true, false, L"", true, cur->modified);
+                return;
+            }
+            // Снимок для отката: при ошибке записи память обязана совпадать с БД,
+            // иначе повторная попытка попадёт в ветку «unchanged» и правка потеряется.
+            NoteTextEdit::Backup backup;
+            const std::wstring nowTs = NotesStore_MakeId();
+            int changed = 0;
+            if (cur) {
+                backup.existed = true;
+                backup.note = *cur;
+                changed = NoteTextEdit::Apply(*cur, title, text, nowTs);
             }
             else {
-                Note n;
-                n.id = id;
-                n.title = title.empty() ? id : title;
-                n.modified = newMod;
-                n.text = text;
-                g_notes.push_back(n);
+                g_notes.push_back(NoteTextEdit::MakeNew(id, title, text, nowTs));
+                changed = 3;
             }
+            const std::wstring textTs = (changed & 1) ? nowTs : L"";
+            const std::wstring metaTs = (changed & 2) ? nowTs : L"";
             // Сохраняем тексты + надгробия удалений.
-            bool saved = SaveNotesToDisk();
-            // Предупреждаем, если текст больше серверного лимита
-            // (1 МиБ) — сервер такую заметку отклонит, останется только локально.
-            if (saved && W2U8(text).size() > kServerMaxNoteTextBytes) {
+            const bool saved = SaveNotesToDisk();
+            if (!saved) {
+                // Откат состояния в памяти к снимку до правки.
+                if (backup.existed) {
+                    for (auto& n : g_notes) {
+                        if (n.id == id) { NoteTextEdit::Restore(n, backup); break; }
+                    }
+                }
+                else {
+                    g_notes.erase(std::remove_if(g_notes.begin(), g_notes.end(),
+                        [&](const Note& n) { return n.id == id; }), g_notes.end());
+                }
+                OutputDebugStringW(L"[Ipc] SAVE_NOTE_TEXT: persist failed - rolled back\n");
+            }
+            // Предупреждаем, если текст больше серверного лимита (code points).
+            if (saved && CodePointCountW(text) > kMaxNoteTextCodePoints) {
                 App_SetStatus(Tr(L"lng_note_larger_1_mib_server_accept_text_saved"), false);
-                OutputDebugStringW(L"[Ipc] SAVE_NOTE_TEXT: text exceeds server limit (1 MiB)\n");
+                OutputDebugStringW(L"[Ipc] SAVE_NOTE_TEXT: text exceeds server limit\n");
             }
             bool cloudPending = false;
-            // Пометка в outbox ставится всегда — даже в оффлайне, чтобы при
-            // включении сервера уехало только изменённое.
-            ServerSync::MarkNoteDirty(id);
+            if (saved) {
+                if (!textTs.empty()) ServerSync::MarkNoteTextDirty(id);
+                if (!metaTs.empty()) ServerSync::MarkNoteMetaDirty(id);
+            }
             if (g_syncMode == SyncMode::Server && ServerSync::IsConfigured()) {
-                cloudPending = true;
+                cloudPending = saved;
                 App_ServerSyncAsync();
             }
             // Ответ окну заметки: без NOTE_SAVE_RESULT UI не выходит из
@@ -1912,7 +1987,7 @@ namespace Ipc {
             // unchanged=false: текст/заголовок реально изменились.
             ReplyNoteSaveResult(id, saved, cloudPending,
                 saved ? L"" : Tr(L"lng_failed_save_note"),
-                false, newMod);
+                false, saved ? (metaTs.empty() ? textTs : metaTs) : L"");
             ReplyNotes("NOTES_UPDATED");
             return;
         }
@@ -1924,15 +1999,25 @@ namespace Ipc {
             if (title.empty()) { ReplyError("CREATE_NOTE: empty title", "create_note"); return; }
             std::wstring folderId = U82W(j["payload"].value("folderId", std::string{}));
             if (!folderId.empty() && !FindNoteFolder(folderId)) folderId.clear();
-            std::wstring id = NotesStore_MakeId();
+            if (CodePointCountW(title) > kMaxShortFieldCodePoints) {
+                ReplyError(W2U8(Tr(L"lng_size_limit_exceeded")), "create_note");
+                return;
+            }
+            std::wstring id = NotesStore_MakeEntityId();
+            if (id.empty()) { ReplyError(W2U8(Tr(L"lng_failed_save")), "create_note"); return; }
             Note n;
             n.id = id;
             n.title = title;
             n.folderId = folderId;
-            n.modified = id;
-            // Текст пустой — новая заметка сразу в SQLite.
+            n.modified = NotesStore_MakeId();
+            n.textModified = n.modified;
+            n.hasText = true;
             g_notes.push_back(n);
-            SaveNotesToDisk();
+            if (!SaveNotesToDisk()) {
+                g_notes.pop_back();
+                ReplyError(W2U8(Tr(L"lng_failed_save")), "create_note");
+                return;
+            }
             ReplyNotes("NOTES_UPDATED");
             ServerSync::MarkNoteDirty(id);
             RequestNotesSyncAfterMutation(true);
@@ -1954,9 +2039,15 @@ namespace Ipc {
             // «воскресило» только что удалённую заметку).
             NativeNoteWindow_CloseByNoteId(id, true);
             MarkNoteDeleted(id);
-            SaveNotesToDisk();
+            if (!SaveNotesToDisk()) {
+                NotesStore_LoadLocal();
+                ReplyError(W2U8(NotesSaveErrorText()), "note_delete", id);
+                ReplyNotes("NOTES_UPDATED");
+                return;
+            }
             ReplyNotes("NOTES_UPDATED");
-            ServerSync::MarkNoteDirty(id);
+            ServerSync::UnmarkNoteTextDirty(id);
+            ServerSync::MarkNoteMetaDirty(id);
             RequestNotesSyncAfterMutation(true);
             return;
         }
@@ -1978,13 +2069,19 @@ namespace Ipc {
                 ReplyError("MOVE_NOTE: folder not found", "note_move", id); return;
             }
             std::wstring now = NotesStore_MakeId();
+            const std::wstring oldFolder = note->folderId;
+            const std::wstring oldModified = note->modified;
+            const bool wasDirty = ServerSync::IsNoteMetaDirty(id);
             note->folderId = folderId;
             note->modified = now;
-            ServerSync::MarkNoteDirty(id);
             if (!SaveNotesToDisk()) {
+                note->folderId = oldFolder;
+                note->modified = oldModified;
+                if (!wasDirty) ServerSync::UnmarkNoteMetaDirty(id);
                 ReplyError(W2U8(NotesSaveErrorText()), "note_move", id);
                 return;
             }
+            ServerSync::MarkNoteMetaDirty(id);
             ReplyNotes("NOTES_UPDATED");
             RequestNotesSyncAfterMutation(true);
             return;
@@ -2002,17 +2099,18 @@ namespace Ipc {
             }
             NoteFolder f;
             f.id = MakeUniqueFolderId();
+            if (f.id.empty()) { ReplyError(W2U8(NotesSaveErrorText()), "folder_create"); return; }
             f.parentId = parentId;
             f.name = name;
             f.color = color;
             f.modified = NotesStore_MakeId();
             g_noteFolders.push_back(f);
-            ServerSync::MarkFolderDirty(f.id);
             if (!SaveNotesToDisk()) {
                 RemoveFolderLocal(f.id);
                 ReplyError(W2U8(NotesSaveErrorText()), "folder_create", f.id);
                 return;
             }
+            ServerSync::MarkFolderDirty(f.id);
             ReplyNotes("NOTES_UPDATED");
             RequestNotesSyncAfterMutation(false);
             return;
@@ -2022,6 +2120,9 @@ namespace Ipc {
             NoteFolder* f = FindNoteFolder(id);
             if (!f) { ReplyError("RENAME_FOLDER: folder not found", "folder_rename", id); return; }
             bool changed = false;
+            const std::wstring oldName = f->name;
+            const std::wstring oldColor = f->color;
+            const std::wstring oldModified = f->modified;
             if (j["payload"].contains("name")) {
                 std::wstring name = TrimFolderName(
                     U82W(j["payload"].value("name", std::string{})));
@@ -2037,11 +2138,14 @@ namespace Ipc {
             }
             if (!changed) { ReplyError("RENAME_FOLDER: nothing to change", "folder_rename", id); return; }
             f->modified = NotesStore_MakeId();
-            ServerSync::MarkFolderDirty(id);
             if (!SaveNotesToDisk()) {
+                f->name = oldName;
+                f->color = oldColor;
+                f->modified = oldModified;
                 ReplyError(W2U8(NotesSaveErrorText()), "folder_rename", id);
                 return;
             }
+            ServerSync::MarkFolderDirty(id);
             ReplyNotes("NOTES_UPDATED");
             RequestNotesSyncAfterMutation(false);
             return;
@@ -2058,13 +2162,17 @@ namespace Ipc {
                 ReplyError("MOVE_FOLDER: cannot move folder into itself", "folder_move", id);
                 return;
             }
+            const std::wstring oldParent = f->parentId;
+            const std::wstring oldModified = f->modified;
             f->parentId = parentId;
             f->modified = NotesStore_MakeId();
-            ServerSync::MarkFolderDirty(id);
             if (!SaveNotesToDisk()) {
+                f->parentId = oldParent;
+                f->modified = oldModified;
                 ReplyError(W2U8(NotesSaveErrorText()), "folder_move", id);
                 return;
             }
+            ServerSync::MarkFolderDirty(id);
             ReplyNotes("NOTES_UPDATED");
             RequestNotesSyncAfterMutation(false);
             return;
@@ -2093,7 +2201,6 @@ namespace Ipc {
                 for (const auto& noteId : directNotes) {
                     NativeNoteWindow_CloseByNoteId(noteId, true);
                     MarkNoteDeleted(noteId);
-                    ServerSync::MarkNoteDirty(noteId);
                 }
             }
             else {
@@ -2101,17 +2208,28 @@ namespace Ipc {
                     if (n.folderId == id) {
                         n.folderId = parentId;
                         n.modified = now;
-                        ServerSync::MarkNoteDirty(n.id);
                     }
                 }
             }
             RemoveFolderLocal(id);
             AddFolderTombstone(id, now);
-            ServerSync::MarkFolderDirty(id);
             if (!SaveNotesToDisk()) {
+                NotesStore_LoadLocal();
                 ReplyError(W2U8(NotesSaveErrorText()), "folder_delete", id);
+                ReplyNotes("NOTES_UPDATED");
                 return;
             }
+            if (mode == L"delete_notes") {
+                for (const auto& noteId : directNotes) {
+                    ServerSync::UnmarkNoteTextDirty(noteId);
+                    ServerSync::MarkNoteMetaDirty(noteId);
+                }
+            }
+            else {
+                for (const auto& noteId : directNotes)
+                    ServerSync::MarkNoteMetaDirty(noteId);
+            }
+            ServerSync::MarkFolderDirty(id);
             ReplyNotes("NOTES_UPDATED");
             RequestNotesSyncAfterMutation(true);
             return;
@@ -2326,15 +2444,22 @@ namespace Ipc {
 
         OutputDebugStringA(("[Ipc] not implemented: " + type + "\n").c_str());
         ReplyError("not implemented: " + type);
+        }
+        catch (const std::exception& e) {
+            OutputDebugStringA(("[Ipc] handler exception: " + std::string(e.what()) + "\n").c_str());
+            ReplyError(std::string("ipc handler error: ") + e.what());
+        }
+        catch (...) {
+            OutputDebugStringW(L"[Ipc] handler unknown exception\n");
+            ReplyError("ipc handler error");
+        }
     }
 
     void HandleMessage(const std::string& jsonUtf8) {
         OutputDebugStringA(("[Ipc] from JS: " + jsonUtf8 + "\n").c_str());
         if (!g_hMainWnd || !IsWindow(g_hMainWnd)) return;
         auto* heap = new std::string(jsonUtf8);
-        if (!PostMessageW(g_hMainWnd, WM_APP_IPC, 0, (LPARAM)heap)) {
-            delete heap;
-        }
+        if (!PostMessageW(g_hMainWnd, WM_APP_IPC, 0, (LPARAM)heap)) delete heap;
     }
 
 } // namespace Ipc

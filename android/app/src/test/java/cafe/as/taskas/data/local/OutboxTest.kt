@@ -109,8 +109,8 @@ class OutboxTest {
         outbox.markTask("t1")
         outbox.markNote("n1")
         val first = outbox.snapshot()
-        assertEquals(2, first.entries.size)
-        assertEquals(2, first.entries.map { it.generation }.toSet().size)
+        assertEquals(3, first.entries.size)
+        assertEquals(3, first.entries.map { it.generation }.toSet().size)
 
         val second = outbox.snapshot()
         assertEquals(first, second)

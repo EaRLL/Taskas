@@ -53,4 +53,96 @@ class NoteEditStoragePolicyTest {
         assertNotNull(id)
         assertFalse("новый id не должен совпадать с существующим", id in existing)
     }
+
+    // ------------------------------------------------------------------
+    // RA-11: раздельные modified (метаданные) и textModified (текст)
+    // ------------------------------------------------------------------
+
+    private val t1 = "2026_11_22_10_00_00_000"
+    private val now = "2026_11_22_12_00_00_000"
+
+    @Test
+    fun `title-only edit keeps text timestamp and hasText`() {
+        val stamps = NoteEditStoragePolicy.savedTimestamps(
+            isNew = false,
+            title = "новый заголовок", lastSavedTitle = "старый заголовок",
+            text = "текст", lastSavedText = "текст",
+            existingModified = t1, existingTextModified = t1, existingHasText = true,
+            now = now
+        )
+        assertEquals(now, stamps.modified)
+        assertEquals("текст не менялся — textModified прежний", t1, stamps.textModified)
+        assertTrue(stamps.hasText)
+    }
+
+    @Test
+    fun `text-only edit keeps metadata timestamp`() {
+        val stamps = NoteEditStoragePolicy.savedTimestamps(
+            isNew = false,
+            title = "заголовок", lastSavedTitle = "заголовок",
+            text = "новый текст", lastSavedText = "старый текст",
+            existingModified = t1, existingTextModified = t1, existingHasText = true,
+            now = now
+        )
+        assertEquals("заголовок не менялся — modified прежний", t1, stamps.modified)
+        assertEquals(now, stamps.textModified)
+        assertTrue(stamps.hasText)
+    }
+
+    @Test
+    fun `editing both title and text updates both timestamps`() {
+        val stamps = NoteEditStoragePolicy.savedTimestamps(
+            isNew = false,
+            title = "новый", lastSavedTitle = "старый",
+            text = "новый текст", lastSavedText = "старый текст",
+            existingModified = t1, existingTextModified = t1, existingHasText = true,
+            now = now
+        )
+        assertEquals(now, stamps.modified)
+        assertEquals(now, stamps.textModified)
+    }
+
+    @Test
+    fun `title-only edit of metadata-only note does not create text`() {
+        val stamps = NoteEditStoragePolicy.savedTimestamps(
+            isNew = false,
+            title = "новый", lastSavedTitle = "старый",
+            text = "", lastSavedText = "",
+            existingModified = t1, existingTextModified = "", existingHasText = false,
+            now = now
+        )
+        assertEquals(now, stamps.modified)
+        assertEquals("", stamps.textModified)
+        assertFalse("metadata-only заметка не должна получить текст", stamps.hasText)
+    }
+
+    @Test
+    fun `new note sets both timestamps and has text`() {
+        val stamps = NoteEditStoragePolicy.savedTimestamps(
+            isNew = true,
+            title = "заголовок", lastSavedTitle = "",
+            text = "", lastSavedText = "",
+            existingModified = "", existingTextModified = "", existingHasText = false,
+            now = now
+        )
+        assertEquals(now, stamps.modified)
+        assertEquals(now, stamps.textModified)
+        assertTrue(stamps.hasText)
+    }
+
+    @Test
+    fun `saving without changes does not move timestamps`() {
+        val stamps = NoteEditStoragePolicy.savedTimestamps(
+            isNew = false,
+            title = "заголовок", lastSavedTitle = "заголовок",
+            text = "текст", lastSavedText = "текст",
+            existingModified = t1,
+            existingTextModified = "2026_11_22_10_00_00_500",
+            existingHasText = true,
+            now = now
+        )
+        assertEquals(t1, stamps.modified)
+        assertEquals("2026_11_22_10_00_00_500", stamps.textModified)
+        assertTrue(stamps.hasText)
+    }
 }

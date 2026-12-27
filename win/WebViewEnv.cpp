@@ -68,7 +68,9 @@ void WebViewEnv::Get(std::function<void(ICoreWebView2Environment*)> cb) {
                         // ещё раз (окружение могло не создаться из-за гонки
                         // с первым окном).
                         g_initialized = false;
+                        g_creating = false;
                     }
+                    if (g_initialized) g_creating = false;
                     waiters.swap(g_waiters);
                 }
                 for (auto& w : waiters) w(created.get());
@@ -86,6 +88,7 @@ void WebViewEnv::Get(std::function<void(ICoreWebView2Environment*)> cb) {
                 {{L"code", codeBuf},
                  {L"api", L"CreateCoreWebView2EnvironmentWithOptions"}});
             g_initialized = false;
+            g_creating = false;
             waiters.swap(g_waiters);
         }
         for (auto& w : waiters) w(nullptr);

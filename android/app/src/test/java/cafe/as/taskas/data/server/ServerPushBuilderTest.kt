@@ -20,7 +20,8 @@ class ServerPushBuilderTest {
     private fun snapshot(
         taskIds: List<String>,
         noteIds: List<String>,
-        folderIds: List<String> = emptyList()
+        folderIds: List<String> = emptyList(),
+        noteTextIds: List<String> = emptyList()
     ): Outbox.Snapshot {
         val entries = ArrayList<Outbox.Entry>()
         taskIds.forEachIndexed { index, id ->
@@ -31,6 +32,9 @@ class ServerPushBuilderTest {
         }
         folderIds.forEachIndexed { index, id ->
             entries += Outbox.Entry(Outbox.ENTITY_NOTE_FOLDERS, id, 200L + index)
+        }
+        noteTextIds.forEachIndexed { index, id ->
+            entries += Outbox.Entry(Outbox.ENTITY_NOTE_TEXTS, id, 300L + index)
         }
         return Outbox.Snapshot(entries)
     }
@@ -87,6 +91,35 @@ class ServerPushBuilderTest {
     }
 
     @Test
+    fun `note with dead folder is sent to root and live folder is preserved`() {
+        val stale = note.copy(folderId = "f-dead")
+        val withLive = note.copy(id = "n2", folderId = "f-live")
+        val liveFolder = NoteFolder(
+            id = "f-live",
+            parentId = "",
+            name = "Живая",
+            color = "4F8C75",
+            modified = "2026_11_22_10_00_00_000"
+        )
+        val built = ServerPushBuilder.build(
+            snapshot = snapshot(emptyList(), listOf("n1", "n2")),
+            tasks = emptyList(),
+            deletedTasks = emptyList(),
+            notes = listOf(stale, withLive),
+            deletedNotes = emptyList(),
+            folders = listOf(liveFolder),
+            deletedFolders = listOf(Tombstone("f-dead", "2026_11_22_11_00_00_000")),
+            zone = utc
+        )
+
+        assertEquals(2, built.changes.notes.size)
+        val dead = built.changes.notes.first { it.id == "n1" }
+        assertEquals("мёртвая папка → корень", "", dead.folderId)
+        val alive = built.changes.notes.first { it.id == "n2" }
+        assertEquals("живая папка сохраняется", "f-live", alive.folderId)
+    }
+
+    @Test
     fun `live note folder and folder tombstone are built`() {
         val folder = NoteFolder(
             id = "f1",
@@ -139,7 +172,7 @@ class ServerPushBuilderTest {
     @Test
     fun `live note goes with note_texts`() {
         val built = ServerPushBuilder.build(
-            snapshot = snapshot(emptyList(), listOf("n1")),
+            snapshot = snapshot(emptyList(), listOf("n1"), noteTextIds = listOf("n1")),
             tasks = emptyList(),
             deletedTasks = emptyList(),
             notes = listOf(note),
@@ -152,7 +185,10 @@ class ServerPushBuilderTest {
         assertEquals("n1", built.changes.noteTexts.single().noteId)
         assertEquals("текст", built.changes.noteTexts.single().content)
         assertEquals(1, built.sentNotes)
-        assertEquals(setOf(Outbox.ENTITY_NOTES to "n1"), built.sentKeys)
+        assertEquals(
+            setOf(Outbox.ENTITY_NOTES to "n1", Outbox.ENTITY_NOTE_TEXTS to "n1"),
+            built.sentKeys
+        )
         assertEquals(setOf("n1"), built.sentNoteTextIds)
     }
 
@@ -207,20 +243,20 @@ class ServerPushBuilderTest {
     }
 
     @Test
-    fun `limits are measured in utf8 bytes not characters`() {
-        val exactText = "я".repeat(ServerLimits.MAX_TASK_TEXT_BYTES / 2)
+    fun `limits are measured in unicode code points`() {
+        val exactText = "я".repeat(ServerLimits.MAX_TASK_TEXT_BYTES)
         val tooLongText = exactText + "я"
 
         assertTrue(ServerPushBuilder.taskFitsLimits(task.copy(text = exactText)))
         assertFalse(ServerPushBuilder.taskFitsLimits(task.copy(text = tooLongText)))
 
         // extra1: 255 байт; 127 кириллических символов = 254 байта, 128 = 256 байт.
-        assertTrue(ServerPushBuilder.taskFitsLimits(task.copy(extra1 = "я".repeat(127))))
-        assertFalse(ServerPushBuilder.taskFitsLimits(task.copy(extra1 = "я".repeat(128))))
+        assertTrue(ServerPushBuilder.taskFitsLimits(task.copy(extra1 = "я".repeat(255))))
+        assertFalse(ServerPushBuilder.taskFitsLimits(task.copy(extra1 = "я".repeat(256))))
 
         // Заголовок заметки: 127 символов = 254 байта проходят, 128 = 256 — нет.
-        assertTrue(ServerPushBuilder.noteFitsLimits(note.copy(title = "я".repeat(127))))
-        assertFalse(ServerPushBuilder.noteFitsLimits(note.copy(title = "я".repeat(128))))
+        assertTrue(ServerPushBuilder.noteFitsLimits(note.copy(title = "я".repeat(255))))
+        assertFalse(ServerPushBuilder.noteFitsLimits(note.copy(title = "я".repeat(256))))
     }
 
     @Test
@@ -243,7 +279,7 @@ class ServerPushBuilderTest {
     fun `overlong note text is skipped`() {
         val note = Note(id = "n1", title = "t", text = "x".repeat(1024 * 1024 + 1))
         val built = ServerPushBuilder.build(
-            snapshot = snapshot(emptyList(), listOf("n1")),
+            snapshot = snapshot(emptyList(), listOf("n1"), noteTextIds = listOf("n1")),
             tasks = emptyList(),
             deletedTasks = emptyList(),
             notes = listOf(note),
@@ -251,7 +287,8 @@ class ServerPushBuilderTest {
             zone = utc
         )
 
-        assertTrue(built.changes.notes.isEmpty())
+        assertEquals(1, built.changes.notes.size)
+        assertEquals("t", built.changes.notes.single().title)
         assertTrue(built.changes.noteTexts.isEmpty())
         assertEquals(1, built.skipped)
     }
@@ -287,5 +324,48 @@ class ServerPushBuilderTest {
         assertNull(built.changes.tasks.single().dueDate)
         assertEquals(0, built.changes.tasks.single().hasDue)
         assertFalse(built.changes.tasks.single().updatedAt.isEmpty())
+    }
+
+    @Test
+    fun `select batch limits items per section and keeps note pair together`() {
+        val notes = listOf(
+            Note(id = "n1", title = "t1", text = "один", modified = "2026_11_22_10_00_00_000", textModified = "2026_11_22_10_00_00_000"),
+            Note(id = "n2", title = "t2", text = "два", modified = "2026_11_22_10_00_00_000", textModified = "2026_11_22_10_00_00_000")
+        )
+        val entries = listOf(
+            Outbox.Entry(Outbox.ENTITY_NOTES, "n1", 1),
+            Outbox.Entry(Outbox.ENTITY_NOTES, "n2", 2),
+            Outbox.Entry(Outbox.ENTITY_NOTE_TEXTS, "n1", 3),
+            Outbox.Entry(Outbox.ENTITY_NOTE_TEXTS, "n2", 4)
+        )
+        val batch = ServerPushBuilder.selectBatch(
+            snapshot = Outbox.Snapshot(entries),
+            tasks = emptyList(),
+            deletedTasks = emptyList(),
+            notes = notes,
+            deletedNotes = emptyList(),
+            zone = utc,
+            maxItemsPerSection = 1
+        )
+        assertEquals(setOf("n1"), batch.noteIds)
+        assertEquals(setOf("n1"), batch.noteTextIds)
+    }
+
+    @Test
+    fun `select batch respects utf8 byte budget`() {
+        val tasks = (1..10).map { Task(id = "t$it", text = "x".repeat(1000), modified = "2026_11_22_10_00_00_000") }
+        val entries = tasks.mapIndexed { i, t -> Outbox.Entry(Outbox.ENTITY_TASKS, t.id, (i + 1).toLong()) }
+        val batch = ServerPushBuilder.selectBatch(
+            snapshot = Outbox.Snapshot(entries),
+            tasks = tasks,
+            deletedTasks = emptyList(),
+            notes = emptyList(),
+            deletedNotes = emptyList(),
+            zone = utc,
+            maxBytes = 2500
+        )
+        assertTrue(batch.taskIds.isNotEmpty())
+        assertTrue("пакет должен быть меньше всей очереди: ${batch.taskIds.size}", batch.taskIds.size < tasks.size)
+        assertTrue(batch.taskIds.size <= 2)
     }
 }

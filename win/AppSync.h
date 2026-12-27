@@ -97,6 +97,7 @@ extern std::vector<Tombstone> g_deletedCanvases;
 // помечаем, пришёл ли в этой дельте актуальный текст.
 struct ServerNoteDelta {
     Note         note;            // id/title/modified (клиентский формат)
+    bool         hasMeta = false; // пришла строка notes (title может быть пустым)
     bool         hasText = false; // пришла строка note_texts
     std::wstring textModified;    // время текста (клиентский формат)
 };
@@ -193,17 +194,23 @@ struct SyncDonePayload {
     // нет dirty-правки (иначе pull не затирает — правка уйдёт push'ем).
     bool         serverHasQuickSearch = false;
     std::wstring serverQuickSearch;
+    std::wstring serverQuickSearchModified;
     std::vector<ServerConflictInfo> serverConflicts;
     // Локально не отправленные при push элементы (сервер о них не знает):
     // подтверждать их нельзя — AppSync оставит их dirty и покажет причину.
     std::vector<std::wstring> serverSkippedTaskIds;
-    std::vector<std::wstring> serverSkippedNoteIds;
+    std::vector<std::wstring> serverSkippedNoteMetaIds;
+    std::vector<std::wstring> serverSkippedNoteTextIds;
     std::vector<std::wstring> serverSkippedFolderIds;
     std::vector<std::wstring> serverSkippedCanvasIds;
     std::wstring serverSkipReason;
     std::wstring serverRev;            // ревизия, до которой клиент синхронизирован
     bool         serverResetRequired = false;
     bool         serverNeedsFullRepull = false; // конфликт server_newer без версии
+    uint64_t     serverSessionGen = 0;          // поколение конфигурации сервера
+    // Владелец (URL+login), с которым запущен цикл. Успешная аутентификация
+    // фиксирует его в sync_state, даже если ответ пришёл после смены реквизитов.
+    std::wstring serverOwnerKey;
     std::wstring serverError;
 };
 
@@ -236,6 +243,8 @@ void App_BroadcastModeChanged();
 void App_SaveTasksAsync(bool autoSave);
 void App_DoManualSync();
 void App_BroadcastThemeChanged();
+// Смена реквизитов сервера в настройках: старые in-flight ответы не применяются.
+void App_OnServerCredentialsChanged();
 
 // Сменить этап (только главный поток).
 void App_SetSyncStage(SyncStage stage, const std::wstring& extra = L"",

@@ -11,6 +11,7 @@ require_once dirname(__DIR__) . '/lib/db.php';
 require_once dirname(__DIR__) . '/lib/rev.php';
 require_once dirname(__DIR__) . '/lib/files.php';
 require_once dirname(__DIR__) . '/lib/auth.php';
+require_once dirname(__DIR__) . '/lib/throttle.php';
 
 if (PHP_SAPI !== 'cli'
     && isset($_SERVER['SCRIPT_FILENAME'])
@@ -24,9 +25,7 @@ if (PHP_SAPI !== 'cli'
 const PANEL_SESSION_NAME = 'taskas_panel';
 const PANEL_IDLE_TIMEOUT = 1_800;      // 30 минут бездействия
 const PANEL_ABSOLUTE_TIMEOUT = 43_200; // 12 часов — абсолютный срок жизни сессии
-const PANEL_MAX_FAILURES = 5;          // попыток до блокировки
-const PANEL_LOCK_SECONDS = 900;        // блокировка 15 минут
-const PANEL_FAIL_WINDOW = 900;         // окно подсчёта попыток
+// Лимиты антибрутфорса — в lib/throttle.php (настраиваются в config.php).
 
 /** HTTPS ли текущий запрос (с учётом reverse proxy). */
 function panel_is_https(): bool
@@ -35,7 +34,51 @@ function panel_is_https(): bool
     if ($https !== '' && strcasecmp($https, 'off') !== 0) {
         return true;
     }
+    // X-Forwarded-Proto учитываем только за адресом из TRUSTED_PROXIES:
+    // иначе клиент сам включает себе флаг Secure у cookie.
+    $trusted = cfg('TRUSTED_PROXIES', []);
+    if (!is_array($trusted) || $trusted === []) {
+        return false;
+    }
+    $remote = (string) ($_SERVER['REMOTE_ADDR'] ?? '');
+    if (!in_array($remote, array_map('strval', $trusted), true)) {
+        return false;
+    }
     return strcasecmp((string) ($_SERVER['HTTP_X_FORWARDED_PROTO'] ?? ''), 'https') === 0;
+}
+
+/**
+ * Базовый URL-префикс приложения, выведенный из расположения панели.
+ *
+ * Панель лежит в <root>/panel/, значит префикс приложения — всё до «/panel».
+ * Для деплоя в корне домена это '', для https://host/taskas/ — '/taskas'.
+ * Используется для cookie path и для всех абсолютных ссылок/редиректов,
+ * иначе кабинет неработоспособен вне корня домена.
+ */
+function panel_base_path(): string
+{
+    static $base = null;
+    if ($base !== null) {
+        return $base;
+    }
+
+    $script = str_replace('\\', '/', (string) ($_SERVER['SCRIPT_NAME'] ?? ''));
+    if ($script === '') {
+        $script = str_replace('\\', '/', (string) ($_SERVER['SCRIPT_FILENAME'] ?? ''));
+    }
+    $dir = rtrim(dirname($script), '/');       // …/panel
+    if (strcasecmp(basename($dir), 'panel') === 0) {
+        $dir = rtrim(substr($dir, 0, -strlen('panel')), '/');
+    }
+    // Нормализуем: пустая строка (корень домена) или '/prefix' без слэша на конце.
+    $base = $dir === '/' ? '' : $dir;
+    return $base;
+}
+
+/** Абсолютный путь внутри приложения: panel_url('login.php') → /prefix/panel/login.php */
+function panel_url(string $relative): string
+{
+    return panel_base_path() . '/panel/' . ltrim($relative, '/');
 }
 
 /** Старт сессии панели (один раз на запрос). */
@@ -49,7 +92,7 @@ function panel_session_start(): void
     @ini_set('session.gc_maxlifetime', (string) (PANEL_IDLE_TIMEOUT + 600));
     session_set_cookie_params([
         'lifetime' => 0,
-        'path' => '/panel/',
+        'path' => panel_base_path() . '/panel/',
         'domain' => '',
         'secure' => panel_is_https(),
         'httponly' => true,
@@ -282,80 +325,38 @@ function panel_bytes(int $bytes): string
 }
 
 // ---------------------------------------------------------------- антибрутфорс
+//
+// Механизм — lib/throttle.php со scope «panel». Счётчик ведётся по паре
+// (хэш логина, IP) плюс бюджет дорогих проверок на IP. Пароль в открытом виде
+// не хранится.
 
 /** Ключ для таблицы попыток (логин не храним в открытом виде). */
 function panel_throttle_key(string $login): string
 {
-    return hash('sha256', 'taskas_panel|' . strtolower(trim($login)));
+    return throttle_key(THROTTLE_SCOPE_PANEL, $login, throttle_client_ip());
 }
 
 function panel_client_ip(): string
 {
-    $ip = (string) ($_SERVER['REMOTE_ADDR'] ?? '');
-    return strlen($ip) > 45 ? substr($ip, 0, 45) : $ip;
+    return throttle_client_ip();
 }
 
 /** Заблокирован ли вход для пары (логин, IP). */
 function panel_throttle_locked(PDO $pdo, string $login): bool
 {
-    try {
-        $stmt = $pdo->prepare(
-            'SELECT locked_until FROM auth_throttle WHERE login_hash = ? AND ip = ? LIMIT 1'
-        );
-        $stmt->execute([panel_throttle_key($login), panel_client_ip()]);
-        $until = $stmt->fetchColumn();
-        if ($until === false || $until === null) {
-            return false;
-        }
-        return strtotime((string) $until . ' UTC') > time();
-    } catch (Throwable $e) {
-        error_log('[taskas] panel throttle read failed: ' . $e->getMessage());
-        return false; // не блокируем вход из-за сбоя счётчика
-    }
+    return throttle_check($pdo, THROTTLE_SCOPE_PANEL, $login, throttle_client_ip())['locked'];
 }
 
 /** Учесть неудачную попытку; при достижении лимита — блокировка. */
 function panel_throttle_fail(PDO $pdo, string $login): void
 {
-    $key = panel_throttle_key($login);
-    $ip = panel_client_ip();
-    try {
-        db_tx(static function (PDO $pdo) use ($key, $ip): void {
-            $sel = $pdo->prepare(
-                'SELECT failures, updated_at FROM auth_throttle WHERE login_hash = ? AND ip = ? FOR UPDATE'
-            );
-            $sel->execute([$key, $ip]);
-            $row = $sel->fetch();
-            $now = time();
-            $failures = 1;
-            if ($row !== false) {
-                $age = $now - (int) strtotime((string) $row['updated_at'] . ' UTC');
-                $failures = ($age > PANEL_FAIL_WINDOW ? 0 : (int) $row['failures']) + 1;
-            }
-            $lockedUntil = $failures >= PANEL_MAX_FAILURES
-                ? gmdate('Y-m-d H:i:s', $now + PANEL_LOCK_SECONDS)
-                : null;
-            $pdo->prepare(
-                'INSERT INTO auth_throttle (login_hash, ip, failures, locked_until, updated_at) '
-                . 'VALUES (?, ?, ?, ?, UTC_TIMESTAMP()) '
-                . 'ON DUPLICATE KEY UPDATE failures = VALUES(failures), '
-                . 'locked_until = VALUES(locked_until), updated_at = VALUES(updated_at)'
-            )->execute([$key, $ip, $failures, $lockedUntil]);
-        });
-    } catch (Throwable $e) {
-        error_log('[taskas] panel throttle write failed: ' . $e->getMessage());
-    }
+    throttle_fail($pdo, THROTTLE_SCOPE_PANEL, $login, throttle_client_ip());
 }
 
 /** Успешный вход — счётчик попыток сбрасываем. */
 function panel_throttle_reset(PDO $pdo, string $login): void
 {
-    try {
-        $pdo->prepare('DELETE FROM auth_throttle WHERE login_hash = ? AND ip = ?')
-            ->execute([panel_throttle_key($login), panel_client_ip()]);
-    } catch (Throwable $e) {
-        error_log('[taskas] panel throttle reset failed: ' . $e->getMessage());
-    }
+    throttle_reset($pdo, THROTTLE_SCOPE_PANEL, $login, throttle_client_ip());
 }
 
 // ---------------------------------------------------------------- HTML-каркас

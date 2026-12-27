@@ -743,6 +743,184 @@ CREATE INDEX IF NOT EXISTS idx_note_activity_views  ON note_activity(view_count)
         return true;
     }
 
+    // =============================================================
+    // Сборка строк для атомарного сохранения серверного состояния
+    // =============================================================
+    std::map<std::wstring, TaskRow> BuildTaskRows(const std::vector<Task>& tasks,
+        const std::vector<Tombstone>& deleted)
+    {
+        std::map<std::wstring, TaskRow> rows;
+        for (const auto& t : tasks) {
+            if (t.id.empty()) continue;
+            rows[t.id] = MakeTaskRow(t);
+        }
+        for (const auto& t : deleted) {
+            if (t.id.empty()) continue;
+            if (rows.count(t.id)) continue;
+            rows[t.id] = MakeDeletedTaskRow(t);
+        }
+        return rows;
+    }
+
+    std::map<std::wstring, NoteRow> BuildNoteRows(const std::vector<Note>& notes,
+        const std::vector<Tombstone>& deletedNotes)
+    {
+        std::map<std::wstring, NoteRow> rows;
+        for (const auto& n : notes) {
+            if (n.id.empty()) continue;
+            rows[n.id] = MakeNoteRow(n);
+        }
+        for (const auto& t : deletedNotes) {
+            if (t.id.empty()) continue;
+            if (rows.count(t.id)) continue;
+            rows[t.id] = MakeDeletedNoteRow(t);
+        }
+        return rows;
+    }
+
+    std::map<std::wstring, TextRow> BuildTextRows(const std::vector<Note>& notes,
+        const std::vector<Tombstone>& deletedNotes)
+    {
+        std::map<std::wstring, TextRow> rows;
+        for (const auto& n : notes) {
+            if (n.id.empty() || !n.hasText) continue;
+            TextRow r;
+            r.noteId = n.id;
+            r.content = n.text;
+            r.updated = n.textModified.empty()
+                ? (n.modified.empty() ? MakeUpdatedNow() : n.modified)
+                : n.textModified;
+            rows[n.id] = std::move(r);
+        }
+        for (const auto& t : deletedNotes) rows.erase(t.id);
+        return rows;
+    }
+
+    std::map<std::wstring, FolderRow> BuildFolderRows(const std::vector<NoteFolder>& folders,
+        const std::vector<Tombstone>& deletedFolders)
+    {
+        std::map<std::wstring, FolderRow> rows;
+        for (const auto& f : folders) {
+            if (f.id.empty()) continue;
+            rows[f.id] = MakeFolderRow(f);
+        }
+        for (const auto& t : deletedFolders) {
+            if (t.id.empty()) continue;
+            if (rows.count(t.id)) continue;
+            rows[t.id] = MakeDeletedFolderRow(t);
+        }
+        return rows;
+    }
+
+    std::map<std::wstring, CanvasRow> BuildCanvasRows(const std::vector<Canvas>& canvases,
+        const std::vector<Tombstone>& deletedCanvases)
+    {
+        std::map<std::wstring, CanvasRow> rows;
+        for (const auto& c : canvases) {
+            if (c.id.empty()) continue;
+            rows[c.id] = MakeCanvasRow(c);
+        }
+        for (const auto& t : deletedCanvases) {
+            if (t.id.empty()) continue;
+            if (rows.count(t.id)) continue;
+            rows[t.id] = MakeDeletedCanvasRow(t);
+        }
+        return rows;
+    }
+
+    // =============================================================
+    // Однократная нормализация локальных меток времени в UTC.
+    // Входные метки трактуются как локальное время устройства; переводим
+    // их в UTC по текущему поясу.
+    // =============================================================
+    bool LocalClientTsToUtc(const std::wstring& in, std::wstring& out) {
+        int Y = 0, M = 0, D = 0, h = 0, m = 0, s = 0, ms = 0;
+        const int n = swscanf_s(in.c_str(), L"%d_%d_%d_%d_%d_%d_%d",
+            &Y, &M, &D, &h, &m, &s, &ms);
+        if (n < 6) return false;
+        SYSTEMTIME local{};
+        local.wYear = (WORD)Y; local.wMonth = (WORD)M; local.wDay = (WORD)D;
+        local.wHour = (WORD)h; local.wMinute = (WORD)m; local.wSecond = (WORD)s;
+        local.wMilliseconds = (WORD)(n >= 7 && ms >= 0 && ms <= 999 ? ms : 0);
+        if (Y < 2000 || Y > 2100 || M < 1 || M > 12 || D < 1 || D > 31 ||
+            h > 23 || m > 59 || s > 59) return false;
+        FILETIME ft{};
+        if (!SystemTimeToFileTime(&local, &ft)) return false;
+        SYSTEMTIME utc{};
+        if (!TzSpecificLocalTimeToSystemTime(nullptr, &local, &utc)) utc = local;
+        wchar_t buf[40];
+        swprintf_s(buf, L"%04d_%02d_%02d_%02d_%02d_%02d_%03d",
+            utc.wYear, utc.wMonth, utc.wDay,
+            utc.wHour, utc.wMinute, utc.wSecond, utc.wMilliseconds);
+        out = buf;
+        return true;
+    }
+
+    bool NormalizeOneTableToUtc(const wchar_t* table) {
+        std::wstring sql = L"SELECT rowid, updated_at FROM ";
+        sql += table;
+        Stmt sel;
+        if (!sel.Prepare(sql.c_str())) return false;
+        std::vector<std::pair<long long, std::wstring>> updates;
+        int rc;
+        while ((rc = sqlite3_step(sel.get())) == SQLITE_ROW) {
+            const long long rowid = ColumnLL(sel.get(), 0);
+            const std::wstring oldTs = ColumnW(sel.get(), 1);
+            if (oldTs.empty()) continue;
+            std::wstring utcTs;
+            if (!LocalClientTsToUtc(oldTs, utcTs)) continue;
+            if (utcTs != oldTs) updates.emplace_back(rowid, utcTs);
+        }
+        if (rc != SQLITE_DONE) { SetErrorDb(L"select timestamps"); return false; }
+        if (updates.empty()) return true;
+        std::wstring updSql = L"UPDATE ";
+        updSql += table;
+        updSql += L" SET updated_at = ?1 WHERE rowid = ?2";
+        Stmt upd;
+        if (!upd.Prepare(updSql.c_str())) return false;
+        for (const auto& kv : updates) {
+            sqlite3_reset(upd.get());
+            sqlite3_clear_bindings(upd.get());
+            BindText(upd.get(), 1, kv.second);
+            sqlite3_bind_int64(upd.get(), 2, kv.first);
+            if (sqlite3_step(upd.get()) != SQLITE_DONE) {
+                SetErrorDb(L"update timestamp"); return false;
+            }
+        }
+        return true;
+    }
+
+    bool MigrateTimestampsToUtcOnce() {
+        {
+            Stmt chk;
+            if (!chk.Prepare(L"SELECT value FROM sync_state WHERE key = ?1"))
+                return false;
+            BindText(chk.get(), 1, L"time.utc_normalized");
+            if (sqlite3_step(chk.get()) == SQLITE_ROW) {
+                const std::wstring v = ColumnW(chk.get(), 0);
+                if (v == L"1") return true;
+            }
+        }
+        Transaction tx;
+        if (!tx.Ok()) return false;
+        if (!NormalizeOneTableToUtc(L"tasks") ||
+            !NormalizeOneTableToUtc(L"notes") ||
+            !NormalizeOneTableToUtc(L"note_texts") ||
+            !NormalizeOneTableToUtc(L"note_folders") ||
+            !NormalizeOneTableToUtc(L"canvases")) {
+            return false;
+        }
+        Stmt flag;
+        if (!flag.Prepare(L"INSERT OR REPLACE INTO sync_state(key,value) VALUES(?1,?2)"))
+            return false;
+        BindText(flag.get(), 1, L"time.utc_normalized");
+        BindText(flag.get(), 2, L"1");
+        if (sqlite3_step(flag.get()) != SQLITE_DONE) {
+            SetErrorDb(L"set utc flag"); return false;
+        }
+        return tx.Commit();
+    }
+
 } // namespace
 
 // =============================================================
@@ -784,6 +962,11 @@ namespace SqlStore {
 
         g_ready = true;
         OutputDebugStringW((L"[SqlStore] DB: " + g_dbPath + L"\n").c_str());
+
+        if (!MigrateTimestampsToUtcOnce()) {
+            OutputDebugStringW((L"[SqlStore] timestamp UTC normalization failed: " +
+                g_lastError + L"\n").c_str());
+        }
 
         if (!LoadTaskShadow() || !LoadNoteShadows() || !LoadCanvasShadow()) {
             g_ready = false;
@@ -955,8 +1138,9 @@ namespace SqlStore {
         outLastModified.clear();
         if (!g_ready) return false;
 
-        // Тексты — во временную карту.
-        std::map<std::wstring, std::wstring> texts;
+        // Тексты — во временную карту (content + собственный updated_at).
+        struct LocalText { std::wstring content; std::wstring updated; };
+        std::map<std::wstring, LocalText> texts;
         {
             Stmt st;
             if (!st.Prepare(L"SELECT note_id, content, updated_at FROM note_texts"))
@@ -965,8 +1149,8 @@ namespace SqlStore {
             while ((rc = sqlite3_step(st.get())) == SQLITE_ROW) {
                 const std::wstring id = ColumnW(st.get(), 0);
                 if (id.empty()) continue;
-                texts[id] = ColumnW(st.get(), 1);
                 const std::wstring upd = ColumnW(st.get(), 2);
+                texts[id] = LocalText{ ColumnW(st.get(), 1), upd };
                 if (upd > outLastModified) outLastModified = upd;
             }
             if (rc != SQLITE_DONE) { SetErrorDb(L"select note_texts"); return false; }
@@ -988,11 +1172,14 @@ namespace SqlStore {
                 Note n;
                 n.id = id;
                 n.title = ColumnW(st.get(), 1);
-                if (n.title.empty()) n.title = id;
                 n.folderId = ColumnW(st.get(), 2);
                 n.modified = updated;
                 auto it = texts.find(id);
-                if (it != texts.end()) n.text = it->second;
+                if (it != texts.end()) {
+                    n.text = it->second.content;
+                    n.textModified = it->second.updated;
+                    n.hasText = true;
+                }
                 if (updated > outLastModified) outLastModified = updated;
                 outNotes.push_back(std::move(n));
             }
@@ -1066,10 +1253,13 @@ namespace SqlStore {
         std::map<std::wstring, TextRow> textRows;
         for (const auto& n : notes) {
             if (n.id.empty()) continue;
+            if (!n.hasText) continue;   // строки текста локально нет — не выдумываем её
             TextRow r;
             r.noteId = n.id;
             r.content = n.text;
-            r.updated = n.modified.empty() ? MakeUpdatedNow() : n.modified;
+            r.updated = n.textModified.empty()
+                ? (n.modified.empty() ? MakeUpdatedNow() : n.modified)
+                : n.textModified;
             textRows[n.id] = std::move(r);
         }
         for (const auto& t : deletedNotes) textRows.erase(t.id);
@@ -1123,8 +1313,11 @@ namespace SqlStore {
         // Outbox-пометки заметок и папок — в одной транзакции с данными.
         if (ServerSync::HasDirty()) {
             const ServerSync::DirtySnapshot pending = ServerSync::SnapshotDirty();
-            for (const auto& kv : pending.noteGens) {
-                OutboxPut(L"note", kv.first, kv.second, L"upsert");
+            for (const auto& kv : pending.noteMetaGens) {
+                OutboxPut(L"note_meta", kv.first, kv.second, L"upsert");
+            }
+            for (const auto& kv : pending.noteTextGens) {
+                OutboxPut(L"note_text", kv.first, kv.second, L"upsert");
             }
             for (const auto& kv : pending.folderGens) {
                 OutboxPut(L"folder", kv.first, kv.second, L"upsert");
@@ -1181,6 +1374,115 @@ namespace SqlStore {
         if (!LoadCanvases(canvases, deleted)) return false;
         g_canvases = std::move(canvases);
         g_deletedCanvases = std::move(deleted);
+        return true;
+    }
+
+    bool SaveServerState(const std::vector<Task>& tasks,
+        const std::vector<Tombstone>& deletedTasks,
+        const std::vector<Note>& notes,
+        const std::vector<NoteFolder>& folders,
+        const std::vector<Tombstone>& deletedNotes,
+        const std::vector<Tombstone>& deletedFolders,
+        const std::vector<Canvas>& canvases,
+        const std::vector<Tombstone>& deletedCanvases,
+        const std::wstring& rev)
+    {
+        std::lock_guard<std::recursive_mutex> lk(g_mutex);
+        if (!g_ready) return false;
+        if (rev.empty()) return false;
+
+        const std::map<std::wstring, TaskRow> taskRows = BuildTaskRows(tasks, deletedTasks);
+        const std::map<std::wstring, NoteRow> noteRows = BuildNoteRows(notes, deletedNotes);
+        const std::map<std::wstring, TextRow> textRows = BuildTextRows(notes, deletedNotes);
+        const std::map<std::wstring, FolderRow> folderRows = BuildFolderRows(folders, deletedFolders);
+        const std::map<std::wstring, CanvasRow> canvasRows = BuildCanvasRows(canvases, deletedCanvases);
+
+        std::map<std::wstring, std::wstring> taskShadow = g_taskShadow;
+        std::map<std::wstring, std::wstring> noteShadow = g_noteShadow;
+        std::map<std::wstring, std::wstring> textShadow = g_textShadow;
+        std::map<std::wstring, std::wstring> folderShadow = g_folderShadow;
+        std::map<std::wstring, std::wstring> canvasShadow = g_canvasShadow;
+
+        Transaction tx;
+        if (!tx.Ok()) return false;
+        if (!SyncRows<TaskRow>("tasks",
+            L"INSERT INTO tasks"
+            L"(id,text,state,was_red,has_due,due_date,priority,extra1,extra2,"
+            L"extra3,extra4,extra5,updated_at,deleted,rev) "
+            L"VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15) "
+            L"ON CONFLICT(id) DO UPDATE SET "
+            L"text=excluded.text, state=excluded.state, "
+            L"was_red=excluded.was_red, has_due=excluded.has_due, "
+            L"due_date=excluded.due_date, priority=excluded.priority, "
+            L"extra1=excluded.extra1, extra2=excluded.extra2, "
+            L"extra3=excluded.extra3, extra4=excluded.extra4, "
+            L"extra5=excluded.extra5, updated_at=excluded.updated_at, "
+            L"deleted=excluded.deleted, rev=excluded.rev",
+            taskRows, taskShadow, &UpsertTaskRow, g_rowRev))
+            return false;
+        if (!SyncRows<NoteRow>("notes",
+            L"INSERT INTO notes"
+            L"(id,title,folder_id,updated_at,deleted,rev) "
+            L"VALUES(?1,?2,?3,?4,?5,?6) "
+            L"ON CONFLICT(id) DO UPDATE SET title=excluded.title, "
+            L"folder_id=excluded.folder_id, updated_at=excluded.updated_at, "
+            L"deleted=excluded.deleted, rev=excluded.rev",
+            noteRows, noteShadow, &UpsertNoteRow, g_rowRev))
+            return false;
+        if (!SyncTextRows(textRows, textShadow, g_rowRev)) return false;
+        if (!SyncRows<FolderRow>("note_folders",
+            L"INSERT INTO note_folders"
+            L"(id,parent_id,name,color,updated_at,deleted,rev) "
+            L"VALUES(?1,?2,?3,?4,?5,?6,?7) "
+            L"ON CONFLICT(id) DO UPDATE SET parent_id=excluded.parent_id, "
+            L"name=excluded.name, color=excluded.color, "
+            L"updated_at=excluded.updated_at, deleted=excluded.deleted, "
+            L"rev=excluded.rev",
+            folderRows, folderShadow, &UpsertFolderRow, g_rowRev))
+            return false;
+        if (!SyncRows<CanvasRow>("canvases",
+            L"INSERT INTO canvases"
+            L"(id,title,data,updated_at,deleted,rev) "
+            L"VALUES(?1,?2,?3,?4,?5,?6) "
+            L"ON CONFLICT(id) DO UPDATE SET title=excluded.title, "
+            L"data=excluded.data, updated_at=excluded.updated_at, "
+            L"deleted=excluded.deleted, rev=excluded.rev",
+            canvasRows, canvasShadow, &UpsertCanvasRow, g_rowRev))
+            return false;
+
+        // Outbox-пометки неподтверждённых изменений — в той же транзакции.
+        if (ServerSync::HasDirty()) {
+            const ServerSync::DirtySnapshot pending = ServerSync::SnapshotDirty();
+            for (const auto& kv : pending.taskGens)
+                OutboxPut(L"task", kv.first, kv.second, L"upsert");
+            for (const auto& kv : pending.noteMetaGens)
+                OutboxPut(L"note_meta", kv.first, kv.second, L"upsert");
+            for (const auto& kv : pending.noteTextGens)
+                OutboxPut(L"note_text", kv.first, kv.second, L"upsert");
+            for (const auto& kv : pending.folderGens)
+                OutboxPut(L"folder", kv.first, kv.second, L"upsert");
+            for (const auto& kv : pending.canvasGens)
+                OutboxPut(L"canvas", kv.first, kv.second, L"upsert");
+        }
+
+        {
+            Stmt st;
+            if (!st.Prepare(L"INSERT OR REPLACE INTO sync_state(key,value) VALUES(?1,?2)"))
+                return false;
+            BindText(st.get(), 1, L"server.base_rev");
+            BindText(st.get(), 2, rev);
+            if (sqlite3_step(st.get()) != SQLITE_DONE) {
+                SetErrorDb(L"upsert server.base_rev");
+                return false;
+            }
+        }
+        if (!tx.Commit()) return false;
+
+        g_taskShadow = std::move(taskShadow);
+        g_noteShadow = std::move(noteShadow);
+        g_textShadow = std::move(textShadow);
+        g_folderShadow = std::move(folderShadow);
+        g_canvasShadow = std::move(canvasShadow);
         return true;
     }
 

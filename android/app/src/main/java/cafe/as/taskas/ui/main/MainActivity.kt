@@ -1204,7 +1204,7 @@ class MainActivity : AppCompatActivity() {
             stopSyncAnimation()
             return
         }
-        CoroutineScope(Dispatchers.IO).launch {
+        lifecycleScope.launch(Dispatchers.IO) {
             try {
                 // Предохранитель от «вечного» спиннера: отдельные запросы тоже
                 // имеют таймауты, но общий лимит гарантирует остановку.
@@ -1843,9 +1843,8 @@ class MainActivity : AppCompatActivity() {
             bottomSheetDialog.dismiss()
             applyAssistantAvailability()
 
-            if (newSyncMode == 2 && (wasSyncMode != 2 || serverIdentityChanged)) {
-                // Первый синк с этим сервером/аккаунтом: отправляем всё локальное,
-                // иначе данные телефона не доедут до нового аккаунта.
+            if (newSyncMode == 2 && wasSyncMode != 2) {
+                // Первичная привязка офлайн-базы разрешает отправить локальные данные.
                 ServerSyncManager.markAllLocalDirty(this)
                 performSync()
             }

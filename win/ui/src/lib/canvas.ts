@@ -82,12 +82,25 @@ export function emptyCanvasDoc(): CanvasDoc {
     };
 }
 
+function randomHex(bytes: number): string {
+    const buf=new Uint8Array(bytes);
+    crypto.getRandomValues(buf);
+    let out='';
+    for(const b of buf) out+=b.toString(16).padStart(2,'0');
+    return out;
+}
+
 export function createCanvasId(): string {
-    return `c_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
+    const d=new Date();
+    const pad=(n: number) => String(n).padStart(2,'0');
+    const base=
+        `${d.getUTCFullYear()}_${pad(d.getUTCMonth()+1)}_${pad(d.getUTCDate())}`+
+        `_${pad(d.getUTCHours())}_${pad(d.getUTCMinutes())}_${pad(d.getUTCSeconds())}`;
+    return `${base}_${randomHex(8)}`;
 }
 
 export function createElementId(): string {
-    return `e_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
+    return `e_${Date.now().toString(36)}_${randomHex(4)}`;
 }
 
 export function asCanvasTool(value: unknown): CanvasTool | null {

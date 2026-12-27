@@ -1,7 +1,6 @@
 package cafe.`as`.taskas.util
 
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.time.LocalDate
@@ -28,24 +27,16 @@ class DateUtilsTest {
     }
 
     @Test
-    fun `newTaskId without collision equals timestamp`() {
+    fun `newTaskId has timestamp and random suffix`() {
         val id = DateUtils.newTaskId(emptySet())
-        assertEquals(DateUtils.nowTimestamp(), id)
+        assertTrue(Regex("""\d{4}_\d{2}_\d{2}_\d{2}_\d{2}_\d{2}_[0-9a-f]{16}""").matches(id))
     }
 
     @Test
-    fun `newTaskId appends numeric suffix on collision`() {
-        // Порядок как в makeTaskId.ts: base, base_1, base_2 ...
-        val taken = HashSet<String>()
-        val first = DateUtils.newTaskId(taken)
-        taken += first
-        val second = DateUtils.newTaskId(taken)
-        taken += second
-        val third = DateUtils.newTaskId(taken)
-
-        assertEquals("${first}_1", second)
-        assertEquals("${first}_2", third)
-        assertNotEquals(first, second)
+    fun `newTaskId does not collide without known ids`() {
+        val first = DateUtils.newTaskId(emptySet())
+        val second = DateUtils.newTaskId(emptySet())
+        assertTrue(first != second)
     }
 
     @Test

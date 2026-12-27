@@ -697,8 +697,51 @@ UploadResult UploadFile(const taskas_server::Config& cfg,
     commitReq["upload_id"] = W2U8(uploadId);
     const std::string commitBody = commitReq.dump();
     taskas_server::HttpResult commitHr;
-    if (!taskas_server::Request(cfg, L"POST", L"/api/files_commit.php",
-        &commitBody, L"application/json; charset=UTF-8", commitHr, 120000)) {
+    bool commitTransportOk = false;
+    for (int attempt = 0; attempt < 2; ++attempt) {
+        commitHr = taskas_server::HttpResult{};
+        commitTransportOk = taskas_server::Request(cfg, L"POST", L"/api/files_commit.php",
+            &commitBody, L"application/json; charset=UTF-8", commitHr, 120000);
+        if (commitTransportOk || commitHr.httpStatus > 0) break;
+        // Потерянный ответ/обрыв: повтор того же commit с тем же upload_id
+        // идемпотентен и возвращает прежний результат операции.
+    }
+    if (!commitTransportOk && commitHr.httpStatus == 0) {
+        r.error = FileErrorText(commitHr, Tr(L"lng_upload"), commitHr.body);
+        return r;
+    }
+    if (!commitTransportOk && commitHr.httpStatus > 0) {
+        // Сервер ответил ошибкой. upload_not_found/upload_expired могли
+        // возникнуть после фактического commit с потерянным ответом —
+        // сверяем по известным метаданным через prepare (dedup вернёт код).
+        std::wstring code, msg;
+        ParseErrorBody(commitHr.body, code, msg);
+        if (code == L"upload_not_found" || code == L"upload_expired") {
+            json again;
+            again["sha256"] = sha256;
+            again["size"] = (unsigned long long)totalSize;
+            again["name"] = W2U8(originalName);
+            again["mime"] = "application/octet-stream";
+            const std::string againBody = again.dump();
+            taskas_server::HttpResult hr2;
+            if (taskas_server::Request(cfg, L"POST", L"/api/files_prepare.php",
+                &againBody, L"application/json; charset=UTF-8", hr2, 60000)) {
+                try {
+                    const json j2 = json::parse(hr2.body);
+                    if (JsonBool(j2, "dedup")) {
+                        const std::wstring recovered = ReadCodeFromResponse(j2);
+                        if (!recovered.empty()) {
+                            r.code = recovered;
+                            r.fileId = JsonString(j2, "file_id");
+                            r.ok = true;
+                            r.dedup = true;
+                            return r;
+                        }
+                    }
+                }
+                catch (...) {}
+            }
+        }
         r.error = FileErrorText(commitHr, Tr(L"lng_upload"), commitHr.body);
         return r;
     }
@@ -771,8 +814,22 @@ DownloadResult DownloadById(const taskas_server::Config& cfg,
     // ДО скачивания. Если пользователь отменит диалог, GET не запускаем.
     taskas_server::HttpResult head;
     if (!taskas_server::Request(cfg, L"HEAD", requestPath, nullptr, L"", head)) {
-        r.error = head.error.empty() ? Tr(L"lng_taskas_server_unavailable") : head.error;
-        r.errorCode = head.timedOut ? L"timeout" : L"network_error";
+        if (head.httpStatus > 0) {
+            // HTTP-ответ (401/403/404/429/507...): классифицируем по коду
+            // сервера/статусу, а не как сетевую ошибку.
+            r.error = FileErrorText(head, Tr(L"lng_download_2"), head.body);
+            std::wstring serverCode, serverMessage;
+            if (ParseErrorBody(head.body, serverCode, serverMessage))
+                r.errorCode = serverCode;
+            if (r.errorCode.empty() && head.httpStatus == 404)
+                r.errorCode = L"file_not_found";
+            if (r.errorCode.empty())
+                r.errorCode = L"http_" + std::to_wstring(head.httpStatus);
+        }
+        else {
+            r.error = head.error.empty() ? Tr(L"lng_taskas_server_unavailable") : head.error;
+            r.errorCode = head.timedOut ? L"timeout" : L"network_error";
+        }
         return r;
     }
     if (!head.ok) {

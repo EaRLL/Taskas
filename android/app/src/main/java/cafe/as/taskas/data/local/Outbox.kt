@@ -45,6 +45,7 @@ object Outbox {
 
         val taskIds: Set<String> get() = ids(ENTITY_TASKS)
         val noteIds: Set<String> get() = ids(ENTITY_NOTES)
+        val noteTextIds: Set<String> get() = ids(ENTITY_NOTE_TEXTS)
         val folderIds: Set<String> get() = ids(ENTITY_NOTE_FOLDERS)
 
         fun isEmpty(): Boolean = entries.isEmpty()
@@ -92,7 +93,11 @@ object Outbox {
         val result = ArrayList<Seed>()
         for (task in tasks) if (task.id.isNotEmpty()) result += Seed(ENTITY_TASKS, task.id, OP_UPSERT)
         for (tomb in deletedTasks) if (tomb.id.isNotEmpty()) result += Seed(ENTITY_TASKS, tomb.id, OP_DELETE)
-        for (note in notes) if (note.id.isNotEmpty()) result += Seed(ENTITY_NOTES, note.id, OP_UPSERT)
+        for (note in notes) {
+            if (note.id.isEmpty()) continue
+            result += Seed(ENTITY_NOTES, note.id, OP_UPSERT)
+            if (note.hasText) result += Seed(ENTITY_NOTE_TEXTS, note.id, OP_UPSERT)
+        }
         for (tomb in deletedNotes) if (tomb.id.isNotEmpty()) result += Seed(ENTITY_NOTES, tomb.id, OP_DELETE)
         for (folder in folders) {
             if (folder.id.isNotEmpty()) result += Seed(ENTITY_NOTE_FOLDERS, folder.id, OP_UPSERT)
@@ -125,7 +130,13 @@ class MemoryOutbox : Outbox.PendingOutbox {
     }
 
     fun markTask(id: String) = mark(Outbox.ENTITY_TASKS, id)
-    fun markNote(id: String) = mark(Outbox.ENTITY_NOTES, id)
+    fun markNoteMeta(id: String) = mark(Outbox.ENTITY_NOTES, id)
+    fun markNoteText(id: String) = mark(Outbox.ENTITY_NOTE_TEXTS, id)
+    /** Удобная пометка обеих частей заметки (тесты/полный markAll). */
+    fun markNote(id: String) {
+        markNoteMeta(id)
+        markNoteText(id)
+    }
     fun markFolder(id: String) = mark(Outbox.ENTITY_NOTE_FOLDERS, id)
 
     fun markDeleted(entity: String, id: String) = mark(entity, id, Outbox.OP_DELETE)

@@ -42,6 +42,7 @@ if (PHP_SAPI !== 'cli') {
 
 require_once dirname(__DIR__) . '/lib/files.php';
 require_once dirname(__DIR__) . '/lib/retention.php';
+require_once dirname(__DIR__) . '/lib/throttle.php';
 
 $ttl = 86_400;
 $limit = 5_000;
@@ -177,6 +178,17 @@ try {
 } catch (Throwable $e) {
     fwrite(STDERR, 'maintenance: tombstone prune failed: ' . $e->getMessage() . "\n");
     exit(2);
+}
+
+try {
+    if ($dryRun) {
+        echo "throttle: dry-run, nothing pruned\n";
+    } else {
+        $pruned = throttle_prune($pdo);
+        echo sprintf("throttle: pruned %d stale rows\n", $pruned);
+    }
+} catch (Throwable $e) {
+    fwrite(STDERR, 'maintenance: throttle prune failed: ' . $e->getMessage() . "\n");
 }
 
 try {

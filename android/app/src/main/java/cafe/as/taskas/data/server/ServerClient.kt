@@ -98,7 +98,11 @@ class ServerClient(private val config: ServerConfig) : ServerApi {
     override suspend fun sync(baseRev: Long, changes: SyncChanges): SyncResponse =
         withContext(Dispatchers.IO) {
             requireCredentials()
-            val request = SyncRequest(baseRev = baseRev, changes = changes)
+            val request = SyncRequest(
+                baseRev = baseRev,
+                changes = changes,
+                pullSections = ANDROID_PULL_SECTIONS
+            )
             val body = gson.toJson(request)
             val url = urlOf("api/sync.php")
             val response = executeRaw(

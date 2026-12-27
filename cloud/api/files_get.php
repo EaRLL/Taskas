@@ -60,80 +60,9 @@ function if_none_match_hits(string $header, string $etag): bool
 }
 
 /**
- * ASCII-fallback для имени файла: транслитерация + безопасные символы.
- *
- * Нужен для `Content-Disposition: filename="..."`: старые клиенты и браузеры
- * не понимают `filename*`, а не-ASCII в имени ломает разбор. Для полностью
- * «непереводимых» имён (эмодзи, CJK) отдаём `file_<id>` с сохранением
- * расширения, чтобы клиент не получил безымянный файл.
+ * Заголовки с именем файла строятся в lib/files.php (file_name_headers):
+ * одна реализация для API и панели, чтобы выдача не расходилась по путям.
  */
-function filename_ascii_fallback(string $name, string $fileId): string
-{
-    static $map = [
-        'а' => 'a', 'б' => 'b', 'в' => 'v', 'г' => 'g', 'д' => 'd', 'е' => 'e', 'ё' => 'e',
-        'ж' => 'zh', 'з' => 'z', 'и' => 'i', 'й' => 'y', 'к' => 'k', 'л' => 'l', 'м' => 'm',
-        'н' => 'n', 'о' => 'o', 'п' => 'p', 'р' => 'r', 'с' => 's', 'т' => 't', 'у' => 'u',
-        'ф' => 'f', 'х' => 'kh', 'ц' => 'ts', 'ч' => 'ch', 'ш' => 'sh', 'щ' => 'shch',
-        'ъ' => '', 'ы' => 'y', 'ь' => '', 'э' => 'e', 'ю' => 'yu', 'я' => 'ya',
-        'А' => 'A', 'Б' => 'B', 'В' => 'V', 'Г' => 'G', 'Д' => 'D', 'Е' => 'E', 'Ё' => 'E',
-        'Ж' => 'Zh', 'З' => 'Z', 'И' => 'I', 'Й' => 'Y', 'К' => 'K', 'Л' => 'L', 'М' => 'M',
-        'Н' => 'N', 'О' => 'O', 'П' => 'P', 'Р' => 'R', 'С' => 'S', 'Т' => 'T', 'У' => 'U',
-        'Ф' => 'F', 'Х' => 'Kh', 'Ц' => 'Ts', 'Ч' => 'Ch', 'Ш' => 'Sh', 'Щ' => 'Shch',
-        'Ъ' => '', 'Ы' => 'Y', 'Ь' => '', 'Э' => 'E', 'Ю' => 'Yu', 'Я' => 'Ya',
-        // украинские/белорусские
-        'і' => 'i', 'ї' => 'yi', 'є' => 'ye', 'ґ' => 'g',
-        'І' => 'I', 'Ї' => 'Yi', 'Є' => 'Ye', 'Ґ' => 'G',
-    ];
-
-    $ascii = strtr($name, $map);
-    // всё, что осталось за пределами печатного ASCII, — в подчёркивание
-    $ascii = preg_replace('/[^\x20-\x7E]/', '_', $ascii) ?? '';
-    // запрещённые в заголовке/на ФС символы
-    $ascii = str_replace(
-        ['"', '\\', '/', ':', '*', '?', '<', '>', '|', "\r", "\n", "\t"],
-        '_',
-        $ascii
-    );
-    $ascii = trim(preg_replace('/\s+/', ' ', $ascii) ?? '');
-    $ascii = ltrim($ascii, '.');            // никаких «..» и скрытых файлов
-    if (strlen($ascii) > 150) {
-        $ascii = substr($ascii, 0, 150);
-    }
-
-    // «Осмысленность» имени проверяем по ОСНОВЕ, а не по расширению:
-    // иначе «📷.jpg» считался бы нормальным из-за букв в «jpg».
-    $dot = strrpos($ascii, '.');
-    $stem = $dot === false ? $ascii : substr($ascii, 0, $dot);
-    if (preg_match('/[A-Za-z0-9]/', $stem) !== 1) {
-        $ext = '';
-        if (preg_match('/\.([A-Za-z0-9]{1,10})$/', $name, $m) === 1) {
-            $ext = '.' . strtolower($m[1]);
-        }
-        $idPart = preg_replace('/[^A-Za-z0-9]/', '', $fileId) ?? '';
-        $idPart = $idPart === '' ? 'download' : substr($idPart, 0, 16);
-        return 'file_' . $idPart . $ext;
-    }
-
-    return $ascii;
-}
-
-/**
- * Заголовки с именем файла: Content-Disposition (RFC 6266/5987) + X-File-Name.
- *
- * X-File-Name отдаётся в percent-encoded UTF-8 (rawurlencode) — не-ASCII
- * в значении заголовка невалиден по RFC 7230, поэтому клиент обязан
- * сделать urldecode/percent-decode.
- */
-function file_name_headers(string $name, string $fileId): void
-{
-    if ($name === '') {
-        $name = 'file';
-    }
-    $ascii = filename_ascii_fallback($name, $fileId);
-    $encoded = rawurlencode($name);
-    header('Content-Disposition: attachment; filename="' . $ascii . '"; filename*=UTF-8\'\'' . $encoded);
-    header('X-File-Name: ' . $encoded);
-}
 
 try {
     $user = require_auth();
@@ -162,6 +91,20 @@ try {
 
     $sha = (string) $row['sha256'];
     $size = (int) $row['size'];
+
+    // Необязательная привязка к ожидаемому содержимому: клиент, сохранивший
+    // sha256 (ETag/X-File-Sha256), передаёт его здесь. Если под этим кодом
+    // теперь другой файл — 404 вместо чужого содержимого.
+    $expectSha = $_GET['sha'] ?? null;
+    if ($expectSha !== null) {
+        if (!is_string($expectSha) || !is_valid_sha256($expectSha)) {
+            throw new ApiError('bad_request', 'Parameter "sha" must be 64 lowercase hex characters');
+        }
+        if (!hash_equals($expectSha, $sha)) {
+            throw new ApiError('file_not_found', 'File not found', 404);
+        }
+    }
+
     $blob = file_blob_path($sha);
     if (!is_file($blob)) {
         error_log('[taskas] blob missing for file ' . $id . ' sha=' . $sha);
@@ -173,9 +116,15 @@ try {
         throw new ApiError('file_missing', 'File content is not available', 404);
     }
 
+    // Успешная выдача — это использование файла: продлеваем last_used_at для
+    // ретеншена (updated_at/rev не трогаем, чтобы не создавать LWW-конфликтов).
+    file_touch_last_used($pdo, $userId, $id);
+
     $etag = '"' . $sha . '"';
     $name = (string) $row['name'];
-    $mime = sanitize_mime((string) $row['mime']);
+    // Отдаём только типы, безопасные для отображения с того же origin:
+    // HTML/XHTML/SVG/XML приводятся к application/octet-stream.
+    $mime = serveable_mime((string) $row['mime']);
 
     // Условный GET: содержимое неизменяемо (адресуется sha256).
     $ifNoneMatch = (string) ($_SERVER['HTTP_IF_NONE_MATCH'] ?? '');

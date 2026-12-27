@@ -155,7 +155,7 @@ panel_head('Кабинет', $user);
             <td class="small"><?= h((string) $file['created_at']) ?></td>
             <td>
                 <?php if ($fileCode !== ''): ?>
-                    <a class="button" href="/panel/download/<?= h($fileCode) ?>">Скачать</a>
+                    <a class="button" href="<?= h(panel_url('download/' . $fileCode)) ?>">Скачать</a>
                 <?php else: ?><span class="muted small">код не назначен</span><?php endif; ?>
             </td>
         </tr>

@@ -89,6 +89,19 @@ namespace SqlStore {
     bool SaveCanvases(const std::vector<Canvas>& canvases,
         const std::vector<Tombstone>& deletedCanvases);
 
+    // Атомарно сохранить все применённые серверные дельты и новую ревизию
+    // server.base_rev в одной транзакции SQLite. При ошибке ничего не
+    // записывается, ревизия не меняется; false — причина в LastError().
+    bool SaveServerState(const std::vector<Task>& tasks,
+        const std::vector<Tombstone>& deletedTasks,
+        const std::vector<Note>& notes,
+        const std::vector<NoteFolder>& folders,
+        const std::vector<Tombstone>& deletedNotes,
+        const std::vector<Tombstone>& deletedFolders,
+        const std::vector<Canvas>& canvases,
+        const std::vector<Tombstone>& deletedCanvases,
+        const std::wstring& rev);
+
     // =============================================================
     // Файлы «Обмена»: только метаданные, содержимое — не в БД
     // =============================================================

@@ -68,6 +68,18 @@ class ServerClientHttpTest {
     }
 
     @Test
+    fun `sync request asks only for supported pull sections`() {
+        runBlocking { client().sync(0, SyncChanges()) }
+
+        val body = fake.syncRequests.last()
+        val sections = body.getAsJsonArray("pull_sections").map { it.asString }
+        assertEquals(listOf("tasks", "note_folders", "notes", "note_texts"), sections)
+        assertFalse("canvases не запрашиваются (не поддерживаются Android)", sections.contains("canvases"))
+        assertFalse("settings не запрашиваются", sections.contains("settings"))
+        assertFalse("files не запрашиваются", sections.contains("files"))
+    }
+
+    @Test
     fun `push task is applied and echoed`() {
         val response = runBlocking {
             client().sync(

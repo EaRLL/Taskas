@@ -20,7 +20,15 @@ require_once __DIR__ . '/rev.php';
 
 const FILE_CHUNK_SIZE = 4_194_304; // 4 МиБ — рекомендуемый размер чанка
 
-/** Корень хранилища; создаётся при необходимости. */
+/**
+ * Корень хранилища; создаётся при необходимости.
+ *
+ * Хранилище обязано лежать ВНЕ веб-корня: имена blob'ов — это публичные
+ * sha256, которые sync раздаёт всем устройствам пользователя, и если каталог
+ * доступен как статика, содержимое читается без авторизации. Проверка
+ * выполняется при первом обращении, чтобы деплой с FILES_DIR внутри docroot
+ * был замечен сразу, а не через утечку.
+ */
 function files_root(): string
 {
     static $root = null;
@@ -28,7 +36,11 @@ function files_root(): string
         return $root;
     }
 
-    $dir = (string) cfg('FILES_DIR', dirname(__DIR__) . '/files');
+    $dir = (string) cfg('FILES_DIR', '');
+    if ($dir === '') {
+        error_log('[taskas] FILES_DIR is not configured');
+        throw new RuntimeException('Files storage is not available');
+    }
     if (!is_dir($dir) && !@mkdir($dir, 0775, true) && !is_dir($dir)) {
         error_log('[taskas] cannot create FILES_DIR: ' . $dir);
         throw new RuntimeException('Files storage is not available');
@@ -41,8 +53,43 @@ function files_root(): string
         error_log('[taskas] FILES_DIR is not writable: ' . $real);
         throw new RuntimeException('Files storage is not available');
     }
+
+    $docRoot = files_public_root();
+    if ($docRoot !== '' && files_path_within($real, $docRoot)) {
+        error_log(sprintf(
+            '[taskas] FILES_DIR (%s) is inside the web document root (%s): move it outside the served tree',
+            $real,
+            $docRoot
+        ));
+        throw new RuntimeException('Files storage is not available');
+    }
+
     $root = $real;
     return $root;
+}
+
+/**
+ * Веб-корень текущего запроса, если его удалось определить.
+ *
+ * DOCUMENT_ROOT задан в веб-сценарии; для CLI (tools/maintenance.php) он пуст,
+ * и проверка уступает решение конфигурации оператора.
+ */
+function files_public_root(): string
+{
+    $docRoot = (string) ($_SERVER['DOCUMENT_ROOT'] ?? '');
+    if ($docRoot === '') {
+        return '';
+    }
+    $real = realpath($docRoot);
+    return $real === false ? '' : $real;
+}
+
+/** Лежит ли $path внутри $dir (или совпадает с ним). */
+function files_path_within(string $path, string $dir): bool
+{
+    $normDir = rtrim(str_replace('\\', '/', $dir), '/') . '/';
+    $normPath = rtrim(str_replace('\\', '/', $path), '/') . '/';
+    return strncasecmp($normPath, $normDir, strlen($normDir)) === 0;
 }
 
 /** Каталог незавершённых загрузок. */
@@ -91,10 +138,15 @@ function is_valid_short_code(mixed $code): bool
 }
 
 /**
- * Сгенерировать свободный 4-значный код среди ЖИВЫХ файлов пользователя.
+ * Сгенерировать свободный 4-значный код.
  *
- * Занятость проверяется только по строкам `deleted = 0`: после мягкого
- * удаления код освобождается и может быть выдан повторно.
+ * Код НЕ переиспользуется никогда: каждая когда-либо выданная пара
+ * (пользователь, код) навсегда остаётся в file_code_history (таблица не
+ * участвует в prune надгробий), а дополнительно проверяются все строки files —
+ * живые и надгробия. Поэтому сохранённый ранее код или QR не может начать
+ * указывать на другой файл: старый код либо по-прежнему ведёт на свой файл,
+ * либо даёт 404 — даже после физического удаления старой строки.
+ * Следствие: на пользователя выдаётся не более 10 000 кодов за всё время.
  *
  * Вызывать ТОЛЬКО внутри транзакции, которая держит user_rev FOR UPDATE
  * (files_commit / sync / prepare-dedup): это сериализует выдачу кодов
@@ -106,25 +158,121 @@ function is_valid_short_code(mixed $code): bool
  */
 function short_code_generate(PDO $pdo, int $userId, int $randomAttempts = 60): string
 {
-    $stmt = $pdo->prepare('SELECT 1 FROM files WHERE user_id = ? AND short_code = ? AND deleted = 0 LIMIT 1');
-
     for ($i = 0; $i < $randomAttempts; $i++) {
         $code = sprintf('%04d', random_int(0, 9999));
-        $stmt->execute([$userId, $code]);
-        if ($stmt->fetchColumn() === false) {
+        if (!short_code_reserved($pdo, $userId, $code)) {
+            short_code_reserve($pdo, $userId, $code);
             return $code;
         }
     }
 
     for ($n = 0; $n <= 9999; $n++) {
         $code = sprintf('%04d', $n);
-        $stmt->execute([$userId, $code]);
-        if ($stmt->fetchColumn() === false) {
+        if (!short_code_reserved($pdo, $userId, $code)) {
+            short_code_reserve($pdo, $userId, $code);
             return $code;
         }
     }
 
     throw new ApiError('codes_exhausted', 'All 4-digit file codes are in use', 507);
+}
+
+/** Занят ли код пользователя когда-либо раньше (история выдач или строки files). */
+function short_code_reserved(PDO $pdo, int $userId, string $code): bool
+{
+    $stmt = $pdo->prepare('SELECT 1 FROM file_code_history WHERE user_id = ? AND short_code = ? LIMIT 1');
+    $stmt->execute([$userId, $code]);
+    if ($stmt->fetchColumn() !== false) {
+        return true;
+    }
+    $stmt = $pdo->prepare('SELECT 1 FROM files WHERE user_id = ? AND short_code = ? LIMIT 1');
+    $stmt->execute([$userId, $code]);
+    return $stmt->fetchColumn() !== false;
+}
+
+/** Навсегда зарезервировать код за пользователем (идемпотентно). */
+function short_code_reserve(PDO $pdo, int $userId, string $code): void
+{
+    $pdo->prepare('INSERT IGNORE INTO file_code_history (user_id, short_code) VALUES (?, ?)')
+        ->execute([$userId, $code]);
+}
+
+/**
+ * Заголовки с именем файла: Content-Disposition (RFC 6266/5987) + X-File-Name.
+ *
+ * Единая реализация для API (files_get) и панели (download): имя сначала
+ * нормализуется sanitize_file_name(), затем получает ASCII-fallback без путей,
+ * управляющих символов, ведущих точек и запрещённых в заголовке символов.
+ *
+ * X-File-Name отдаётся в percent-encoded UTF-8 (rawurlencode) — не-ASCII
+ * в значении заголовка невалиден по RFC 7230, поэтому клиент обязан
+ * сделать urldecode/percent-decode.
+ */
+function file_name_headers(string $name, string $fileId): void
+{
+    $safe = sanitize_file_name($name);
+    $ascii = filename_ascii_fallback($safe, $fileId);
+    $encoded = rawurlencode($safe);
+    header('Content-Disposition: attachment; filename="' . $ascii . '"; filename*=UTF-8\'\'' . $encoded);
+    header('X-File-Name: ' . $encoded);
+}
+
+/**
+ * ASCII-fallback для имени файла: транслитерация + безопасные символы.
+ *
+ * Нужен для `Content-Disposition: filename="..."`: старые клиенты и браузеры
+ * не понимают `filename*`, а не-ASCII в имени ломает разбор. Для полностью
+ * «непереводимых» имён (эмодзи, CJK) отдаём `file_<id>` с сохранением
+ * расширения, чтобы клиент не получил безымянный файл.
+ */
+function filename_ascii_fallback(string $name, string $fileId): string
+{
+    static $map = [
+        'а' => 'a', 'б' => 'b', 'в' => 'v', 'г' => 'g', 'д' => 'd', 'е' => 'e', 'ё' => 'e',
+        'ж' => 'zh', 'з' => 'z', 'и' => 'i', 'й' => 'y', 'к' => 'k', 'л' => 'l', 'м' => 'm',
+        'н' => 'n', 'о' => 'o', 'п' => 'p', 'р' => 'r', 'с' => 's', 'т' => 't', 'у' => 'u',
+        'ф' => 'f', 'х' => 'kh', 'ц' => 'ts', 'ч' => 'ch', 'ш' => 'sh', 'щ' => 'shch',
+        'ъ' => '', 'ы' => 'y', 'ь' => '', 'э' => 'e', 'ю' => 'yu', 'я' => 'ya',
+        'А' => 'A', 'Б' => 'B', 'В' => 'V', 'Г' => 'G', 'Д' => 'D', 'Е' => 'E', 'Ё' => 'E',
+        'Ж' => 'Zh', 'З' => 'Z', 'И' => 'I', 'Й' => 'Y', 'К' => 'K', 'Л' => 'L', 'М' => 'M',
+        'Н' => 'N', 'О' => 'O', 'П' => 'P', 'Р' => 'R', 'С' => 'S', 'Т' => 'T', 'У' => 'U',
+        'Ф' => 'F', 'Х' => 'Kh', 'Ц' => 'Ts', 'Ч' => 'Ch', 'Ш' => 'Sh', 'Щ' => 'Shch',
+        'Ъ' => '', 'Ы' => 'Y', 'Ь' => '', 'Э' => 'E', 'Ю' => 'Yu', 'Я' => 'Ya',
+        // украинские/белорусские
+        'і' => 'i', 'ї' => 'yi', 'є' => 'ye', 'ґ' => 'g',
+        'І' => 'I', 'Ї' => 'Yi', 'Є' => 'Ye', 'Ґ' => 'G',
+    ];
+
+    $ascii = strtr($name, $map);
+    // всё, что осталось за пределами печатного ASCII, — в подчёркивание
+    $ascii = preg_replace('/[^\x20-\x7E]/', '_', $ascii) ?? '';
+    // запрещённые в заголовке/на ФС символы
+    $ascii = str_replace(
+        ['"', '\\', '/', ':', '*', '?', '<', '>', '|', "\r", "\n", "\t"],
+        '_',
+        $ascii
+    );
+    $ascii = trim(preg_replace('/\s+/', ' ', $ascii) ?? '');
+    $ascii = ltrim($ascii, '.');            // никаких «..» и скрытых файлов
+    if (strlen($ascii) > 150) {
+        $ascii = substr($ascii, 0, 150);
+    }
+
+    // «Осмысленность» имени проверяем по ОСНОВЕ, а не по расширению:
+    // иначе «📷.jpg» считался бы нормальным из-за букв в «jpg».
+    $dot = strrpos($ascii, '.');
+    $stem = $dot === false ? $ascii : substr($ascii, 0, $dot);
+    if (preg_match('/[A-Za-z0-9]/', $stem) !== 1) {
+        $ext = '';
+        if (preg_match('/\.([A-Za-z0-9]{1,10})$/', $name, $m) === 1) {
+            $ext = '.' . strtolower($m[1]);
+        }
+        $idPart = preg_replace('/[^A-Za-z0-9]/', '', $fileId) ?? '';
+        $idPart = $idPart === '' ? 'download' : substr($idPart, 0, 16);
+        return 'file_' . $idPart . $ext;
+    }
+
+    return $ascii === '' ? 'file' : $ascii;
 }
 
 /**
@@ -149,6 +297,7 @@ function short_code_generate(PDO $pdo, int $userId, int $randomAttempts = 60): s
 function short_code_ensure(PDO $pdo, int $userId, string $fileId, ?string $current, ?int $rev = null): string
 {
     if (is_valid_short_code($current)) {
+        short_code_reserve($pdo, $userId, (string) $current);
         return (string) $current;
     }
     if (!$pdo->inTransaction()) {
@@ -167,6 +316,7 @@ function short_code_ensure(PDO $pdo, int $userId, string $fileId, ?string $curre
         throw new ApiError('file_not_found', 'File not found', 404);
     }
     if (is_valid_short_code($row['short_code'] ?? null)) {
+        short_code_reserve($pdo, $userId, (string) $row['short_code']);
         return (string) $row['short_code'];
     }
 
@@ -183,6 +333,7 @@ function short_code_ensure(PDO $pdo, int $userId, string $fileId, ?string $curre
         $sel->execute([$userId, $fileId]);
         $again = $sel->fetch();
         if ($again !== false && is_valid_short_code($again['short_code'] ?? null)) {
+            short_code_reserve($pdo, $userId, (string) $again['short_code']);
             return (string) $again['short_code'];
         }
         throw new ApiError('file_not_found', 'File not found', 404);
@@ -192,24 +343,23 @@ function short_code_ensure(PDO $pdo, int $userId, string $fileId, ?string $curre
 }
 
 /**
- * Физически удалить файлы, не использовавшиеся более N дней (ретеншен).
+ * Снять с хранения файлы, не использовавшиеся более N дней (ретеншен).
  *
- * Политика — «по последнему использованию»: срок считается от `updated_at`,
- * который продлевается при повторной загрузке того же содержимого (дедуп в
- * files_prepare / files_commit), чтобы повторно загруженный файл не «сгорал»
- * от даты первой загрузки. `created_at` остаётся фактическим временем первой
- * загрузки и для ретеншена не используется. Удаляются и живые строки, и уже
- * мягко удалённые (надгробия). Ревизию НЕ двигаем и tombstone НЕ пишем
- * осознанно: клиенты не синхронизируют `files` через sync —
- * desktop игнорирует секцию `files` в ответе и отправляет пустой массив
- * (`ServerSync.cpp`: «files на клиенте пока не синхронизируются — секцию
- * игнорируем»), Android 2.x работает только через `files_*` API. Для клиента
- * исчезнувший файл выглядит как обычный 404 на `files_get`, что и ожидаемо.
+ * Срок считается по `last_used_at` — «последнее использование» продлевается
+ * дедуп-ветками files_prepare / files_commit. `updated_at` при этом НЕ
+ * двигается: это чистое LWW-поле sync, и его изменение без новой ревизии
+ * навсегда блокировало бы правку файла конфликтом server_newer.
  *
- * Содержимое освобождается через `gc_blob_if_unreferenced()` уже после commit:
+ * Удаление — МЯГКОЕ: строка получает deleted = 1, новую ревизию и надгробие,
+ * поэтому другие устройства узнают об удалении через sync, а компакция
+ * надгробий (lib/retention.php) поднимет prune_before. Физического удаления
+ * живой строки здесь нет: оно иначе оставило бы клиентов с локально «живым»
+ * файлом, освобождённым коротким кодом и неразрешимым конфликтом.
+ *
+ * Содержимое освобождается через gc_blob_if_unreferenced() после commit:
  * blob удаляется только если не осталось ЖИВЫХ ссылок (дедупликация между
- * пользователями учитывается). 4-значные коды после удаления строк свободны
- * автоматически — уникальность проверяется среди `deleted = 0`.
+ * пользователями учитывается). 4-значный код занят навсегда: после физического
+ * prune надгробия его удерживает file_code_history — см. short_code_generate().
  *
  * @return array{disabled:bool,candidates:int,rows:int,blobs:int,bytes:int,cutoff:string}
  */
@@ -226,14 +376,13 @@ function purge_expired_files(PDO $pdo, int $days, int $limit = 500, bool $dryRun
 
     // Отсечка в UTC. PHP и MySQL в этом проекте живут по UTC (см. SET time_zone='+00:00'
     // в db()), поэтому сравнение эквивалентно UTC_TIMESTAMP() - INTERVAL N DAY.
-    // Политика «по последнему использованию»: срок считается от `updated_at`,
-    // который продлевается при повторной загрузке/дедупе (см. files_prepare/commit).
     $cutoff = gmdate('Y-m-d H:i:s', time() - $days * 86_400);
     $result['cutoff'] = $cutoff;
 
     $sel = $pdo->prepare(
-        'SELECT user_id, id, sha256, size, deleted, rev, updated_at FROM files WHERE updated_at < ? '
-        . 'ORDER BY updated_at ASC, user_id ASC, id ASC LIMIT ?'
+        'SELECT user_id, id, sha256, size, updated_at, rev FROM files '
+        . 'WHERE deleted = 0 AND last_used_at < ? '
+        . 'ORDER BY last_used_at ASC, user_id ASC, id ASC LIMIT ?'
     );
     $sel->bindValue(1, $cutoff, PDO::PARAM_STR);
     $sel->bindValue(2, $limit, PDO::PARAM_INT);
@@ -245,19 +394,16 @@ function purge_expired_files(PDO $pdo, int $days, int $limit = 500, bool $dryRun
     }
 
     if ($dryRun) {
-        // Уникальные sha256 набора: сколько строк всего и сколько из них ЖИВЫЕ.
-        // Dry-run должен считать blob'ы ровно так же, как реальный GC —
-        // «останется ли хоть одна ЖИВАЯ ссылка», а не «останется ли хоть одна строка».
+        // Уникальные sha256 набора: сколько blob'ов освободится. Dry-run считает
+        // blob'ы ровно так же, как реальный GC: «останется ли хоть одна ЖИВАЯ
+        // ссылка», а не «останется ли хоть одна строка».
         $bySha = [];
         foreach ($rows as $row) {
             $sha = (string) $row['sha256'];
             if (!isset($bySha[$sha])) {
-                $bySha[$sha] = ['rows' => 0, 'live_rows' => 0, 'size' => (int) $row['size']];
+                $bySha[$sha] = ['live_rows' => 0, 'size' => (int) $row['size']];
             }
-            $bySha[$sha]['rows']++;
-            if ((int) $row['deleted'] === 0) {
-                $bySha[$sha]['live_rows']++;
-            }
+            $bySha[$sha]['live_rows']++;
         }
 
         $liveCnt = $pdo->prepare('SELECT COUNT(*) FROM files WHERE sha256 = ? AND deleted = 0');
@@ -275,44 +421,52 @@ function purge_expired_files(PDO $pdo, int $days, int $limit = 500, bool $dryRun
             $result['blobs']++;
             $result['bytes'] += $blobSize === false ? $info['size'] : (int) $blobSize;
         }
-        return $result; // rows остаётся 0: ничего не удаляли
+        return $result; // rows остаётся 0: ничего не меняли
     }
 
-    // Удаление — по пользователям, в транзакции: сначала user_rev (порядок
-    // user_rev → files), затем условный DELETE с перепроверкой deleted/updated_at/rev.
-    // Строку, которую sync восстановил (deleted 1→0), дедуп/повторная загрузка
-    // продлила updated_at или сменила rev, не трогаем (rowCount = 0).
+    // Мягкое удаление — по пользователям, в транзакции: сначала user_rev (порядок
+    // user_rev → files), затем условный UPDATE с перепроверкой deleted/last_used_at/rev.
+    // Строку, которую sync успел восстановить или изменить (дедуп/повторная загрузка
+    // продлила last_used_at, либо сменилась rev), не трогаем (rowCount = 0).
     $byUser = [];
     foreach ($rows as $row) {
         $byUser[(int) $row['user_id']][] = $row;
     }
-    $deletedRows = 0;
+    $expiredRows = 0;
     foreach ($byUser as $uid => $userRows) {
         $userShas = [];
-        $deletedRows += db_tx(static function (PDO $pdo) use ($uid, $userRows, &$userShas): int {
-            rev_lock_next($pdo, $uid);
-            $del = $pdo->prepare(
-                'DELETE FROM files WHERE user_id = ? AND id = ? AND deleted = ? AND updated_at = ? AND rev = ?'
+        $expiredRows += db_tx(static function (PDO $pdo) use ($uid, $userRows, $cutoff, &$userShas): int {
+            $rev = rev_lock_next($pdo, $uid);
+            $now = utc_now();
+            $upd = $pdo->prepare(
+                'UPDATE files SET deleted = 1, updated_at = GREATEST(updated_at, ?), rev = ? '
+                . 'WHERE user_id = ? AND id = ? AND deleted = 0 AND last_used_at < ? AND rev = ?'
             );
-            $deleted = 0;
+            $expired = 0;
             foreach ($userRows as $row) {
-                $del->execute([
+                $upd->execute([
+                    $now,
+                    $rev + $expired,
                     $uid,
                     (string) $row['id'],
-                    (int) $row['deleted'],
-                    (string) $row['updated_at'],
+                    $cutoff,
                     (int) $row['rev'],
                 ]);
-                if ($del->rowCount() !== 1) {
-                    continue; // строку изменили (restore/дедуп) — не удаляем
+                if ($upd->rowCount() !== 1) {
+                    continue; // строку изменили (restore/дедуп) — не трогаем и не тратим ревизию
                 }
-                $deleted++;
+                $expired++;
                 $sha = (string) $row['sha256'];
                 if (is_valid_sha256($sha)) {
                     $userShas[$sha] = true;
                 }
             }
-            return $deleted;
+            if ($expired > 0) {
+                // Ревизии потрачены ровно на применённые строки.
+                $pdo->prepare('UPDATE user_rev SET next_rev = ? WHERE user_id = ?')
+                    ->execute([$rev + $expired, $uid]);
+            }
+            return $expired;
         });
 
         // GC — строго после commit этого пользователя; gc_blob_if_unreferenced
@@ -327,7 +481,7 @@ function purge_expired_files(PDO $pdo, int $days, int $limit = 500, bool $dryRun
             }
         }
     }
-    $result['rows'] = $deletedRows;
+    $result['rows'] = $expiredRows;
 
     return $result;
 }
@@ -354,7 +508,32 @@ function file_row_by_code(PDO $pdo, int $userId, ?string $code, bool $onlyLive):
     return $row === false ? null : $row;
 }
 
-/** Безопасное имя файла (без путей и управляющих символов). */
+/**
+ * Отметить успешное использование файла (выдача/скачивание) для ретеншена.
+ *
+ * Продлевает только last_used_at: updated_at и rev — чистое LWW-поле sync,
+ * их изменение без новой ревизии дало бы конфликт server_newer. Ошибка записи
+ * не должна ломать выдачу файла — это обслуживающая отметка (best effort).
+ */
+function file_touch_last_used(PDO $pdo, int $userId, string $fileId): void
+{
+    try {
+        $pdo->prepare(
+            'UPDATE files SET last_used_at = ? WHERE user_id = ? AND id = ? AND deleted = 0'
+        )->execute([utc_now(), $userId, $fileId]);
+    } catch (Throwable $e) {
+        error_log('[taskas] cannot touch file last_used_at: ' . $e->getMessage());
+    }
+}
+
+/**
+ * Безопасное имя файла (без путей и управляющих символов).
+ *
+ * Применяется на ВСЕХ путях записи (files_prepare, files_commit, sync push),
+ * чтобы в БД не попадало имя, из которого потом нельзя собрать безопасный
+ * Content-Disposition: пути, управляющие символы, «.»/«..» и ведущие точки
+ * (скрытые файлы) отсекаются здесь, а не при выдаче.
+ */
 function sanitize_file_name(string $name): string
 {
     $name = str_replace("\0", '', $name);
@@ -366,26 +545,64 @@ function sanitize_file_name(string $name): string
     }
     $name = preg_replace('/[\x00-\x1F\x7F]/u', '', $name) ?? '';
     $name = trim(preg_replace('/\s+/u', ' ', $name) ?? '');
+    // Ведущие точки: «.», «..», «.hidden» — не имена файлов пользователя.
+    $name = ltrim($name, '.');
     if ($name === '' || $name === '.' || $name === '..') {
         return 'file';
     }
     if (function_exists('mb_substr')) {
         $name = mb_substr($name, 0, 200, 'UTF-8');
     } else {
+        // Усечение по байтам может разрезать многобайтовый символ: откатываемся
+        // к последней валидной границе, чтобы в БД не попал битый UTF-8.
         $name = substr($name, 0, 200);
+        $name = preg_replace('/[\x80-\xFF]*\z/', '', $name) ?? $name;
     }
-    return $name;
+    return $name === '' ? 'file' : $name;
 }
 
-/** Нормализовать MIME-тип (или отдать application/octet-stream). */
+/**
+ * Нормализовать MIME-тип (или отдать application/octet-stream).
+ *
+ * Итоговая длина гарантированно помещается в files.mime (VARCHAR(128)):
+ * два токена по 63 символа + «/» = 127.
+ */
 function sanitize_mime(string $mime): string
 {
     $mime = strtolower(trim($mime));
-    $token = '[a-z0-9][a-z0-9!#$&^_.+-]{0,63}';
+    $token = '[a-z0-9][a-z0-9!#$&^_.+-]{0,62}';
     if (preg_match('~\A' . $token . '/' . $token . '\z~', $mime) !== 1) {
         return 'application/octet-stream';
     }
     return $mime;
+}
+
+/**
+ * MIME, который безопасно отдавать браузеру/WebView с того же origin.
+ *
+ * «Исполняемые в браузере» типы (HTML, XHTML, SVG) приводятся к
+ * application/octet-stream: файл остаётся скачиваемым, но не может быть
+ * отрендерен как документ. Настройка SERVE_MIME_ALLOW расширяет список.
+ */
+function serveable_mime(string $mime): string
+{
+    static $dangerous = [
+        'text/html' => true,
+        'text/xhtml' => true,
+        'application/xhtml+xml' => true,
+        'image/svg+xml' => true,
+        'text/xml' => true,
+        'application/xml' => true,
+    ];
+    $normalized = sanitize_mime($mime);
+    if (isset($dangerous[$normalized])) {
+        return 'application/octet-stream';
+    }
+    $allow = cfg('SERVE_MIME_ALLOW', []);
+    if (is_array($allow) && $allow !== [] && !in_array($normalized, array_map('strval', $allow), true)) {
+        return 'application/octet-stream';
+    }
+    return $normalized;
 }
 
 /** Записать метаданные загрузки атомарно. */
@@ -454,7 +671,12 @@ function upload_require_owner(array $meta, int $userId): void
     }
 }
 
-/** Удалить .part и .json загрузки (best effort). */
+/**
+ * Удалить .part и .json загрузки (best effort).
+ *
+ * Receipt результата commit НЕ удаляется: он нужен для повторного запроса
+ * того же upload_id и убирается только уборкой tmp по TTL.
+ */
 function upload_delete(string $uploadId): void
 {
     if (!is_valid_upload_id($uploadId)) {
@@ -463,6 +685,79 @@ function upload_delete(string $uploadId): void
     upload_abort_guard_keep($uploadId);
     @unlink(file_part_path($uploadId));
     @unlink(file_meta_path($uploadId));
+}
+
+/**
+ * Файл результата commit (<upload_id>.result.json).
+ *
+ * Нужен для идемпотентности: если клиент потерял ответ commit (обрыв сети,
+ * таймаут), повторный запрос с тем же upload_id получает прежний результат,
+ * а не 404 и не повторную загрузку.
+ */
+function file_receipt_path(string $uploadId): string
+{
+    return files_tmp_root() . '/' . $uploadId . '.result.json';
+}
+
+/**
+ * Записать результат commit атомарно.
+ *
+ * true — receipt надёжно лежит на диске. false — записать не удалось; вызывающий
+ * (files_commit) обязан НЕ удалять метаданные/часть загрузки, чтобы повторный
+ * commit с тем же upload_id дошёл до дедупликации по sha256 и вернул тот же
+ * код/ревизию, а не 404.
+ */
+function upload_receipt_write(string $uploadId, array $result): bool
+{
+    if (!is_valid_upload_id($uploadId)) {
+        return false;
+    }
+    $path = file_receipt_path($uploadId);
+    $json = json_encode($result, JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR);
+    $temp = $path . '.tmp';
+    if (@file_put_contents($temp, $json) === false || !@rename($temp, $path)) {
+        @unlink($temp);
+        error_log('[taskas] cannot write commit receipt: ' . $path);
+        return false;
+    }
+    @chmod($path, 0640);
+    return true;
+}
+
+/**
+ * Прочитать сохранённый результат commit.
+ *
+ * @return array{code:string,rev:int,dedup:bool,user_id:int}|null
+ */
+function upload_receipt_read(string $uploadId): ?array
+{
+    if (!is_valid_upload_id($uploadId)) {
+        return null;
+    }
+    $path = file_receipt_path($uploadId);
+    if (!is_file($path)) {
+        return null;
+    }
+    $raw = @file_get_contents($path);
+    if ($raw === false) {
+        return null;
+    }
+    try {
+        $data = json_decode($raw, true, 8, JSON_THROW_ON_ERROR);
+    } catch (JsonException) {
+        return null;
+    }
+    if (
+        !is_array($data)
+        || !is_valid_short_code($data['code'] ?? null)
+        || !is_int($data['rev'] ?? null)
+        || !is_bool($data['dedup'] ?? null)
+        || !is_int($data['user_id'] ?? null)
+    ) {
+        return null;
+    }
+    /** @var array{code:string,rev:int,dedup:bool,user_id:int} $data */
+    return $data;
 }
 
 /**
@@ -611,6 +906,11 @@ function blob_exists(string $sha256): bool
 /**
  * Перенести .part в хранилище как <sha256>.
  * Если такой blob уже есть — .part удаляется (дедупликация на диске).
+ *
+ * Fallback-копирование выполняется во временный файл с последующей сверкой
+ * контрольной суммы и атомарным rename: обрыв посреди copy() не может оставить
+ * в каталоге blob'ов неполный файл, который выдавался бы всем пользователям,
+ * ссылающимся на этот sha256.
  */
 function install_blob(string $partPath, string $sha256): void
 {
@@ -623,19 +923,38 @@ function install_blob(string $partPath, string $sha256): void
         @unlink($partPath);
         return;
     }
-    if (!@rename($partPath, $blob)) {
-        // Гонка с параллельной загрузкой того же содержимого: файл уже появился.
-        if (is_file($blob)) {
-            @unlink($partPath);
-            return;
-        }
-        if (!@copy($partPath, $blob)) {
-            @unlink($partPath);
-            throw new RuntimeException('Cannot move uploaded file into storage');
-        }
+    if (@rename($partPath, $blob)) {
+        @chmod($blob, 0640);
+        return;
+    }
+
+    // rename не удался (в т.ч. EXDEV — разные ФС): копируем во временный файл
+    // рядом с назначением, проверяем хеш и только потом публикуем.
+    $temp = $blob . '.installing-' . bin2hex(random_bytes(6));
+    if (!@copy($partPath, $temp)) {
+        @unlink($temp);
         @unlink($partPath);
+        if (is_file($blob)) {
+            return; // параллельная загрузка того же содержимого уже завершилась
+        }
+        throw new RuntimeException('Cannot move uploaded file into storage');
+    }
+
+    $hash = @hash_file('sha256', $temp);
+    if ($hash === false || !hash_equals($sha256, $hash)) {
+        @unlink($temp);
+        @unlink($partPath);
+        throw new RuntimeException('Uploaded content does not match its sha256 after copy');
+    }
+    if (!@rename($temp, $blob)) {
+        @unlink($temp);
+        if (!is_file($blob)) {
+            @unlink($partPath);
+            throw new RuntimeException('Cannot publish uploaded file into storage');
+        }
     }
     @chmod($blob, 0640);
+    @unlink($partPath);
 }
 
 /** Суммарный размер неудалённых файлов пользователя (по БД). */
@@ -676,11 +995,26 @@ function new_file_id(PDO $pdo, int $userId): string
     throw new RuntimeException('Cannot generate file id');
 }
 
-/** Удалить старые незавершённые загрузки (старше $ttlSeconds). */
+/** Удалить старые незавершённые загрузки и результаты commit (старше $ttlSeconds). */
 function cleanup_stale_uploads(int $ttlSeconds = 86_400): void
 {
     $tmp = files_tmp_root();
     $deadline = time() - $ttlSeconds;
+
+    // Receipt'ы результатов commit (<id>.result.json) — убираются первыми:
+    // они переживают .part/.json и нужны только до следующего прогона уборки.
+    $receipts = glob($tmp . '/*.result.json') ?: [];
+    foreach ($receipts as $receiptPath) {
+        $mtime = @filemtime($receiptPath);
+        if ($mtime === false || $mtime > $deadline) {
+            continue;
+        }
+        $uploadId = basename($receiptPath, '.result.json');
+        if (is_valid_upload_id($uploadId)) {
+            @unlink($receiptPath);
+        }
+    }
+
     $metas = glob($tmp . '/*.json') ?: [];
     foreach ($metas as $metaPath) {
         $mtime = @filemtime($metaPath);
@@ -707,6 +1041,14 @@ function cleanup_stale_uploads(int $ttlSeconds = 86_400): void
         $mtime = @filemtime($gcPath);
         if ($mtime !== false && $mtime <= $deadline) {
             @unlink($gcPath);
+        }
+    }
+    // Прерванные install_blob-копии в каталоге blob'ов.
+    $installing = glob(files_root() . '/*.installing-*') ?: [];
+    foreach ($installing as $tempPath) {
+        $mtime = @filemtime($tempPath);
+        if ($mtime !== false && $mtime <= $deadline) {
+            @unlink($tempPath);
         }
     }
 }
@@ -883,7 +1225,12 @@ function gc_blob_if_unreferenced(PDO $pdo, string $sha256): void
  * `kept` — blob'ы, которые ещё используются (это НОРМА, а не ошибка);
  * `failed` — те, что нужно было удалить, но файл остался (реальная проблема).
  *
- * @return array{deleted:int,kept:int,failed:int,bytes:int}
+ * Обход круговой: курсор (последнее обработанное имя) хранится в tmp-маркере,
+ * поэтому за $limit проверяются следующие по алфавиту записи, а не всегда одни
+ * и те же первые. Иначе при заполненном начале каталога живыми blob'ами хвост
+ * не проверялся бы никогда, и сироты копились бессрочно.
+ *
+ * @return array{deleted:int,kept:int,failed:int,bytes:int,scanned:int}
  */
 function gc_orphan_blobs(PDO $pdo, int $limit = 5_000): array
 {
@@ -892,29 +1239,42 @@ function gc_orphan_blobs(PDO $pdo, int $limit = 5_000): array
     $kept = 0;
     $failed = 0;
     $bytes = 0;
-    $checked = 0;
+    $scanned = 0;
 
     $entries = @scandir($root);
     if ($entries === false) {
         error_log('[taskas] gc_orphan_blobs: cannot scan ' . $root);
-        return ['deleted' => 0, 'kept' => 0, 'failed' => 1, 'bytes' => 0];
+        return ['deleted' => 0, 'kept' => 0, 'failed' => 1, 'bytes' => 0, 'scanned' => 0];
     }
 
+    // Только blob'ы (64 hex), в стабильном порядке.
+    $blobs = [];
     foreach ($entries as $name) {
-        if ($checked >= $limit) {
-            break;
+        if (is_valid_sha256($name) && is_file($root . '/' . $name)) {
+            $blobs[] = $name;
         }
-        if ($name === '.' || $name === '..' || $name === 'tmp') {
-            continue;
+    }
+    sort($blobs, SORT_STRING);
+    $total = count($blobs);
+    if ($total === 0) {
+        return ['deleted' => 0, 'kept' => 0, 'failed' => 0, 'bytes' => 0, 'scanned' => 0];
+    }
+
+    $cursorPath = files_tmp_root() . '/.gc.cursor';
+    $cursor = @file_get_contents($cursorPath);
+    $start = 0;
+    if (is_string($cursor) && $cursor !== '') {
+        $index = array_search($cursor, $blobs, true);
+        if ($index !== false) {
+            $start = ($index + 1) % $total;
         }
-        if (!is_valid_sha256($name)) {
-            continue; // .gitkeep и прочий мусор не трогаем
-        }
-        $checked++;
+    }
+
+    $budget = max(1, min($limit, $total));
+    for ($step = 0; $step < $budget; $step++) {
+        $name = $blobs[($start + $step) % $total];
+        $scanned++;
         $path = $root . '/' . $name;
-        if (!is_file($path)) {
-            continue;
-        }
         // Сначала дешёвая проверка: если blob ещё используется — это не ошибка,
         // просто пропускаем.
         if (blob_is_referenced($pdo, $name)) {
@@ -931,5 +1291,10 @@ function gc_orphan_blobs(PDO $pdo, int $limit = 5_000): array
         }
     }
 
-    return ['deleted' => $deleted, 'kept' => $kept, 'failed' => $failed, 'bytes' => $bytes];
+    $last = $blobs[($start + $budget - 1) % $total];
+    if (@file_put_contents($cursorPath, $last) === false) {
+        error_log('[taskas] cannot write gc cursor: ' . $cursorPath);
+    }
+
+    return ['deleted' => $deleted, 'kept' => $kept, 'failed' => $failed, 'bytes' => $bytes, 'scanned' => $scanned];
 }

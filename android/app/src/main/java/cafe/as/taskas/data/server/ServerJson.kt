@@ -93,10 +93,21 @@ data class SyncChanges(
             noteTexts.isEmpty() && files.isEmpty()
 }
 
+/**
+ * Секции pull, которые Android реально применяет в ответе sync.php.
+ *
+ * `canvases` (холсты), `settings` и `files` Android не обрабатывает и не
+ * запрашивает: сервер не тратит на них байтовый бюджет страницы и не присылает
+ * лишние тяжёлые строки. Имена — из `sync_parse_pull_sections` сервера.
+ */
+val ANDROID_PULL_SECTIONS: List<String> = listOf("tasks", "note_folders", "notes", "note_texts")
+
 /** Тело запроса sync.php. */
 data class SyncRequest(
     @SerializedName("base_rev") var baseRev: Long = 0,
-    @SerializedName("changes") var changes: SyncChanges = SyncChanges()
+    @SerializedName("changes") var changes: SyncChanges = SyncChanges(),
+    /** Секции pull, которые клиент хочет получить; по умолчанию — поддерживаемые Android. */
+    @SerializedName("pull_sections") var pullSections: List<String> = ANDROID_PULL_SECTIONS
 )
 
 /** Конфликт из ответа sync.php. */
@@ -148,6 +159,8 @@ object ServerMapper {
     fun isValidId(id: String): Boolean = id.isNotEmpty() && ID_RE.matches(id)
 
     fun utf8Length(value: String): Int = value.toByteArray(Charsets.UTF_8).size
+
+    fun codePointLength(value: String): Int = value.codePointCount(0, value.length)
 
     /** Задача из ответа сервера; null — невалидный id. */
     fun taskFrom(change: ServerTaskChange, zone: ZoneId): Task? {
@@ -268,14 +281,25 @@ object ServerMapper {
             deleted = 1
         )
 
-    fun noteChange(note: Note, zone: ZoneId): ServerNoteChange = ServerNoteChange(
-        id = note.id,
-        title = note.title,
-        // Невалидный folder_id сервер отверг бы конфликтом; отправляем корень.
-        folderId = if (note.folderId.isEmpty() || isValidId(note.folderId)) note.folderId else "",
-        updatedAt = serverTimeFor(note.modified, zone),
-        deleted = 0
-    )
+    /**
+     * Изменение метаданных заметки для push.
+     *
+     * `folder_id` отправляется, только если он валиден и (при переданном
+     * [liveFolderIds]) папка жива в локальном состоянии. Иначе сервер навсегда
+     * отклонял бы заметку конфликтом `invalid_folder_id`: мёртвый/неизвестный
+     * `folder_id` заменяется на корень `""`. [liveFolderIds] = null — проверка
+     * живости не выполняется (только формат; для прямых вызовов маппера).
+     */
+    fun noteChange(note: Note, zone: ZoneId, liveFolderIds: Set<String>? = null): ServerNoteChange =
+        ServerNoteChange(
+            id = note.id,
+            title = note.title,
+            folderId = note.folderId.takeIf {
+                it.isNotEmpty() && isValidId(it) && (liveFolderIds == null || it in liveFolderIds)
+            } ?: "",
+            updatedAt = serverTimeFor(note.modified, zone),
+            deleted = 0
+        )
 
     fun noteFolderChange(folder: NoteFolder, zone: ZoneId): ServerNoteFolderChange =
         ServerNoteFolderChange(
@@ -307,7 +331,7 @@ object ServerMapper {
     fun noteTextChange(note: Note, zone: ZoneId): ServerNoteTextChange = ServerNoteTextChange(
         noteId = note.id,
         content = note.text,
-        updatedAt = serverTimeFor(note.modified, zone)
+        updatedAt = serverTimeFor(note.textModified.ifEmpty { note.modified }, zone)
     )
 
     fun noteTombstoneChange(tombstone: Tombstone, zone: ZoneId): ServerNoteChange = ServerNoteChange(

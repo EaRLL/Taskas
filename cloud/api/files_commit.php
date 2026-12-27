@@ -32,6 +32,18 @@ json_endpoint('POST', static function (): void {
     }
     $uploadId = (string) $uploadId;
 
+    $receipt = upload_receipt_read($uploadId);
+    if ($receipt !== null) {
+        if ((int) $receipt['user_id'] !== $userId) {
+            throw new ApiError('upload_not_found', 'Upload not found', 404);
+        }
+        json_ok([
+            'code' => $receipt['code'],
+            'rev' => $receipt['rev'],
+            'dedup' => $receipt['dedup'],
+        ]);
+    }
+
     $meta = upload_meta_read($uploadId);
     upload_require_owner($meta, $userId);
 
@@ -85,8 +97,9 @@ json_endpoint('POST', static function (): void {
             );
 
             // «Последнее использование»: повторная загрузка продлевает жизнь файла
-            // (ретеншен считает срок по updated_at). Ревизию не трогаем.
-            $pdo->prepare('UPDATE files SET updated_at = ? WHERE user_id = ? AND id = ?')
+            // (ретеншен считает срок по last_used_at). updated_at и rev не трогаем:
+            // это LWW-поле sync, его сдвиг без ревизии дал бы вечный server_newer.
+            $pdo->prepare('UPDATE files SET last_used_at = ? WHERE user_id = ? AND id = ?')
                 ->execute([utc_now(), $userId, $existingId]);
 
             // В ответе — фактическая ревизия строки, а не «выделенная» зря.
@@ -108,8 +121,8 @@ json_endpoint('POST', static function (): void {
         // commit GC увидит живую ссылку и blob не тронет, а install_blob()
         // к тому моменту уже переименует .part (или восстановит файл).
         $pdo->prepare(
-            'INSERT INTO files (user_id, id, name, mime, size, sha256, short_code, created_at, updated_at, deleted, rev) '
-            . 'VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?)'
+            'INSERT INTO files (user_id, id, name, mime, size, sha256, short_code, created_at, updated_at, last_used_at, deleted, rev) '
+            . 'VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?)'
         )->execute([
             $userId,
             $fileId,
@@ -120,6 +133,7 @@ json_endpoint('POST', static function (): void {
             $code,
             substr($now, 0, 19),
             $now,
+            $now,
             $rev,
         ]);
         install_blob($part, $actualSha);
@@ -127,6 +141,26 @@ json_endpoint('POST', static function (): void {
         return ['code' => $code, 'rev' => $rev, 'dedup' => false];
     });
 
-    upload_delete($uploadId);
+    // Результат фиксируется ДО удаления загрузки: повторный commit того же
+    // upload_id после потерянного ответа возвращает его, а не 404.
+    // Если receipt записать не удалось, .json НЕ удаляем; install_blob() к этому
+    // моменту уже перенёс .part в blob, поэтому восстанавливаем .part из blob.
+    // Повторный commit тогда пройдёт обычный путь транзакции, найдёт уже
+    // зафиксированный файл по sha256+size (дедуп) и вернёт тот же код и ревизию,
+    // а не 404 upload_not_found.
+    $receiptOk = upload_receipt_write($uploadId, $result + ['user_id' => $userId]);
+    if ($receiptOk) {
+        upload_delete($uploadId);
+    } else {
+        $blob = file_blob_path($actualSha);
+        if (!is_file($part) && is_file($blob)) {
+            @copy($blob, $part);
+            @chmod($part, 0640);
+        }
+        // Снять аварийную уборку: загрузка намеренно оставлена для повтора
+        // (иначе shutdown-обработчик удалит восстановленный .part и .json).
+        upload_abort_guard_keep($uploadId);
+        error_log('[taskas] files_commit: receipt write failed; upload kept for idempotent retry: ' . $uploadId);
+    }
     json_ok($result);
 });

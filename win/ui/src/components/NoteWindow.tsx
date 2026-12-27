@@ -136,6 +136,14 @@ const NoteWindow: React.FC<Props>=({
     // видит устаревший saveState и затирает конфликт/ошибку).
     const saveStateRef=useRef<SaveState>('idle');
     saveStateRef.current=saveState;
+    // Ожидается явный результат флаша при закрытии окна (NOTE_FLUSH_RESULT).
+    const flushPendingRef=useRef(false);
+
+    function sendFlushResult(ok: boolean) {
+        if (!flushPendingRef.current) return;
+        flushPendingRef.current=false;
+        sendMessage('NOTE_FLUSH_RESULT',{ok});
+    }
 
     function clearSaveTimer() {
         if(saveTimerRef.current!==null) {
@@ -226,6 +234,7 @@ const NoteWindow: React.FC<Props>=({
             // поставил pending: NOTE_SYNCED придёт отдельно.
             setSyncState(prev => prev==='pending'? 'pending':'idle');
         }
+        sendFlushResult(true);
     }
 
     // Отправить текст на сохранение (кнопка и автосохранение).
@@ -379,6 +388,7 @@ const NoteWindow: React.FC<Props>=({
                             clearSaveTimer();
                             setSaveState('saved');
                             setSyncState(prev => prev==='pending'? 'pending':'idle');
+                            sendFlushResult(true);
                             return;
                         }
                         // На диске уже другой текст (синхронизация/другое окно):
@@ -388,6 +398,7 @@ const NoteWindow: React.FC<Props>=({
                         setSaveState('conflict');
                         setSaveError(t('lng_note_changed_elsewhere_edits_saved_2'));
                         setSyncState('idle');
+                        sendFlushResult(false);
                         return;
                     }
                     probe.onSame();
@@ -419,6 +430,7 @@ const NoteWindow: React.FC<Props>=({
                         }
                         setSaveError(null);
                         setSaveState(textRef.current===originalRef.current? 'saved':'idle');
+                        sendFlushResult(true);
                     } else {
                         applySaveConfirmed(!!msg.payload.cloudPending);
                     }
@@ -428,6 +440,7 @@ const NoteWindow: React.FC<Props>=({
                     setSaveState('error');
                     setSaveError(msg.payload.error??t('lng_failed_save'));
                     setDirtyBoth(textRef.current!==originalRef.current);
+                    sendFlushResult(false);
                 }
             } else if(isNOTES_UPDATED(msg)) {
                 // Если NOTE_SAVE_RESULT не пришёл, подтверждением служит
@@ -437,27 +450,31 @@ const NoteWindow: React.FC<Props>=({
                     applySaveConfirmed(false);
                 }
             } else if(isFLUSH_NOTE(msg)) {
-                // Окно закрывают крестиком ОС: C++ ждёт SAVE_NOTE_TEXT ~400 мс
-                // и затем уничтожает WebView2.
-                // Без правок НЕ сохраняем вообще: иначе закрытие двигает
-                // modified/rev и может перезаписать чужую версию.
+                // Окно закрывают: C++ ждёт явный NOTE_FLUSH_RESULT и только
+                // затем уничтожает окно. При конфликте/ошибке окно остаётся
+                // открытым с уже существующими элементами решения конфликта.
                 const g=saveGuardRef.current;
-                if(!g.disabled&&!g.loading&&!g.loadError&&
-                    dirtyRef.current&&textRef.current!==originalRef.current&&
-                    lastSent()!==textRef.current) {
-                    // Если автосохранение уже проверяет актуальность — ждать
-                    // нельзя (C++ закроет окно через 400 мс): отменяем probe
-                    // и сохраняем сразу. Иначе делаем быструю проверку 150 мс.
-                    if(probeRef.current) {
-                        clearProbe();
-                        beginSave(textRef.current);
-                    } else {
-                        requestProbe(() => {
-                            if(textRef.current!==originalRef.current) {
-                                beginSave(textRef.current);
-                            }
-                        },150);
-                    }
+                const needSave=!g.disabled&&!g.loading&&!g.loadError&&
+                    dirtyRef.current&&textRef.current!==originalRef.current;
+                if(!needSave) {
+                    if(sentQueueRef.current.length>0) flushPendingRef.current=true;
+                    else sendFlushResult(true);
+                    return;
+                }
+                flushPendingRef.current=true;
+                if(lastSent()===textRef.current) return;   // сохранение уже в полёте
+                if(probeRef.current) {
+                    clearProbe();
+                    beginSave(textRef.current);
+                } else {
+                    requestProbe(() => {
+                        if(textRef.current!==originalRef.current) {
+                            beginSave(textRef.current);
+                        }
+                        else {
+                            sendFlushResult(true);
+                        }
+                    },150);
                 }
             } else if(isNOTE_SYNCED(msg)) {
                 // NOTE_SYNCED глобальный (без id заметки): не трогаем окна,
@@ -478,6 +495,7 @@ const NoteWindow: React.FC<Props>=({
                     setSaveState('error');
                     setSaveError(msg.payload.message);
                     setDirtyBoth(textRef.current!==originalRef.current);
+                    sendFlushResult(false);
                 }
             }
         });

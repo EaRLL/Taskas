@@ -17,11 +17,14 @@
 #include "SqlStore.h"
 #include "UtfConv.h"
 #include "IpcHandlers.h"
+#include "NoteSnapshotMerge.h"
+#include "SnapshotOverlayPolicy.h"
 
 #include <thread>
 #include <algorithm>
 #include <chrono>
 #include <map>
+#include <set>
 
 std::atomic<bool> g_syncRunning{ false };
 std::atomic<bool> g_appBusy{ false };
@@ -98,7 +101,7 @@ bool MarkCanvasDeleted(const std::wstring& id) {
 
 void PruneTombstones() {
     SYSTEMTIME now{};
-    GetLocalTime(&now);
+    GetSystemTime(&now);
     FILETIME nowFt{};
     if (!SystemTimeToFileTime(&now, &nowFt)) return;
     ULARGE_INTEGER nowU;
@@ -156,6 +159,13 @@ static std::atomic<bool> g_serverSyncAgain{ false };  // пришёл запро
 static bool g_serverConflictRetry = false;            // уже делали полную сверку
 // Снимок dirty-набора, отправленного текущим push (для CommitDirty).
 static ServerSync::DirtySnapshot g_serverPendingDirty;
+static bool g_serverBatchHasMore = false;             // остались пакеты push
+static std::atomic<uint64_t> g_serverSessionGen{ 0 }; // поколение реквизитов сервера
+static bool g_serverForceSnapshot = false;            // форсированная полная сверка
+// F-01: server_newer-конфликты, чьи dirty-id нельзя перекрывать серверный
+// полный снимок. Набор сохраняется от needsFullRepull до успешного persist
+// форсированной сверки (аналог fullRepullExcludeKeys в Android).
+static SnapshotOverlayPolicy::BoundExclusions g_serverForceExclude;
 
 SYSTEMTIME App_NowTime() {
     SYSTEMTIME st{};
@@ -376,64 +386,76 @@ namespace {
         }
     }
 
-    // То же для заметок: метаданные и текст приходят раздельно.
+    // Заметки: метаданные (notes) и текст (note_texts) приходят и подтверждаются
+    // раздельно; у каждой части свой timestamp, dirty и presence.
     void ApplyServerNoteDeltas(const std::vector<ServerNoteDelta>& deltas,
         const std::vector<Tombstone>& deletedNotes,
-        std::vector<std::wstring>& resolved)
+        std::vector<std::wstring>& resolvedMeta,
+        std::vector<std::wstring>& resolvedText)
     {
         for (const auto& d : deltas) {
+            const std::wstring& id = d.note.id;
+            if (id.empty() || (!d.hasMeta && !d.hasText)) continue;
             auto it = std::find_if(g_notes.begin(), g_notes.end(),
-                [&](const Note& n) { return n.id == d.note.id; });
+                [&](const Note& n) { return n.id == id; });
             if (it != g_notes.end()) {
-                // У метаданных и текста на сервере РАЗНЫЕ updated_at.
-                // Сравниваем их раздельно, иначе правка заголовка «прикрывала»
-                // устаревший текст и наоборот.
-                const bool metaNewer = d.note.modified >= it->modified;
-                if (metaNewer && !d.note.title.empty()) {
-                    it->title = d.note.title;
-                    it->folderId = d.note.folderId;
+                if (d.hasMeta && !d.note.modified.empty()) {
+                    if (d.note.modified >= it->modified) {
+                        it->title = d.note.title;   // пустой title — валидное значение
+                        it->folderId = d.note.folderId;
+                        it->modified = d.note.modified;
+                        resolvedMeta.push_back(id);
+                    }
                 }
-                if (d.hasText) {
-                    const std::wstring textTs = d.textModified.empty()
-                        ? d.note.modified : d.textModified;
-                    // Не затираем более новый локальный текст старым серверным.
-                    if (textTs >= it->modified || it->text.empty())
+                if (d.hasText && !d.textModified.empty()) {
+                    const bool localHas = it->hasText && !it->textModified.empty();
+                    if (!localHas || d.textModified >= it->textModified) {
                         it->text = d.note.text;
+                        it->textModified = d.textModified;
+                        it->hasText = true;
+                        resolvedText.push_back(id);
+                    }
                 }
-                if (metaNewer) {
-                    it->modified = d.note.modified;
-                    resolved.push_back(d.note.id);
-                }
-                // Иначе локальная правка новее — останется dirty и уйдёт push'ем.
                 continue;
             }
-            // Дельта только по тексту (метаданных заметки локально нет):
-            // заметку с title = id не создаём — это был бы мусор.
-            // Ждём дельту метаданных, а текст применим вместе с ней.
-            if (d.note.title.empty() && d.hasText) {
-                OutputDebugStringW((L"[AppSync] note text delta without metadata: " +
-                    d.note.id + L" - skipped\n").c_str());
-                continue;
-            }
+            // Локальной живой заметки нет. Текст без метаданных не создаёт
+            // заметку (осиротевшая строка note_texts).
+            if (!d.hasMeta || d.note.modified.empty()) continue;
             auto tomb = std::find_if(g_deletedNotes.begin(), g_deletedNotes.end(),
-                [&](const Tombstone& t) { return t.id == d.note.id; });
+                [&](const Tombstone& t) { return t.id == id; });
             if (tomb != g_deletedNotes.end()) {
-                if (tomb->modified > d.note.modified) continue;
+                if (tomb->modified > d.note.modified) {
+                    continue;   // локальное удаление новее/важнее — не воскрешаем
+                }
                 g_deletedNotes.erase(tomb);
             }
-            Note n = d.note;
-            if (n.title.empty()) n.title = n.id;
+            Note n;
+            n.id = id;
+            n.title = d.note.title;
+            n.folderId = d.note.folderId;
+            n.modified = d.note.modified;
+            n.hasText = false;
+            resolvedMeta.push_back(id);
+            if (d.hasText && !d.textModified.empty()) {
+                n.text = d.note.text;
+                n.textModified = d.textModified;
+                n.hasText = true;
+                resolvedText.push_back(id);
+            }
             g_notes.push_back(std::move(n));
-            resolved.push_back(d.note.id);
         }
         for (const auto& dt : deletedNotes) {
             auto it = std::find_if(g_notes.begin(), g_notes.end(),
                 [&](const Note& n) { return n.id == dt.id; });
             if (it != g_notes.end()) {
-                if (it->modified > dt.modified) continue;
+                if (it->modified > dt.modified) {
+                    continue;
+                }
+                const std::wstring id = it->id;
                 g_notes.erase(it);
-                UpsertTombstoneLocal(g_deletedNotes, dt.id, dt.modified);
-                resolved.push_back(dt.id);
+                UpsertTombstoneLocal(g_deletedNotes, id, dt.modified);
+                resolvedMeta.push_back(id);
+                resolvedText.push_back(id);
                 continue;
             }
             auto tomb = std::find_if(g_deletedNotes.begin(), g_deletedNotes.end(),
@@ -444,7 +466,8 @@ namespace {
             else if (dt.modified > tomb->modified) {
                 tomb->modified = dt.modified;
             }
-            resolved.push_back(dt.id);
+            resolvedMeta.push_back(dt.id);
+            resolvedText.push_back(dt.id);
         }
     }
 
@@ -480,10 +503,20 @@ namespace {
                 [&](const NoteFolder& f) { return f.id == dt.id; });
             if (it != g_noteFolders.end()) {
                 if (it->modified > dt.modified) continue;
-                const std::wstring parent = it->parentId;
+                std::wstring parent = it->parentId;
+                if (!parent.empty() &&
+                    std::none_of(g_noteFolders.begin(), g_noteFolders.end(),
+                        [&](const NoteFolder& f) { return f.id == parent; })) {
+                    parent.clear();
+                }
                 g_noteFolders.erase(it);
+                const std::wstring now = NotesStore_MakeId();
                 for (auto& n : g_notes) {
-                    if (n.folderId == dt.id) n.folderId = parent;
+                    if (n.folderId == dt.id) {
+                        n.folderId = parent;
+                        n.modified = now;
+                        ServerSync::MarkNoteMetaDirty(n.id);
+                    }
                 }
                 UpsertTombstoneLocal(g_deletedNoteFolders, dt.id, dt.modified);
                 resolved.push_back(dt.id);
@@ -550,7 +583,27 @@ namespace {
         }
     }
 
+    // id, которые можно снять с учёта (dirty/outbox) только после успешного
+    // сохранения применённого состояния и ревизии в SQLite.
+    struct AppliedAcks {
+        std::vector<std::wstring> tasks;
+        std::vector<std::wstring> noteMeta;
+        std::vector<std::wstring> noteText;
+        std::vector<std::wstring> folders;
+        std::vector<std::wstring> canvases;
+    };
+
+    void ApplyAcks(const AppliedAcks& acks) {
+        for (const auto& id : acks.tasks) ServerSync::UnmarkTaskDirty(id);
+        for (const auto& id : acks.noteMeta) ServerSync::UnmarkNoteMetaDirty(id);
+        for (const auto& id : acks.noteText) ServerSync::UnmarkNoteTextDirty(id);
+        for (const auto& id : acks.folders) ServerSync::UnmarkFolderDirty(id);
+        for (const auto& id : acks.canvases) ServerSync::UnmarkCanvasDirty(id);
+    }
+
     // Применить все дельты (pull или ответ push) к локальному состоянию.
+    // Подтверждаемые id возвращаются в acks; снимать их с учёта до успешной
+    // записи нельзя.
     void ApplyServerDeltas(const std::vector<Task>& tasks,
         const std::vector<Tombstone>& deletedTasks,
         const std::vector<ServerNoteDelta>& notes,
@@ -558,41 +611,182 @@ namespace {
         const std::vector<NoteFolder>& folders,
         const std::vector<Tombstone>& deletedFolders,
         const std::vector<Canvas>& canvases,
-        const std::vector<Tombstone>& deletedCanvases)
+        const std::vector<Tombstone>& deletedCanvases,
+        AppliedAcks& acks)
     {
-        std::vector<std::wstring> resolvedTasks;
-        std::vector<std::wstring> resolvedNotes;
-        std::vector<std::wstring> resolvedFolders;
-        std::vector<std::wstring> resolvedCanvases;
-        ApplyServerTaskDeltas(tasks, deletedTasks, resolvedTasks);
-        ApplyServerFolderDeltas(folders, deletedFolders, resolvedFolders);
-        ApplyServerNoteDeltas(notes, deletedNotes, resolvedNotes);
-        ApplyServerCanvasDeltas(canvases, deletedCanvases, resolvedCanvases);
-
-        // Эти id уже совпадают с сервером — повторно отправлять не нужно.
-        for (const auto& id : resolvedTasks) ServerSync::UnmarkTaskDirty(id);
-        for (const auto& id : resolvedNotes) ServerSync::UnmarkNoteDirty(id);
-        for (const auto& id : resolvedFolders) ServerSync::UnmarkFolderDirty(id);
-        for (const auto& id : resolvedCanvases) ServerSync::UnmarkCanvasDirty(id);
+        ApplyServerTaskDeltas(tasks, deletedTasks, acks.tasks);
+        ApplyServerFolderDeltas(folders, deletedFolders, acks.folders);
+        ApplyServerNoteDeltas(notes, deletedNotes, acks.noteMeta, acks.noteText);
+        ApplyServerCanvasDeltas(canvases, deletedCanvases, acks.canvases);
 
         SortTasks();
     }
 
-    // Сохранить локальное состояние в SQLite после применения дельт.
-    void PersistServerLocalState() {
-        SqlStore::SaveTasks(g_tasks, g_deletedTasks);
-        const std::wstring ts = NotesStore_MakeId();
-        SqlStore::SaveNotes(g_notes, g_noteFolders, g_deletedNotes,
-            g_deletedNoteFolders, ts);
-        SqlStore::SaveCanvases(g_canvases, g_deletedCanvases);
+    std::vector<SnapshotOverlayPolicy::ConflictRef> ConflictRefsFromPayload(
+        const std::vector<ServerConflictInfo>& conflicts)
+    {
+        std::vector<SnapshotOverlayPolicy::ConflictRef> refs;
+        refs.reserve(conflicts.size());
+        for (const auto& c : conflicts) {
+            refs.push_back(SnapshotOverlayPolicy::ConflictRef{ c.entity, c.id, c.reason });
+        }
+        return refs;
     }
 
-    // Запомнить ревизию сервера в sync_state (не в settings).
-    void ApplyServerRev(const std::wstring& rev) {
-        if (!rev.empty()) {
-            ServerSync::SetBaseRev(rev);
-            SqlStore::SyncStateSet(L"server.base_rev", rev);
+    // F-01: server_newer-конфликты текущего push → множества id, которые при
+    // полной сверке не перекрываются локальными dirty-версиями.
+    SnapshotOverlayPolicy::BoundExclusions BoundExclusionsFromConflicts(
+        const std::vector<ServerConflictInfo>& conflicts)
+    {
+        const auto refs = ConflictRefsFromPayload(conflicts);
+        // W-1: поколения — из отправленного пакета g_serverPendingDirty, а не
+        // из текущего состояния: правка, сделанная во время push/после
+        // конфликта, имеет другое поколение и не должна исключаться.
+        return SnapshotOverlayPolicy::BindFromServerNewerConflicts(refs,
+            g_serverPendingDirty.taskGens, g_serverPendingDirty.noteMetaGens,
+            g_serverPendingDirty.noteTextGens, g_serverPendingDirty.folderGens,
+            g_serverPendingDirty.canvasGens);
+    }
+
+    // Полная сверка после reset_required: база — полный снимок сервера,
+    // поверх применяются только локальные dirty-операции (они уйдут push'ем).
+    // Clean-сущности, отсутствующие в снимке, удаляются; более старые
+    // серверные версии заменяют clean-локальные.
+    void ApplyServerFullSnapshot(const std::vector<Task>& tasks,
+        const std::vector<Tombstone>& deletedTasks,
+        const std::vector<ServerNoteDelta>& notes,
+        const std::vector<Tombstone>& deletedNotes,
+        const std::vector<NoteFolder>& folders,
+        const std::vector<Tombstone>& deletedFolders,
+        const std::vector<Canvas>& canvases,
+        const std::vector<Tombstone>& deletedCanvases,
+        AppliedAcks& acks,
+        const SnapshotOverlayPolicy::BoundExclusions& excludeBound)
+    {
+        const ServerSync::DirtySnapshot before = ServerSync::SnapshotDirty();
+        // W-1: исключение действует только для того же поколения dirty, что
+        // было на момент конфликта. Новая правка (другое поколение) перекрывает
+        // серверный снимок и остаётся dirty для следующего push.
+        const SnapshotOverlayPolicy::Exclusions exclude =
+            SnapshotOverlayPolicy::ActiveExclusions(excludeBound,
+                before.taskGens, before.noteMetaGens, before.noteTextGens,
+                before.folderGens, before.canvasGens);
+
+        // ---- Задачи ----
+        {
+            auto merged = SnapshotOverlayPolicy::MergeEntities<Task, Tombstone>(
+                tasks, deletedTasks, g_tasks, g_deletedTasks,
+                exclude.tasks,
+                [](const std::wstring& id) { return ServerSync::IsTaskDirty(id); },
+                before.taskGens);
+            g_tasks = std::move(merged.live);
+            g_deletedTasks = std::move(merged.deleted);
+            acks.tasks.insert(acks.tasks.end(), merged.acks.begin(), merged.acks.end());
         }
+
+        // ---- Заметки: метаданные и текст раздельно ----
+        {
+            std::vector<NoteSnapshotMerge::ServerNote> srvNotes;
+            for (const auto& d : notes) {
+                NoteSnapshotMerge::ServerNote sn;
+                sn.id = d.note.id;
+                if (d.hasMeta) {
+                    sn.hasMeta = true;
+                    sn.title = d.note.title;
+                    sn.folderId = d.note.folderId;
+                    sn.modified = d.note.modified;
+                }
+                if (d.hasText) {
+                    sn.hasText = true;
+                    sn.text = d.note.text;
+                    sn.textModified = d.textModified;
+                }
+                srvNotes.push_back(std::move(sn));
+            }
+            std::vector<NoteSnapshotMerge::Tombstone> srvDel, locDel;
+            for (const auto& t : deletedNotes) srvDel.push_back({ t.id, t.modified });
+            std::vector<NoteSnapshotMerge::Note> locNotes;
+            for (const auto& n : g_notes) {
+                NoteSnapshotMerge::Note ln;
+                ln.id = n.id;
+                ln.title = n.title;
+                ln.folderId = n.folderId;
+                ln.modified = n.modified;
+                ln.text = n.text;
+                ln.textModified = n.textModified;
+                ln.hasText = n.hasText;
+                locNotes.push_back(std::move(ln));
+            }
+            for (const auto& t : g_deletedNotes) locDel.push_back({ t.id, t.modified });
+            std::set<std::wstring> dirtyMeta, dirtyText;
+            // F-01: server_newer id не перекрывают серверный снимок — исключаем
+            // их из dirty-набора до Merge (метаданные и текст раздельно).
+            SnapshotOverlayPolicy::FilterNoteDirty(
+                before.noteMetaGens, before.noteTextGens, exclude, dirtyMeta, dirtyText);
+
+            const NoteSnapshotMerge::Result merged =
+                NoteSnapshotMerge::Merge(srvNotes, srvDel, locNotes, locDel,
+                    dirtyMeta, dirtyText);
+
+            g_notes.clear();
+            for (const auto& mn : merged.notes) {
+                Note n;
+                n.id = mn.id;
+                n.title = mn.title;
+                n.folderId = mn.folderId;
+                n.modified = mn.modified;
+                n.text = mn.text;
+                n.textModified = mn.textModified;
+                n.hasText = mn.hasText;
+                g_notes.push_back(std::move(n));
+            }
+            g_deletedNotes.clear();
+            for (const auto& mt : merged.deletedNotes) {
+                g_deletedNotes.push_back(Tombstone{ mt.id, mt.modified });
+            }
+            acks.noteMeta.insert(acks.noteMeta.end(),
+                merged.clearMeta.begin(), merged.clearMeta.end());
+            acks.noteText.insert(acks.noteText.end(),
+                merged.clearText.begin(), merged.clearText.end());
+            // Правка текста заметки, неизвестной снимку сервера: чтобы она
+            // уехала, её метаданные тоже должны попасть в push.
+            for (const auto& id : merged.markMeta) {
+                if (!exclude.noteMeta.count(id)) ServerSync::MarkNoteMetaDirty(id);
+            }
+        }
+
+        // ---- Папки заметок ----
+        {
+            auto merged = SnapshotOverlayPolicy::MergeEntities<NoteFolder, Tombstone>(
+                folders, deletedFolders, g_noteFolders, g_deletedNoteFolders,
+                exclude.folders,
+                [](const std::wstring& id) { return ServerSync::IsFolderDirty(id); },
+                before.folderGens);
+            g_noteFolders = std::move(merged.live);
+            g_deletedNoteFolders = std::move(merged.deleted);
+            acks.folders.insert(acks.folders.end(), merged.acks.begin(), merged.acks.end());
+        }
+
+        // ---- Холсты ----
+        {
+            auto merged = SnapshotOverlayPolicy::MergeEntities<Canvas, Tombstone>(
+                canvases, deletedCanvases, g_canvases, g_deletedCanvases,
+                exclude.canvases,
+                [](const std::wstring& id) { return ServerSync::IsCanvasDirty(id); },
+                before.canvasGens);
+            g_canvases = std::move(merged.live);
+            g_deletedCanvases = std::move(merged.deleted);
+            acks.canvases.insert(acks.canvases.end(), merged.acks.begin(), merged.acks.end());
+        }
+        SortTasks();
+    }
+
+    // Атомарно сохранить локальное состояние и ревизию сервера одной
+    // транзакцией SQLite. false — ничего не записано, ревизия не сдвинута.
+    bool PersistServerLocalState(const std::wstring& rev) {
+        return SqlStore::SaveServerState(g_tasks, g_deletedTasks,
+            g_notes, g_noteFolders, g_deletedNotes, g_deletedNoteFolders,
+            g_canvases, g_deletedCanvases, rev);
     }
 
     // Разослать результат синхронизации во все открытые окна заметок.
@@ -627,6 +821,8 @@ namespace {
         g_haveLastSync = true;
         g_unsentChanges = 0;
         g_serverConflictRetry = false;
+        g_serverForceSnapshot = false;
+        g_serverForceExclude.clear();
         PruneTombstones();
         App_SetSyncStage(SyncStage::Done);
         // Серверный цикл завершён — снимаем в окнах заметок статус
@@ -635,7 +831,8 @@ namespace {
         // (ServerMaybeRunAgain) дошлёт её и уведомит окна — иначе окно
         // показало бы «Синхронизировано» до фактической отправки.
         ServerSync::DirtySnapshot pending = ServerSync::SnapshotDirty();
-        const bool pendingNotes = !pending.ids.noteIds.empty() ||
+        const bool pendingNotes = !pending.ids.noteMetaIds.empty() ||
+            !pending.ids.noteTextIds.empty() ||
             !pending.ids.folderIds.empty();
         if (!pendingNotes) {
             BroadcastNoteSynced(true, L"");
@@ -666,6 +863,53 @@ namespace {
 
     void StartServerPush();
 
+    // ---- Владелец локального набора: (нормализованный URL сервера, login) ----
+    std::wstring TrimOwnerText(const std::wstring& s) {
+        const size_t b = s.find_first_not_of(L" \t\r\n");
+        if (b == std::wstring::npos) return L"";
+        const size_t e = s.find_last_not_of(L" \t\r\n");
+        return s.substr(b, e - b + 1);
+    }
+
+    std::wstring NormalizeOwnerUrl(std::wstring url) {
+        url = TrimOwnerText(url);
+        while (!url.empty() && url.back() == L'/') url.pop_back();
+        const size_t scheme = url.find(L"://");
+        if (scheme != std::wstring::npos) {
+            size_t hostEnd = url.find_first_of(L"/?#", scheme + 3);
+            if (hostEnd == std::wstring::npos) hostEnd = url.size();
+            for (size_t i = 0; i < hostEnd; ++i) {
+                wchar_t& c = url[i];
+                if (c >= L'A' && c <= L'Z') c = (wchar_t)(c - L'A' + L'a');
+            }
+        }
+        return url;
+    }
+
+    // login на сервере сравнивается без учёта регистра (utf8mb4_unicode_ci),
+    // поэтому и владелец нормализуется так же, как хост.
+    std::wstring NormalizeOwnerLogin(std::wstring login) {
+        for (wchar_t& c : login) {
+            if (c >= L'A' && c <= L'Z') c = (wchar_t)(c - L'A' + L'a');
+        }
+        return login;
+    }
+
+    std::wstring ServerOwnerKey() {
+        return NormalizeOwnerUrl(g_serverUrl) + L"\n" + NormalizeOwnerLogin(g_serverLogin);
+    }
+
+    enum class OwnerBinding { Bound, Mismatch };
+
+    OwnerBinding EnsureServerOwnerBound() {
+        if (!SqlStore::IsReady()) return OwnerBinding::Bound;
+        const std::wstring key = ServerOwnerKey();
+        std::wstring saved;
+        if (SqlStore::SyncStateGet(L"server.owner", saved) && !saved.empty())
+            return saved == key ? OwnerBinding::Bound : OwnerBinding::Mismatch;
+        return OwnerBinding::Bound;
+    }
+
 } // namespace
 
 void App_ServerResumeIfPending() {
@@ -673,6 +917,11 @@ void App_ServerResumeIfPending() {
     if (g_syncRunning.load()) return;
     if (!g_serverSyncAgain.exchange(false)) return;
     App_ServerSyncAsync();
+}
+
+void App_OnServerCredentialsChanged() {
+    // Любая смена реквизитов отсекает ответы уже запущенных циклов.
+    ++g_serverSessionGen;
 }
 
 void App_ServerSyncAsync() {
@@ -685,21 +934,32 @@ void App_ServerSyncAsync() {
             Tr(L"lng_taskas_server_fill_address_login_password_settings"));
         return;
     }
+    if (EnsureServerOwnerBound() == OwnerBinding::Mismatch) {
+        FinishServerCycleError(
+            Tr(L"lng_server_account_mismatch_local_data_belongs_other_account"));
+        return;
+    }
     // Снимок base_rev (хранится в sync_state, читается ServerSync).
     const std::wstring baseRev = ServerSync::GetBaseRev();
+    const uint64_t sessionGen = g_serverSessionGen.load();
+    // Владелец, от имени которого запущен этот цикл: успешная аутентификация
+    // фиксирует его, даже если ответ придёт после смены реквизитов.
+    const std::wstring ownerKey = ServerOwnerKey();
 
     App_SetSyncStage(SyncStage::Connecting);
     HWND hwnd = g_hMainWnd;
     taskas_server::Config cfg = ServerSync::MakeConfig();
 
     try {
-        std::thread([hwnd, cfg, baseRev]() {
+        std::thread([hwnd, cfg, baseRev, sessionGen, ownerKey]() {
             SyncCountGuard countGuard;
             SyncRunningGuard syncGuard(g_syncRunning);
 
             auto* payload = new SyncDonePayload();
             payload->serverMode = true;
             payload->serverPushPhase = false;
+            payload->serverSessionGen = sessionGen;
+            payload->serverOwnerKey = ownerKey;
 
             ServerSync::PullResult pr;
             bool ok = false;
@@ -724,6 +984,7 @@ void App_ServerSyncAsync() {
             payload->serverDeletedCanvases = std::move(pr.deletedCanvases);
             payload->serverHasQuickSearch = pr.hasQuickSearch;
             payload->serverQuickSearch = std::move(pr.quickSearch);
+            payload->serverQuickSearchModified = std::move(pr.quickSearchModified);
 
             if (hwnd && IsWindow(hwnd) &&
                 PostMessage(hwnd, WM_APP_SYNC_DONE, 0, (LPARAM)payload))
@@ -745,9 +1006,8 @@ namespace {
     // Push: отправляем полные объекты по dirty-id в фоне и применяем ответ.
     void StartServerPush() {
         ServerSync::DirtySnapshot snap = ServerSync::SnapshotDirty();
-        g_serverPendingDirty = snap;
-
-        if (snap.ids.taskIds.empty() && snap.ids.noteIds.empty() &&
+        if (snap.ids.taskIds.empty() && snap.ids.noteMetaIds.empty() &&
+            snap.ids.noteTextIds.empty() &&
             snap.ids.folderIds.empty() && snap.ids.canvasIds.empty() &&
             !snap.ids.settings) {
             FinishServerCycleOk();
@@ -764,6 +1024,7 @@ namespace {
         taskas_server::Config cfg = ServerSync::MakeConfig();
         // Снимок quick_search: фон не читает g_* (только главный поток).
         const std::wstring quickSearch = g_tasksQuickSearch;
+        const std::wstring quickSearchModified = g_tasksQuickSearchModified;
 
         // Снимки локального состояния: фон g_tasks/g_notes не читает.
         std::vector<Task>      tasks = g_tasks;
@@ -774,11 +1035,30 @@ namespace {
         std::vector<Tombstone> delFolders = g_deletedNoteFolders;
         std::vector<Canvas> canvases = g_canvases;
         std::vector<Tombstone> delCanvases = g_deletedCanvases;
+        bool hasMoreBatches = false;
+        ServerSync::DirtySnapshot batch = ServerSync::SelectPushBatch(snap,
+            quickSearch, tasks, delTasks, notes, delNotes, folders, delFolders,
+            canvases, delCanvases, hasMoreBatches);
+        g_serverPendingDirty = batch;
+        g_serverBatchHasMore = hasMoreBatches;
+        if (batch.ids.taskIds.empty() && batch.ids.noteMetaIds.empty() &&
+            batch.ids.noteTextIds.empty() && batch.ids.folderIds.empty() &&
+            batch.ids.canvasIds.empty() && !batch.ids.settings) {
+            g_syncRunning = false;
+            FinishServerCycleOk();
+            ServerMaybeRunAgain();
+            return;
+        }
+        const uint64_t sessionGen = g_serverSessionGen.load();
+        const std::wstring ownerKey = ServerOwnerKey();
 
         try {
             std::thread([hwnd, cfg,
-                snap = std::move(snap),
+                snap = std::move(batch),
                 quickSearch,
+                quickSearchModified,
+                sessionGen,
+                ownerKey,
                 tasks = std::move(tasks),
                 delTasks = std::move(delTasks),
                 notes = std::move(notes),
@@ -794,12 +1074,14 @@ namespace {
                     auto* payload = new SyncDonePayload();
                     payload->serverMode = true;
                     payload->serverPushPhase = true;
+                    payload->serverSessionGen = sessionGen;
+                    payload->serverOwnerKey = ownerKey;
 
                     ServerSync::PushOutcome outcome;
                     std::wstring rev, err;
                     bool ok = false;
                     try {
-                        ok = ServerSync::Push(cfg, snap.ids, quickSearch, tasks,
+                        ok = ServerSync::Push(cfg, snap.ids, quickSearch, quickSearchModified, tasks,
                             delTasks, notes, delNotes, folders, delFolders,
                             canvases, delCanvases,
                             rev, err, &outcome);
@@ -819,7 +1101,8 @@ namespace {
                     payload->serverResetRequired = outcome.resetRequired;
                     payload->serverConflicts = std::move(outcome.conflicts);
                     payload->serverSkippedTaskIds = std::move(outcome.skipped.taskIds);
-                    payload->serverSkippedNoteIds = std::move(outcome.skipped.noteIds);
+                    payload->serverSkippedNoteMetaIds = std::move(outcome.skipped.noteMetaIds);
+                    payload->serverSkippedNoteTextIds = std::move(outcome.skipped.noteTextIds);
                     payload->serverSkippedFolderIds = std::move(outcome.skipped.folderIds);
                     payload->serverSkippedCanvasIds = std::move(outcome.skipped.canvasIds);
                     payload->serverSkipReason = std::move(outcome.skipped.reason);
@@ -833,6 +1116,7 @@ namespace {
                     payload->serverDeletedCanvases = std::move(outcome.deletedCanvases);
                     payload->serverHasQuickSearch = outcome.hasQuickSearch;
                     payload->serverQuickSearch = std::move(outcome.quickSearch);
+                    payload->serverQuickSearchModified = std::move(outcome.quickSearchModified);
 
                     if (hwnd && IsWindow(hwnd) &&
                         PostMessage(hwnd, WM_APP_SYNC_DONE, 0, (LPARAM)payload))
@@ -854,9 +1138,12 @@ namespace {
     // Человекочитаемая причина отказа сервера.
     std::wstring ServerConflictReasonText(const std::wstring& reason) {
         if (reason == L"limit_exceeded" || reason == L"note_too_large" ||
-            reason == L"text_too_large" || reason == L"too_large") {
+            reason == L"text_too_large" || reason == L"too_large" ||
+            reason == L"field_too_long") {
             return Tr(L"lng_size_limit_exceeded");
         }
+        if (reason == L"note_missing") return Tr(L"lng_note_found_may_deleted");
+        if (reason == L"invalid_folder_id") return Tr(L"lng_invalid_folder_nesting");
         if (reason == L"payload_too_large") return Tr(L"lng_payload_too_large");
         if (reason == L"folder_has_children") {
             return Tr(L"lng_folder_nested_subfolders");
@@ -875,7 +1162,8 @@ namespace {
     // (они должны остаться dirty и уйти следующим циклом).
     void DropFromDirtySnapshot(ServerSync::DirtySnapshot& snap,
         const std::vector<std::wstring>& taskIds,
-        const std::vector<std::wstring>& noteIds,
+        const std::vector<std::wstring>& noteMetaIds,
+        const std::vector<std::wstring>& noteTextIds,
         const std::vector<std::wstring>& folderIds,
         const std::vector<std::wstring>& canvasIds)
     {
@@ -892,15 +1180,24 @@ namespace {
             [&](const std::pair<std::wstring, uint64_t>& kv) {
                 return isDropped(kv.first, taskIds); }),
             snap.taskGens.end());
-        snap.ids.noteIds.erase(std::remove_if(snap.ids.noteIds.begin(),
-            snap.ids.noteIds.end(),
-            [&](const std::wstring& id) { return isDropped(id, noteIds); }),
-            snap.ids.noteIds.end());
-        snap.noteGens.erase(std::remove_if(snap.noteGens.begin(),
-            snap.noteGens.end(),
+        snap.ids.noteMetaIds.erase(std::remove_if(snap.ids.noteMetaIds.begin(),
+            snap.ids.noteMetaIds.end(),
+            [&](const std::wstring& id) { return isDropped(id, noteMetaIds); }),
+            snap.ids.noteMetaIds.end());
+        snap.noteMetaGens.erase(std::remove_if(snap.noteMetaGens.begin(),
+            snap.noteMetaGens.end(),
             [&](const std::pair<std::wstring, uint64_t>& kv) {
-                return isDropped(kv.first, noteIds); }),
-            snap.noteGens.end());
+                return isDropped(kv.first, noteMetaIds); }),
+            snap.noteMetaGens.end());
+        snap.ids.noteTextIds.erase(std::remove_if(snap.ids.noteTextIds.begin(),
+            snap.ids.noteTextIds.end(),
+            [&](const std::wstring& id) { return isDropped(id, noteTextIds); }),
+            snap.ids.noteTextIds.end());
+        snap.noteTextGens.erase(std::remove_if(snap.noteTextGens.begin(),
+            snap.noteTextGens.end(),
+            [&](const std::pair<std::wstring, uint64_t>& kv) {
+                return isDropped(kv.first, noteTextIds); }),
+            snap.noteTextGens.end());
         snap.ids.folderIds.erase(std::remove_if(snap.ids.folderIds.begin(),
             snap.ids.folderIds.end(),
             [&](const std::wstring& id) { return isDropped(id, folderIds); }),
@@ -927,6 +1224,10 @@ namespace {
         const bool ok = payload->ok;
         const bool pushPhase = payload->serverPushPhase;
         const bool needsFullRepull = payload->serverNeedsFullRepull;
+        const bool resetSnapshot = payload->serverResetRequired ||
+            (g_serverForceSnapshot && !payload->serverPushPhase);
+        const uint64_t payloadGen = payload->serverSessionGen;
+        std::wstring payloadOwner = std::move(payload->serverOwnerKey);
         std::wstring err = std::move(payload->serverError);
         std::wstring rev = std::move(payload->serverRev);
         std::vector<Task> tasks = std::move(payload->serverTasks);
@@ -939,10 +1240,21 @@ namespace {
         std::vector<Tombstone> delCanvases = std::move(payload->serverDeletedCanvases);
         std::vector<ServerConflictInfo> conflicts =
             std::move(payload->serverConflicts);
+        // F-01: при полной сверке server_newer id не перекрываются локальным
+        // dirty. В push-фазе (reset_required-ретрай) берём конфликты этого же
+        // payload; в pull-фазе форсированной сверки — набор, сохранённый в
+        // момент needsFullRepull (аналог Android fullRepullExcludeKeys).
+        SnapshotOverlayPolicy::BoundExclusions snapshotExclude;
+        if (resetSnapshot) {
+            snapshotExclude = pushPhase ? BoundExclusionsFromConflicts(conflicts)
+                                        : g_serverForceExclude;
+        }
         std::vector<std::wstring> skippedTaskIds =
             std::move(payload->serverSkippedTaskIds);
-        std::vector<std::wstring> skippedNoteIds =
-            std::move(payload->serverSkippedNoteIds);
+        std::vector<std::wstring> skippedNoteMetaIds =
+            std::move(payload->serverSkippedNoteMetaIds);
+        std::vector<std::wstring> skippedNoteTextIds =
+            std::move(payload->serverSkippedNoteTextIds);
         std::vector<std::wstring> skippedFolderIds =
             std::move(payload->serverSkippedFolderIds);
         std::vector<std::wstring> skippedCanvasIds =
@@ -950,37 +1262,97 @@ namespace {
         std::wstring skipReason = std::move(payload->serverSkipReason);
         const bool hasQuickSearch = payload->serverHasQuickSearch;
         std::wstring quickSearch = std::move(payload->serverQuickSearch);
+        std::wstring quickSearchModified = std::move(payload->serverQuickSearchModified);
         delete payload;
 
         // Фаза закончилась: освобождаем флаг (следующая фаза возьмёт заново).
         g_syncRunning = false;
+
+        // Поздний ответ цикла, запущенного до смены реквизитов сервера,
+        // не применяется и не подтверждает outbox.
+        if (payloadGen != g_serverSessionGen.load()) {
+            OutputDebugStringW(L"[ServerSync] stale session payload dropped\n");
+            // Но успешная аутентификация уже состоялась: если владелец ещё не
+            // зафиксирован, данные принадлежат аккаунту этого цикла. Иначе
+            // смена реквизитов сразу после первого успешного обмена приняла
+            // бы новый аккаунт за первое связывание.
+            if (ok && !payloadOwner.empty()) {
+                std::wstring savedOwner;
+                if (!SqlStore::SyncStateGet(L"server.owner", savedOwner) || savedOwner.empty())
+                    SqlStore::SyncStateSet(L"server.owner", payloadOwner);
+            }
+            if (g_syncMode == SyncMode::Server && ServerSync::IsConfigured())
+                App_ServerSyncAsync();
+            return;
+        }
 
         if (!ok) {
             FinishServerCycleError(err);
             ServerMaybeRunAgain();
             return;
         }
-
-        // 1. Применить дельты (pull или ответ push) к локальному состоянию.
-        ApplyServerDeltas(tasks, delTasks, notes, delNotes, folders, delFolders,
-            canvases, delCanvases);
-
-        // 2. Запомнить ревизию и сохранить локальное состояние в SQLite.
-        ApplyServerRev(rev);
-        PersistServerLocalState();
-        if (!canvases.empty() || !delCanvases.empty()) {
-            Ipc::NotifyCanvasesChanged();
+        // Владелец фиксируется после успешной аутентификации (первый sync).
+        {
+            std::wstring savedOwner;
+            if (!SqlStore::SyncStateGet(L"server.owner", savedOwner) || savedOwner.empty())
+                SqlStore::SyncStateSet(L"server.owner",
+                    payloadOwner.empty() ? ServerOwnerKey() : payloadOwner);
         }
 
-        // 2b. Серверный quick_search: применяем, только если локально нет
-        // несохранённой правки. При dirty pull не затирает — правка уйдёт
-        // push'ем и выиграет по last-write-wins. После сохранения шлём UI
-        // полный SETTINGS, чтобы чипсы обновились сразу (без перезапуска).
-        if (hasQuickSearch && !ServerSync::IsSettingsDirty() &&
-            g_tasksQuickSearch != quickSearch) {
-            g_tasksQuickSearch = quickSearch;
-            AppSettings_Save();
-            Ipc::NotifySettingsChanged();
+        // 1. Применить к локальному состоянию: полный снимок после reset
+        // (с overlay dirty-операций) либо обычные дельты.
+        AppliedAcks acks;
+        if (resetSnapshot) {
+            ApplyServerFullSnapshot(tasks, delTasks, notes, delNotes, folders,
+                delFolders, canvases, delCanvases, acks, snapshotExclude);
+        }
+        else {
+            ApplyServerDeltas(tasks, delTasks, notes, delNotes, folders, delFolders,
+                canvases, delCanvases, acks);
+        }
+
+        // 2. Данные и ревизия — одной транзакцией. Пока она не удалась,
+        // ревизия и dirty/outbox не подтверждаются.
+        const bool persisted = PersistServerLocalState(rev);
+        if (resetSnapshot || !canvases.empty() || !delCanvases.empty()) {
+            Ipc::NotifyCanvasesChanged();
+        }
+        if (!persisted) {
+            OutputDebugStringW((L"[AppSync] persist failed: " + SqlStore::LastError() +
+                L"\n").c_str());
+            FinishServerCycleError(Tr(L"lng_failed_save"));
+            ServerMaybeRunAgain();
+            return;
+        }
+        ServerSync::SetBaseRev(rev);
+        ApplyAcks(acks);
+        if (!pushPhase && resetSnapshot) {
+            g_serverForceSnapshot = false;
+            // Набор исключений действует только на одну recovery-сверку.
+            g_serverForceExclude.clear();
+            // W1-R1: recovery завершена и сохранена — разрешаем новый цикл
+            // полной сверки, если следующая (новая) правка снова получит
+            // server_newer. Иначе dirty g2 был бы снят без применения версии.
+            g_serverConflictRetry = false;
+        }
+
+        // 2b. Серверный quick_search: LWW по UTC-меткам. При локальной
+        // dirty-правке серверное значение применяется только если оно новее.
+        if (hasQuickSearch) {
+            const bool localDirty = ServerSync::IsSettingsDirty();
+            const bool serverNewer = !localDirty ||
+                (!quickSearchModified.empty() &&
+                    (g_tasksQuickSearchModified.empty() ||
+                        quickSearchModified > g_tasksQuickSearchModified));
+            if (serverNewer) {
+                if (localDirty) ServerSync::UnmarkSettingsDirty();
+                const bool changed = (g_tasksQuickSearch != quickSearch);
+                g_tasksQuickSearch = quickSearch;
+                if (!quickSearchModified.empty())
+                    g_tasksQuickSearchModified = quickSearchModified;
+                AppSettings_Save();
+                if (changed) Ipc::NotifySettingsChanged();
+            }
         }
 
         if (!pushPhase) {
@@ -995,10 +1367,15 @@ namespace {
             OutputDebugStringW((L"[ServerSync] conflicts: " +
                 std::to_wstring(conflictCount) + L"\n").c_str());
         }
-        if (needsFullRepull && !g_serverConflictRetry) {
-            // Сервер не прислал версию конфликтного элемента: делаем полную
-            // сверку (base_rev=0), чтобы взять серверные версии. Один раз.
+        if (SnapshotOverlayPolicy::CanStartFullRepull(needsFullRepull,
+                g_serverConflictRetry)) {
+            // Сервер не прислал версию конфликтного элемента: полная сверка
+            // с base_rev=0 (один раз), затем обычный путь.
             g_serverConflictRetry = true;
+            g_serverForceSnapshot = true;
+            // F-01: конфликтные server_newer id не будут перекрыты локальной
+            // dirty-версией в ближайшей форсированной полной сверке.
+            g_serverForceExclude = BoundExclusionsFromConflicts(conflicts);
             ServerSync::SetBaseRev(L"0");
             SqlStore::SyncStateSet(L"server.base_rev", L"0");
             OutputDebugStringW(L"[ServerSync] conflict: full re-sync\n");
@@ -1007,32 +1384,26 @@ namespace {
             return;
         }
 
-        // Конфликты, отличные от server_newer, — это ОТКАЗЫ
-        // сервера (превышен лимит текста, недопустимый id, квота и т.п.).
-        // Их нельзя считать «отправленными»: иначе правка потеряется молча.
-        // Оставляем такие id dirty (следующий цикл попробует снова) и
-        // показываем предупреждение в статусе/логе. Сюда же попадают элементы,
-        // которые локальная сериализация вообще не отправила (Push → skipped):
-        // сервер о них не знает, подтверждать их нельзя.
+        // Конфликты, отличные от server_newer, — отказы сервера; локально
+        // не отправленные элементы — skipped. Их нельзя подтверждать.
         std::vector<std::wstring> rejectedTaskIds = std::move(skippedTaskIds);
-        std::vector<std::wstring> rejectedNoteIds = std::move(skippedNoteIds);
+        std::vector<std::wstring> rejectedNoteMetaIds = std::move(skippedNoteMetaIds);
+        std::vector<std::wstring> rejectedNoteTextIds = std::move(skippedNoteTextIds);
         std::vector<std::wstring> rejectedFolderIds = std::move(skippedFolderIds);
         std::vector<std::wstring> rejectedCanvasIds = std::move(skippedCanvasIds);
         std::wstring rejectReason = skipReason;
-        // Отказ настройки (settings/quick_search) обрабатывается отдельно:
-        // её id нельзя класть в rejectedNoteIds (подтвердилась бы как заметка),
-        // а outbox/dirty настройки должны остаться и уйти повтором.
         bool settingsRejected = false;
         const size_t localSkippedCount = rejectedTaskIds.size() +
-            rejectedNoteIds.size() + rejectedFolderIds.size() +
-            rejectedCanvasIds.size();
+            rejectedNoteMetaIds.size() + rejectedNoteTextIds.size() +
+            rejectedFolderIds.size() + rejectedCanvasIds.size();
         for (const auto& ci : conflicts) {
             if (ci.reason == L"server_newer") continue;   // решается перечитыванием
             if (ci.entity == L"tasks") rejectedTaskIds.push_back(ci.id);
             else if (ci.entity == L"note_folders") rejectedFolderIds.push_back(ci.id);
             else if (ci.entity == L"canvases") rejectedCanvasIds.push_back(ci.id);
             else if (ci.entity == L"settings") settingsRejected = true;
-            else rejectedNoteIds.push_back(ci.id);        // notes / note_texts
+            else if (ci.entity == L"note_texts") rejectedNoteTextIds.push_back(ci.id);
+            else rejectedNoteMetaIds.push_back(ci.id);    // notes
             const std::wstring why = ServerConflictReasonText(ci.reason);
             if (rejectReason.empty()) rejectReason = why;
             else if (rejectReason.find(why) == std::wstring::npos)
@@ -1046,30 +1417,65 @@ namespace {
                 skipReason + L")\n").c_str());
         }
 
-        // Успешно отправленные id очищаем (только если за время push не
-        // пометили заново — см. поколения в DirtySnapshot). Отклонённые
-        // сервером id из снимка убираем, чтобы они остались dirty.
+        // Подтверждаем только фактически отправленный пакет и только если
+        // за время push id/generation не изменились. Отклонённые убираем из
+        // снимка подтверждения — они остаются dirty.
         ServerSync::DirtySnapshot committed = g_serverPendingDirty;
         if (settingsRejected) {
-            // Настройку сервер отклонил: не подтверждаем её — dirty/outbox
-            // остаются, повтор уйдёт следующим циклом. Принятые задачи,
-            // заметки и папки подтверждаются как обычно (DropFromDirtySnapshot).
             committed.ids.settings = false;
             committed.settingsGen = 0;
         }
-        if (!rejectedTaskIds.empty() || !rejectedNoteIds.empty() ||
-            !rejectedFolderIds.empty() || !rejectedCanvasIds.empty()) {
-            DropFromDirtySnapshot(committed, rejectedTaskIds, rejectedNoteIds,
-                rejectedFolderIds, rejectedCanvasIds);
+        if (!rejectedTaskIds.empty() || !rejectedNoteMetaIds.empty() ||
+            !rejectedNoteTextIds.empty() || !rejectedFolderIds.empty() ||
+            !rejectedCanvasIds.empty()) {
+            DropFromDirtySnapshot(committed, rejectedTaskIds, rejectedNoteMetaIds,
+                rejectedNoteTextIds, rejectedFolderIds, rejectedCanvasIds);
         }
-        ServerSync::CommitDirty(committed);
-        FinishServerCycleOk();
-        if (!rejectedTaskIds.empty() || !rejectedNoteIds.empty() ||
+        // W1-R1: needsFullRepull при уже израсходованном retry — server_newer
+        // конфликтные id нельзя подтверждать: их dirty/поколение остаётся, и
+        // ниже запускается повторная полная recovery-сверка.
+        const SnapshotOverlayPolicy::ConflictIds retryConflictIds =
+            SnapshotOverlayPolicy::ServerNewerConflictIds(
+                ConflictRefsFromPayload(conflicts));
+        const bool retryExhaustedRecovery =
+            SnapshotOverlayPolicy::MustRetryExhaustedRepull(needsFullRepull,
+                g_serverConflictRetry, !retryConflictIds.empty());
+        if (retryExhaustedRecovery) {
+            DropFromDirtySnapshot(committed, retryConflictIds.tasks,
+                retryConflictIds.noteMeta, retryConflictIds.noteText,
+                retryConflictIds.folders, retryConflictIds.canvases);
+        }
+        ServerSync::CommitDirty(committed, true);
+
+        if (retryExhaustedRecovery) {
+            // Повтор recovery: подтверждены только не-конфликтные id; dirty
+            // server_newer id остаётся. Флаг однократности сбрасывается —
+            // после успешного persist сверки он и так будет сброшен.
+            g_serverConflictRetry = false;
+            g_serverForceSnapshot = true;
+            g_serverForceExclude = BoundExclusionsFromConflicts(conflicts);
+            ServerSync::SetBaseRev(L"0");
+            SqlStore::SyncStateSet(L"server.base_rev", L"0");
+            OutputDebugStringW(L"[ServerSync] conflict: retry full re-sync\n");
+            App_SetSyncStage(SyncStage::TasksAnalyzing);
+            App_ServerSyncAsync();
+            return;
+        }
+
+        const bool hasRejected = !rejectedTaskIds.empty() ||
+            !rejectedNoteMetaIds.empty() || !rejectedNoteTextIds.empty() ||
             !rejectedFolderIds.empty() || !rejectedCanvasIds.empty() ||
-            settingsRejected) {
+            settingsRejected;
+        if (!hasRejected && (ServerSync::HasDirty() || g_serverBatchHasMore)) {
+            // Остались следующие пакеты или правки, сделанные во время push.
+            StartServerPush();
+            return;
+        }
+        FinishServerCycleOk();
+        if (hasRejected) {
             const size_t rejected = rejectedTaskIds.size() +
-                rejectedNoteIds.size() + rejectedFolderIds.size() +
-                rejectedCanvasIds.size() +
+                rejectedNoteMetaIds.size() + rejectedNoteTextIds.size() +
+                rejectedFolderIds.size() + rejectedCanvasIds.size() +
                 (settingsRejected ? 1 : 0);
             if (rejectReason.empty()) rejectReason = Tr(L"lng_unknown_reason");
             const std::wstring warn = Lang_Format(
@@ -1077,11 +1483,10 @@ namespace {
                 {{L"count", std::to_wstring(rejected)}, {L"reason", rejectReason}});
             g_unsentChanges = (int)rejected;
             App_SetStatus(warn, true);
-            // Пока есть неподтверждённые изменения, «Синхронизировано» показывать
-            // нельзя: UI получает в SYNC_STATUS stage=Error и errorText с
-            // количеством и причиной.
             App_SetSyncStage(SyncStage::Error, warn);
             OutputDebugStringW((L"[ServerSync] " + warn + L"\n").c_str());
+            if (!rejectedNoteMetaIds.empty() || !rejectedNoteTextIds.empty())
+                BroadcastNoteSynced(false, warn);
         }
         else {
             g_unsentChanges = 0;
@@ -1156,7 +1561,9 @@ void App_BroadcastModeChanged() {
         // (нет base_rev и нет outbox) — один раз помечаем всё к отправке,
         // чтобы сервер получил данные. Дальше отправляются только изменения:
         // пометки лежат в SQLite outbox и переживают перезапуск.
-        if (ServerSync::GetBaseRev().empty() && !ServerSync::HasDirty()) {
+        if (ServerSync::IsConfigured() &&
+            EnsureServerOwnerBound() != OwnerBinding::Mismatch &&
+            ServerSync::GetBaseRev().empty() && !ServerSync::HasDirty()) {
             ServerSync::MarkAllDirty();
         }
         g_serverConflictRetry = false;

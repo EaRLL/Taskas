@@ -22,14 +22,14 @@ object NoteFoldersStore {
         NoteFolderDao(db(context).readableDatabase).loadFolders()
     } catch (e: Exception) {
         Log.e(TAG, "Не удалось прочитать папки заметок", e)
-        emptyList()
+        throw LocalStorageReadException("Не удалось прочитать папки заметок", e)
     }
 
     fun loadDeleted(context: Context): List<Tombstone> = try {
         NoteFolderDao(db(context).readableDatabase).loadTombstones()
     } catch (e: Exception) {
         Log.e(TAG, "Не удалось прочитать надгробия папок", e)
-        emptyList()
+        throw LocalStorageReadException("Не удалось прочитать надгробия папок", e)
     }
 
     internal fun saveFromSync(

@@ -43,6 +43,8 @@ object ServerFileTransfer {
         val bytes: Long = 0,
         /** SHA-256 скачанного содержимого. */
         val sha256: String = "",
+        /** MD5 скачанного содержимого (для сверки с QR). */
+        val md5: String = "",
         /** true — sha совпал с ETag/`X-File-Sha256` ответа. */
         val verified: Boolean = false,
         val canceled: Boolean = false,
@@ -54,6 +56,7 @@ object ServerFileTransfer {
     private const val DEFAULT_CHUNK = 4L * 1024 * 1024
     private val CODE_RE = Regex("[0-9]{4}")
     private val SHA256_RE = Regex("[0-9a-fA-F]{64}")
+    private val MD5_RE = Regex("[0-9a-fA-F]{32}")
 
     /** Загрузить файл: SHA-256/MD5 → prepare → чанки → commit. */
     suspend fun upload(
@@ -127,7 +130,23 @@ object ServerFileTransfer {
                 }
             }
 
-            val commit = api.filesCommit(prepare.uploadId)
+            val commit = try {
+                api.filesCommit(prepare.uploadId)
+            } catch (first: Exception) {
+                try {
+                    api.filesCommit(prepare.uploadId)
+                } catch (_: Exception) {
+                    val recovered = api.filesPrepare(hashes.first, source.size, source.name, source.mime)
+                    if (!recovered.dedup) throw first
+                    return UploadOutcome(
+                        ok = true,
+                        code = recovered.code.normalizedCode() ?: return UploadOutcome(error = "Сервер не вернул 4-значный код"),
+                        contentMd5 = hashes.second,
+                        sha256 = hashes.first,
+                        dedup = true
+                    )
+                }
+            }
             val code = commit.code.normalizedCode()
                 ?: return UploadOutcome(error = "Сервер не вернул 4-значный код (files_commit)")
             UploadOutcome(
@@ -154,22 +173,26 @@ object ServerFileTransfer {
         code: String,
         sink: OutputStream,
         onProgress: (Long, Long) -> Unit = { _, _ -> },
-        isCanceled: () -> Boolean = { false }
+        isCanceled: () -> Boolean = { false },
+        expectedMd5: String? = null
     ): DownloadOutcome {
         val normalized = code.normalizedCode()
             ?: return DownloadOutcome(error = "Введите 4-значный код")
         val digest = MessageDigest.getInstance("SHA-256")
+        val md5 = MessageDigest.getInstance("MD5")
         var received = 0L
 
         val digestSink = object : OutputStream() {
             override fun write(b: Int) {
                 digest.update(b.toByte())
+                md5.update(b.toByte())
                 sink.write(b)
                 received++
             }
 
             override fun write(b: ByteArray, off: Int, len: Int) {
                 digest.update(b, off, len)
+                md5.update(b, off, len)
                 sink.write(b, off, len)
                 received += len
             }
@@ -182,6 +205,7 @@ object ServerFileTransfer {
         return try {
             val info = api.filesGetByCode(normalized, digestSink, onProgress, isCanceled)
             val actual = hex(digest.digest())
+            val actualMd5 = hex(md5.digest())
             val expected = info.sha256?.trim()?.lowercase()
             if (expected.isNullOrBlank() || !SHA256_RE.matches(expected)) {
                 return DownloadOutcome(
@@ -199,11 +223,24 @@ object ServerFileTransfer {
                     error = "контрольная сумма не совпала"
                 )
             }
+            val expectedQr = expectedMd5?.trim()?.lowercase()
+            if (!expectedQr.isNullOrEmpty()) {
+                if (!MD5_RE.matches(expectedQr) || actualMd5 != expectedQr) {
+                    return DownloadOutcome(
+                        sha256 = actual,
+                        md5 = actualMd5,
+                        verified = false,
+                        bytes = if (info.size > 0) info.size else received,
+                        error = "содержимое не соответствует ожидаемому из QR (MD5)"
+                    )
+                }
+            }
             DownloadOutcome(
                 ok = true,
                 name = sanitizeFileName(info.name, normalized),
                 bytes = if (info.size > 0) info.size else received,
                 sha256 = actual,
+                md5 = actualMd5,
                 verified = true
             )
         } catch (e: ServerException) {

@@ -7,6 +7,8 @@ import android.os.Bundle
 import android.os.Environment
 import android.provider.MediaStore
 import android.provider.OpenableColumns
+import android.text.Editable
+import android.text.TextWatcher
 import android.view.View
 import android.webkit.MimeTypeMap
 import android.widget.Button
@@ -80,6 +82,9 @@ class ShareActivity : AppCompatActivity() {
     /** Сервер Taskas, Android < 29: временный файл ждёт выбора папки. */
     private var pendingServerFile: File? = null
 
+    /** MD5 из отсканированного QR, привязанный к распознанному коду (поле хранит только 4 цифры). */
+    private val scanBinding = ShareInput.ScanBinding()
+
     private val cancelFlag = AtomicBoolean(false)
 
     private val pickFileLauncher =
@@ -121,7 +126,7 @@ class ShareActivity : AppCompatActivity() {
     private val scanLauncher = registerForActivityResult(ScanContract()) { result ->
         val raw = result.contents
         if (raw == null) return@registerForActivityResult
-        val code = ShareInput.parseCode(raw)
+        val code = scanBinding.onScanned(raw)
         if (code == null) {
             toast(getString(ShareInput.badIdRes()))
         } else {
@@ -162,6 +167,14 @@ class ShareActivity : AppCompatActivity() {
         ivQr = findViewById(R.id.ivQr)
         etCode = findViewById(R.id.etCode)
         btnDownload = findViewById(R.id.btnDownload)
+        // Ручная правка кода (или его очистка) обнуляет MD5, полученный из QR.
+        etCode.addTextChangedListener(object : TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
+            override fun afterTextChanged(s: Editable?) {
+                scanBinding.onFieldTextChanged(s?.toString().orEmpty())
+            }
+        })
 
         configureModeUi()
 
@@ -360,10 +373,12 @@ class ShareActivity : AppCompatActivity() {
             toast(getString(ShareInput.badIdRes()))
             return
         }
-        startServerDownload(settings, code)
+        // Поле хранит только 4 цифры, поэтому MD5 берём из привязки к
+        // отсканированному коду; для ручного ввода он остаётся null.
+        startServerDownload(settings, code, scanBinding.expectedMd5For(code))
     }
 
-    private fun startServerDownload(settings: AppSettings, code: String) {
+    private fun startServerDownload(settings: AppSettings, code: String, expectedMd5: String? = null) {
         setBusy(true)
         cancelFlag.set(false)
         startTransferUi(getString(R.string.share_downloading))
@@ -384,7 +399,8 @@ class ShareActivity : AppCompatActivity() {
                             code = code,
                             sink = out,
                             onProgress = { done, total -> runOnUiThread { updateProgress(done, total) } },
-                            isCanceled = { cancelFlag.get() }
+                            isCanceled = { cancelFlag.get() },
+                            expectedMd5 = expectedMd5
                         )
                     }
                 }

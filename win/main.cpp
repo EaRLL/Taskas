@@ -436,6 +436,8 @@ LRESULT CALLBACK MainWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) 
         catch (...) {}
         try { NotesStore_SaveLocal(); }
         catch (...) {}
+        try { CanvasStore_SaveLocal(); }
+        catch (...) {}
 
         // Закрываем WinHTTP-сессию сервера Taskas (запросы, ещё идущие в
         // рабочих потоках, доживут: дескриптор закроется после них).

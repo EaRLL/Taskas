@@ -3,6 +3,8 @@ package cafe.`as`.taskas.data.local
 import android.content.Context
 import android.database.sqlite.SQLiteDatabase
 import java.io.File
+import cafe.`as`.taskas.data.server.ServerTime
+import java.time.ZoneId
 
 /**
  * Локальная БД приложения: `filesDir/taskas.db`.
@@ -55,13 +57,60 @@ class TaskasDatabase private constructor(context: Context) {
 
     private fun upgradeSchema(db: SQLiteDatabase) {
         val version = db.version
-        if (version == 0) {
-            createTaskasSchema(db)
-            db.version = SqliteSchema.VERSION
-        } else if (version < SqliteSchema.VERSION) {
-            // Версия 1 — первая SQLite-схема. Будущие апгрейды добавляются здесь.
-            createTaskasSchema(db)
-            db.version = SqliteSchema.VERSION
+        if (version == SqliteSchema.VERSION) return
+        // Создание/обновление схемы, добавление note_texts.present, нормализация
+        // меток и user_version — одной транзакцией: после сбоя БД остаётся в
+        // согласованном состоянии, а повторный запуск безопасен за счёт hasColumn.
+        db.beginTransaction()
+        try {
+            val hasPresent = version in 1 until SqliteSchema.VERSION &&
+                hasColumn(db, "note_texts", "present")
+            for (step in SqliteSchema.upgradeSteps(version, hasPresent)) {
+                when (step) {
+                    SqliteSchema.UpgradeStep.CREATE_SCHEMA -> createTaskasSchema(db)
+                    SqliteSchema.UpgradeStep.ADD_NOTE_TEXTS_PRESENT ->
+                        db.execSQL(SqliteSchema.MIGRATE_V1_TO_V2)
+                    SqliteSchema.UpgradeStep.NORMALIZE_LEGACY_TIMESTAMPS ->
+                        normalizeLegacyTimestamps(db)
+                    SqliteSchema.UpgradeStep.SET_VERSION ->
+                        db.version = SqliteSchema.VERSION
+                }
+            }
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
+        }
+    }
+
+    private fun hasColumn(db: SQLiteDatabase, table: String, column: String): Boolean =
+        db.rawQuery("PRAGMA table_info($table)", null).use { c ->
+            val nameIdx = c.getColumnIndex("name")
+            while (c.moveToNext()) {
+                if (nameIdx >= 0 && c.getString(nameIdx) == column) return true
+            }
+            false
+        }
+
+    private fun normalizeLegacyTimestamps(db: SQLiteDatabase) {
+        val zone = ZoneId.systemDefault()
+        val tables = listOf("tasks", "notes", "note_texts", "note_folders", "files")
+        for (table in tables) {
+            // Сначала дочитываем курсор в список, и только потом обновляем ту же
+            // таблицу: SQLite не гарантирует порядок обхода при изменении
+            // таблицы во время открытого SELECT.
+            val updates = ArrayList<Pair<Long, String>>()
+            db.rawQuery("SELECT rowid, updated_at FROM $table", null).use { c ->
+                while (c.moveToNext()) {
+                    val old = c.getString(1).orEmpty()
+                    val utc = ServerTime.legacyLocalToUtc(old, zone)?.let {
+                        ServerTime.serverToClient(it, ZoneId.of("UTC"))
+                    } ?: old
+                    if (utc != old) updates += c.getLong(0) to utc
+                }
+            }
+            for ((rowid, utc) in updates) {
+                db.execSQL("UPDATE $table SET updated_at = ? WHERE rowid = ?", arrayOf(utc, rowid))
+            }
         }
     }
 

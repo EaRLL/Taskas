@@ -166,6 +166,28 @@ class ServerJsonTest {
     }
 
     @Test
+    fun `note text change uses textModified and metadata change uses modified`() {
+        val note = Note(
+            id = "2026_11_22_10_00_00_123",
+            title = "Заголовок",
+            modified = "2026_11_22_10_00_00_123",
+            text = "текст",
+            textModified = "2026_11_22_12_00_00_500",
+            hasText = true
+        )
+        val meta = gson.toJsonTree(ServerMapper.noteChange(note, utc)).asJsonObject
+        val text = gson.toJsonTree(ServerMapper.noteTextChange(note, utc)).asJsonObject
+
+        assertEquals("2026-11-22 10:00:00.123", meta.get("updated_at").asString)
+        assertEquals(
+            "текст заметки должен уходить с собственным textModified",
+            "2026-11-22 12:00:00.500",
+            text.get("updated_at").asString
+        )
+        assertEquals("текст", text.get("content").asString)
+    }
+
+    @Test
     fun `empty modified falls back to current server time`() {
         val change = ServerMapper.taskChange(Task(id = "t1", modified = ""), utc)
 
@@ -193,6 +215,34 @@ class ServerJsonTest {
         assertTrue(changes.has("files"))
         assertTrue(changes.getAsJsonArray("tasks")[0].asJsonObject.has("was_red"))
         assertFalse(changes.getAsJsonArray("tasks")[0].asJsonObject.has("wasRed"))
+    }
+
+    @Test
+    fun `sync request serializes pull sections without unsupported ones`() {
+        val obj = gson.toJsonTree(SyncRequest(baseRev = 1, changes = SyncChanges())).asJsonObject
+        val sections = obj.getAsJsonArray("pull_sections").map { it.asString }
+
+        assertEquals(listOf("tasks", "note_folders", "notes", "note_texts"), sections)
+        assertFalse(sections.contains("canvases"))
+        assertFalse(sections.contains("settings"))
+        assertFalse(sections.contains("files"))
+    }
+
+    @Test
+    fun `note change drops folder id that is not live locally`() {
+        val note = Note(id = "n1", title = "t", modified = "2026_11_22_10_00_00_000", folderId = "f1")
+
+        // Папка жива — folder_id уходит как есть.
+        assertEquals("f1", ServerMapper.noteChange(note, utc, setOf("f1")).folderId)
+        // Папка мертва/неизвестна — заметка уходит в корень, а не в вечный invalid_folder_id.
+        assertEquals("", ServerMapper.noteChange(note, utc, emptySet()).folderId)
+        assertEquals("", ServerMapper.noteChange(note, utc, setOf("other")).folderId)
+        // Без множества (прямой вызов маппера) — прежнее поведение: валидный формат сохраняется.
+        assertEquals("f1", ServerMapper.noteChange(note, utc).folderId)
+        // Невалидный формат — всегда корень, даже если строка есть в множестве.
+        assertEquals("", ServerMapper.noteChange(note.copy(folderId = "bad id!"), utc, setOf("bad id!")).folderId)
+        // Пустой folder_id — корень.
+        assertEquals("", ServerMapper.noteChange(note.copy(folderId = ""), utc, setOf("f1")).folderId)
     }
 
     @Test

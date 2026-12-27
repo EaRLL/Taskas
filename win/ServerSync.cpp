@@ -218,7 +218,8 @@ std::wstring JsonStrAny(const json& o, const char* k1, const char* k2,
 
 std::mutex      g_mutex;
 std::map<std::wstring, uint64_t> g_taskDirty;
-std::map<std::wstring, uint64_t> g_noteDirty;
+std::map<std::wstring, uint64_t> g_noteMetaDirty;
+std::map<std::wstring, uint64_t> g_noteTextDirty;
 std::map<std::wstring, uint64_t> g_folderDirty;
 std::map<std::wstring, uint64_t> g_canvasDirty;
 // quick_search: одна локальная настройка (outbox: setting/quick_search).
@@ -226,6 +227,28 @@ bool            g_settingsDirty = false;
 uint64_t        g_settingsGen = 0;
 uint64_t        g_dirtyGen = 0;
 std::wstring    g_baseRev;
+
+// =============================================================
+// Лимиты полей — Unicode code points; транспортный бюджет push — UTF-8 байты.
+// =============================================================
+constexpr size_t kMaxTaskTextCodePoints = 262144;
+constexpr size_t kMaxNoteTextCodePoints = 1048576;
+constexpr size_t kMaxShortFieldCodePoints = 255;
+constexpr size_t kMaxItemsPerSection = 5000;
+constexpr size_t kPushBatchBudgetBytes = 24u * 1024u * 1024u;
+
+size_t CodePointCount(const std::wstring& w) {
+    size_t n = 0;
+    for (size_t i = 0; i < w.size(); ++i) {
+        const wchar_t c = w[i];
+        if (c >= 0xD800 && c <= 0xDBFF && i + 1 < w.size() &&
+            w[i + 1] >= 0xDC00 && w[i + 1] <= 0xDFFF) {
+            ++i;
+        }
+        ++n;
+    }
+    return n;
+}
 
 // =============================================================
 // Разбор одного ответа sync.php в накопитель дельт
@@ -249,6 +272,7 @@ struct Accumulator {
     // quick_search (одна настройка, id="quick_search").
     bool                               hasQuickSearch = false;
     std::wstring                       quickSearch;
+    std::wstring                       quickSearchModified;
     std::wstring rev;
     bool resetSeen = false;
 };
@@ -483,13 +507,16 @@ bool ParseSyncResponse(const std::string& body, Accumulator& acc,
     }
     // files на клиенте пока не синхронизируются — секцию игнорируем.
     if (const json* arr = section("settings")) {
-        // quick_search: last-write-wins, цена не важна — берём последнее
-        // значение (сервер возвращает не больше одной строки на id).
+        // quick_search: last-write-wins по updated_at (клиентский UTC-формат).
         for (const auto& item : *arr) {
             if (!item.is_object()) continue;
             if (JsonStr(item, "id") != L"quick_search") continue;
             acc.hasQuickSearch = true;
             acc.quickSearch = JsonStr(item, "value");
+            const std::wstring upd = JsonStrAny(item, "updated_at", "updatedAt");
+            std::wstring clientTs;
+            if (!upd.empty() && ServerTimeToClient(upd, clientTs))
+                acc.quickSearchModified = clientTs;
         }
     }
     return true;
@@ -515,6 +542,7 @@ void BuildPullResult(Accumulator& acc, PullResult& out) {
         d.note.id = id;
         auto metaIt = acc.noteMeta.find(id);
         if (metaIt != acc.noteMeta.end()) {
+            d.hasMeta = true;
             d.note.title = metaIt->second.title;
             d.note.folderId = metaIt->second.folderId;
             d.note.modified = metaIt->second.modified;
@@ -524,13 +552,13 @@ void BuildPullResult(Accumulator& acc, PullResult& out) {
             d.hasText = true;
             d.textModified = textIt->second.ts;
             d.note.text = textIt->second.content;
-            if (d.textModified > d.note.modified) d.note.modified = d.textModified;
         }
         out.noteDeltas.push_back(d);
         out.notes.push_back(d.note);
     }
     out.hasQuickSearch = acc.hasQuickSearch;
     out.quickSearch = acc.quickSearch;
+    out.quickSearchModified = acc.quickSearchModified;
     out.rev = acc.rev;
     out.resetRequired = acc.resetSeen;
 }
@@ -542,11 +570,8 @@ void BuildPullResult(Accumulator& acc, PullResult& out) {
 std::wstring ClientTimeOrNow(const std::wstring& clientTs) {
     std::wstring server;
     if (!clientTs.empty() && ClientTimeToServer(clientTs, server)) return server;
-    SYSTEMTIME now{};
-    GetLocalTime(&now);
-    now.wMilliseconds = 0;   // секунды точности достаточно
     SYSTEMTIME utc{};
-    if (!TzSpecificLocalTimeToSystemTime(nullptr, &now, &utc)) utc = now;
+    GetSystemTime(&utc);
     return FormatServerTime(utc);
 }
 
@@ -634,7 +659,7 @@ json NoteTextToServerJson(const Note& n) {
     json o;
     o["note_id"] = W2U8(n.id);
     o["content"] = W2U8(n.text);
-    o["updated_at"] = W2U8(ClientTimeOrNow(n.modified));
+    o["updated_at"] = W2U8(ClientTimeOrNow(n.textModified));
     return o;
 }
 
@@ -711,7 +736,10 @@ void CollectConflicts(const std::string& body, PushOutcome& out) {
                     }
                     else {
                         ci.note = n;
-                        out.noteDeltas.push_back(ServerNoteDelta{ n, false, L"" });
+                        ServerNoteDelta d;
+                        d.note = n;
+                        d.hasMeta = true;
+                        out.noteDeltas.push_back(std::move(d));
                     }
                 }
             }
@@ -729,8 +757,11 @@ void CollectConflicts(const std::string& body, PushOutcome& out) {
                 if (!n.id.empty()) {
                     ci.hasNote = true;
                     ci.note = n;
-                    out.noteDeltas.push_back(ServerNoteDelta{ n, true,
-                        ci.serverUpdatedAt });
+                    ServerNoteDelta d;
+                    d.note = n;
+                    d.hasText = true;
+                    d.textModified = ci.serverUpdatedAt;
+                    out.noteDeltas.push_back(std::move(d));
                 }
             }
         }
@@ -784,14 +815,29 @@ void MarkTaskDirty(const std::wstring& id) {
     if (SqlStore::IsReady()) SqlStore::OutboxPut(L"task", id, gen, L"upsert");
 }
 
-void MarkNoteDirty(const std::wstring& id) {
+void MarkNoteMetaDirty(const std::wstring& id) {
     if (id.empty()) return;
     unsigned long long gen = 0;
     {
         std::lock_guard<std::mutex> lk(g_mutex);
-        gen = g_noteDirty[id] = ++g_dirtyGen;
+        gen = g_noteMetaDirty[id] = ++g_dirtyGen;
     }
-    if (SqlStore::IsReady()) SqlStore::OutboxPut(L"note", id, gen, L"upsert");
+    if (SqlStore::IsReady()) SqlStore::OutboxPut(L"note_meta", id, gen, L"upsert");
+}
+
+void MarkNoteTextDirty(const std::wstring& id) {
+    if (id.empty()) return;
+    unsigned long long gen = 0;
+    {
+        std::lock_guard<std::mutex> lk(g_mutex);
+        gen = g_noteTextDirty[id] = ++g_dirtyGen;
+    }
+    if (SqlStore::IsReady()) SqlStore::OutboxPut(L"note_text", id, gen, L"upsert");
+}
+
+void MarkNoteDirty(const std::wstring& id) {
+    MarkNoteMetaDirty(id);
+    MarkNoteTextDirty(id);
 }
 
 void MarkFolderDirty(const std::wstring& id) {
@@ -845,7 +891,8 @@ bool IsSettingsDirty() {
 // через last-write-wins push.
 void MarkAllDirty() {
     std::vector<std::pair<std::wstring, unsigned long long>> tasks;
-    std::vector<std::pair<std::wstring, unsigned long long>> notes;
+    std::vector<std::pair<std::wstring, unsigned long long>> noteMeta;
+    std::vector<std::pair<std::wstring, unsigned long long>> noteText;
     std::vector<std::pair<std::wstring, unsigned long long>> folders;
     std::vector<std::pair<std::wstring, unsigned long long>> canvases;
     {
@@ -864,15 +911,20 @@ void MarkAllDirty() {
         }
         for (const auto& n : g_notes) {
             if (n.id.empty()) continue;
-            const auto gen = ++g_dirtyGen;
-            g_noteDirty[n.id] = gen;
-            notes.emplace_back(n.id, gen);
+            const auto metaGen = ++g_dirtyGen;
+            g_noteMetaDirty[n.id] = metaGen;
+            noteMeta.emplace_back(n.id, metaGen);
+            if (n.hasText) {
+                const auto textGen = ++g_dirtyGen;
+                g_noteTextDirty[n.id] = textGen;
+                noteText.emplace_back(n.id, textGen);
+            }
         }
         for (const auto& t : g_deletedNotes) {
             if (t.id.empty()) continue;
             const auto gen = ++g_dirtyGen;
-            g_noteDirty[t.id] = gen;
-            notes.emplace_back(t.id, gen);
+            g_noteMetaDirty[t.id] = gen;
+            noteMeta.emplace_back(t.id, gen);
         }
         for (const auto& f : g_noteFolders) {
             if (f.id.empty()) continue;
@@ -902,8 +954,10 @@ void MarkAllDirty() {
     if (SqlStore::IsReady()) {
         for (const auto& kv : tasks)
             SqlStore::OutboxPut(L"task", kv.first, kv.second, L"upsert");
-        for (const auto& kv : notes)
-            SqlStore::OutboxPut(L"note", kv.first, kv.second, L"upsert");
+        for (const auto& kv : noteMeta)
+            SqlStore::OutboxPut(L"note_meta", kv.first, kv.second, L"upsert");
+        for (const auto& kv : noteText)
+            SqlStore::OutboxPut(L"note_text", kv.first, kv.second, L"upsert");
         for (const auto& kv : folders)
             SqlStore::OutboxPut(L"folder", kv.first, kv.second, L"upsert");
         for (const auto& kv : canvases)
@@ -919,12 +973,25 @@ void UnmarkTaskDirty(const std::wstring& id) {
     if (SqlStore::IsReady()) SqlStore::OutboxDelete(L"task", id);
 }
 
-void UnmarkNoteDirty(const std::wstring& id) {
+void UnmarkNoteMetaDirty(const std::wstring& id) {
     {
         std::lock_guard<std::mutex> lk(g_mutex);
-        g_noteDirty.erase(id);
+        g_noteMetaDirty.erase(id);
     }
-    if (SqlStore::IsReady()) SqlStore::OutboxDelete(L"note", id);
+    if (SqlStore::IsReady()) SqlStore::OutboxDelete(L"note_meta", id);
+}
+
+void UnmarkNoteTextDirty(const std::wstring& id) {
+    {
+        std::lock_guard<std::mutex> lk(g_mutex);
+        g_noteTextDirty.erase(id);
+    }
+    if (SqlStore::IsReady()) SqlStore::OutboxDelete(L"note_text", id);
+}
+
+void UnmarkNoteDirty(const std::wstring& id) {
+    UnmarkNoteMetaDirty(id);
+    UnmarkNoteTextDirty(id);
 }
 
 void UnmarkFolderDirty(const std::wstring& id) {
@@ -943,9 +1010,34 @@ void UnmarkCanvasDirty(const std::wstring& id) {
     if (SqlStore::IsReady()) SqlStore::OutboxDelete(L"canvas", id);
 }
 
+bool IsTaskDirty(const std::wstring& id) {
+    std::lock_guard<std::mutex> lk(g_mutex);
+    return g_taskDirty.count(id) != 0;
+}
+
+bool IsNoteMetaDirty(const std::wstring& id) {
+    std::lock_guard<std::mutex> lk(g_mutex);
+    return g_noteMetaDirty.count(id) != 0;
+}
+
+bool IsNoteTextDirty(const std::wstring& id) {
+    std::lock_guard<std::mutex> lk(g_mutex);
+    return g_noteTextDirty.count(id) != 0;
+}
+
+bool IsFolderDirty(const std::wstring& id) {
+    std::lock_guard<std::mutex> lk(g_mutex);
+    return g_folderDirty.count(id) != 0;
+}
+
+bool IsCanvasDirty(const std::wstring& id) {
+    std::lock_guard<std::mutex> lk(g_mutex);
+    return g_canvasDirty.count(id) != 0;
+}
+
 bool HasDirty() {
     std::lock_guard<std::mutex> lk(g_mutex);
-    return !g_taskDirty.empty() || !g_noteDirty.empty() ||
+    return !g_taskDirty.empty() || !g_noteMetaDirty.empty() || !g_noteTextDirty.empty() ||
         !g_folderDirty.empty() || !g_canvasDirty.empty() || g_settingsDirty;
 }
 
@@ -958,11 +1050,17 @@ DirtySnapshot SnapshotDirty() {
         s.ids.taskIds.push_back(kv.first);
         s.taskGens.emplace_back(kv.first, kv.second);
     }
-    s.ids.noteIds.reserve(g_noteDirty.size());
-    s.noteGens.reserve(g_noteDirty.size());
-    for (const auto& kv : g_noteDirty) {
-        s.ids.noteIds.push_back(kv.first);
-        s.noteGens.emplace_back(kv.first, kv.second);
+    s.ids.noteMetaIds.reserve(g_noteMetaDirty.size());
+    s.noteMetaGens.reserve(g_noteMetaDirty.size());
+    for (const auto& kv : g_noteMetaDirty) {
+        s.ids.noteMetaIds.push_back(kv.first);
+        s.noteMetaGens.emplace_back(kv.first, kv.second);
+    }
+    s.ids.noteTextIds.reserve(g_noteTextDirty.size());
+    s.noteTextGens.reserve(g_noteTextDirty.size());
+    for (const auto& kv : g_noteTextDirty) {
+        s.ids.noteTextIds.push_back(kv.first);
+        s.noteTextGens.emplace_back(kv.first, kv.second);
     }
     s.ids.folderIds.reserve(g_folderDirty.size());
     s.folderGens.reserve(g_folderDirty.size());
@@ -981,9 +1079,11 @@ DirtySnapshot SnapshotDirty() {
     return s;
 }
 
-void CommitDirty(const DirtySnapshot& snapshot) {
+void CommitDirty(const DirtySnapshot& snapshot, bool persistedOk) {
+    if (!persistedOk) return;
     std::vector<std::pair<std::wstring, uint64_t>> doneTasks;
-    std::vector<std::pair<std::wstring, uint64_t>> doneNotes;
+    std::vector<std::pair<std::wstring, uint64_t>> doneNoteMeta;
+    std::vector<std::pair<std::wstring, uint64_t>> doneNoteText;
     std::vector<std::pair<std::wstring, uint64_t>> doneFolders;
     std::vector<std::pair<std::wstring, uint64_t>> doneCanvases;
     bool commitSettings = false;
@@ -996,11 +1096,18 @@ void CommitDirty(const DirtySnapshot& snapshot) {
                 doneTasks.push_back(kv);
             }
         }
-        for (const auto& kv : snapshot.noteGens) {
-            auto it = g_noteDirty.find(kv.first);
-            if (it != g_noteDirty.end() && it->second == kv.second) {
-                g_noteDirty.erase(it);
-                doneNotes.push_back(kv);
+        for (const auto& kv : snapshot.noteMetaGens) {
+            auto it = g_noteMetaDirty.find(kv.first);
+            if (it != g_noteMetaDirty.end() && it->second == kv.second) {
+                g_noteMetaDirty.erase(it);
+                doneNoteMeta.push_back(kv);
+            }
+        }
+        for (const auto& kv : snapshot.noteTextGens) {
+            auto it = g_noteTextDirty.find(kv.first);
+            if (it != g_noteTextDirty.end() && it->second == kv.second) {
+                g_noteTextDirty.erase(it);
+                doneNoteText.push_back(kv);
             }
         }
         for (const auto& kv : snapshot.folderGens) {
@@ -1030,8 +1137,11 @@ void CommitDirty(const DirtySnapshot& snapshot) {
         for (const auto& kv : doneTasks) {
             SqlStore::OutboxDeleteIfGeneration(L"task", kv.first, kv.second);
         }
-        for (const auto& kv : doneNotes) {
-            SqlStore::OutboxDeleteIfGeneration(L"note", kv.first, kv.second);
+        for (const auto& kv : doneNoteMeta) {
+            SqlStore::OutboxDeleteIfGeneration(L"note_meta", kv.first, kv.second);
+        }
+        for (const auto& kv : doneNoteText) {
+            SqlStore::OutboxDeleteIfGeneration(L"note_text", kv.first, kv.second);
         }
         for (const auto& kv : doneFolders) {
             SqlStore::OutboxDeleteIfGeneration(L"folder", kv.first, kv.second);
@@ -1059,19 +1169,30 @@ void RestoreFromStore() {
 
     std::lock_guard<std::mutex> lk(g_mutex);
     g_taskDirty.clear();
-    g_noteDirty.clear();
+    g_noteMetaDirty.clear();
+    g_noteTextDirty.clear();
     g_folderDirty.clear();
     g_canvasDirty.clear();
     g_settingsDirty = false;
     g_settingsGen = 0;
     g_dirtyGen = 0;
+    std::vector<SqlOutboxRow> legacyNoteRows;
     for (const auto& r : rows) {
         if (r.id.empty()) continue;
         if (r.entity == L"task") {
             g_taskDirty[r.id] = r.generation;
         }
         else if (r.entity == L"note") {
-            g_noteDirty[r.id] = r.generation;
+            // Существующая outbox-пометка note покрывает обе части заметки.
+            g_noteMetaDirty[r.id] = r.generation;
+            g_noteTextDirty[r.id] = r.generation;
+            legacyNoteRows.push_back(r);
+        }
+        else if (r.entity == L"note_meta") {
+            g_noteMetaDirty[r.id] = r.generation;
+        }
+        else if (r.entity == L"note_text") {
+            g_noteTextDirty[r.id] = r.generation;
         }
         else if (r.entity == L"folder") {
             g_folderDirty[r.id] = r.generation;
@@ -1088,9 +1209,15 @@ void RestoreFromStore() {
         }
         if (r.generation > g_dirtyGen) g_dirtyGen = r.generation;
     }
+    for (const auto& r : legacyNoteRows) {
+        SqlStore::OutboxDelete(L"note", r.id);
+        SqlStore::OutboxPut(L"note_meta", r.id, r.generation, L"upsert");
+        SqlStore::OutboxPut(L"note_text", r.id, r.generation, L"upsert");
+    }
     OutputDebugStringW((L"[ServerSync] outbox restored: tasks=" +
-        std::to_wstring((int)g_taskDirty.size()) + L", notes=" +
-        std::to_wstring((int)g_noteDirty.size()) + L", folders=" +
+        std::to_wstring((int)g_taskDirty.size()) + L", noteMeta=" +
+        std::to_wstring((int)g_noteMetaDirty.size()) + L", noteText=" +
+        std::to_wstring((int)g_noteTextDirty.size()) + L", folders=" +
         std::to_wstring((int)g_folderDirty.size()) + L", canvases=" +
         std::to_wstring((int)g_canvasDirty.size()) + L", settings=" +
         std::to_wstring(g_settingsDirty ? 1 : 0) + L"\n").c_str());
@@ -1100,14 +1227,8 @@ void RestoreFromStore() {
 
 bool ClientTimeToServer(const std::wstring& clientTs, std::wstring& outServerUtc) {
     outServerUtc.clear();
-    SYSTEMTIME local{};
-    if (!ParseClientTime(clientTs, local)) return false;
     SYSTEMTIME utc{};
-    if (!TzSpecificLocalTimeToSystemTime(nullptr, &local, &utc)) {
-        // Неоднозначное/несуществующее локальное время (переход DST) —
-        // отправляем как UTC, чтобы изменение не потерялось.
-        utc = local;
-    }
+    if (!ParseClientTime(clientTs, utc)) return false;
     outServerUtc = FormatServerTime(utc);
     return true;
 }
@@ -1116,11 +1237,7 @@ bool ServerTimeToClient(const std::wstring& serverUtc, std::wstring& outClientLo
     outClientLocal.clear();
     SYSTEMTIME utc{};
     if (!ParseServerTime(serverUtc, utc)) return false;
-    SYSTEMTIME local{};
-    if (!SystemTimeToTzSpecificLocalTime(nullptr, &utc, &local)) {
-        local = utc;
-    }
-    outClientLocal = FormatClientTime(local);
+    outClientLocal = FormatClientTime(utc);
     return true;
 }
 
@@ -1210,7 +1327,6 @@ bool PullFrom(const taskas_server::Config& cfg, const std::wstring& baseRev,
 
     BuildPullResult(acc, out);
     if (out.rev.empty()) out.rev = std::to_wstring(baseInt);
-    SetBaseRev(out.rev);
     return true;
 }
 
@@ -1218,6 +1334,7 @@ bool PullFrom(const taskas_server::Config& cfg, const std::wstring& baseRev,
 
 bool Push(const taskas_server::Config& cfg, const DirtySets& dirty,
     const std::wstring& quickSearch,
+    const std::wstring& quickSearchModified,
     const std::vector<Task>& tasks, const std::vector<Tombstone>& delTasks,
     const std::vector<Note>& notes, const std::vector<Tombstone>& delNotes,
     const std::vector<NoteFolder>& folders,
@@ -1261,6 +1378,7 @@ bool Push(const taskas_server::Config& cfg, const DirtySets& dirty,
         json setting;
         setting["id"] = "quick_search";
         setting["value"] = W2U8(quickSearch);
+        setting["updated_at"] = W2U8(ClientTimeOrNow(quickSearchModified));
         changes["settings"].push_back(std::move(setting));
     }
 
@@ -1281,6 +1399,10 @@ bool Push(const taskas_server::Config& cfg, const DirtySets& dirty,
         }
         auto live = taskById.find(id);
         if (live != taskById.end()) {
+            if (CodePointCount(live->second->text) > kMaxTaskTextCodePoints) {
+                skipId(skipped.taskIds, id, Tr(L"lng_size_limit_exceeded"));
+                continue;
+            }
             changes["tasks"].push_back(TaskToServerJson(*live->second));
             continue;
         }
@@ -1309,22 +1431,14 @@ bool Push(const taskas_server::Config& cfg, const DirtySets& dirty,
         }
         skipId(skipped.folderIds, id, Tr(L"lng_record_missing_local_snapshot"));
     }
-    for (const auto& id : dirty.noteIds) {
+    for (const auto& id : dirty.noteMetaIds) {
         if (!IsValidEntityId(id)) {
-            skipId(skipped.noteIds, id, Tr(L"lng_invalid_identifier"));
+            skipId(skipped.noteMetaIds, id, Tr(L"lng_invalid_identifier"));
             continue;
         }
         auto live = noteById.find(id);
         if (live != noteById.end()) {
-            // Сервер отклоняет текст заметки больше 1 МиБ — локально не
-            // отправляем, чтобы не терять её из dirty молча (сравнение по
-            // длине wstring консервативно: не пропускает то, что сервер принял бы).
-            if (live->second->text.size() > kServerMaxNoteTextBytes) {
-                skipId(skipped.noteIds, id, Tr(L"lng_note_size_limit_exceeded_1_mib"));
-                continue;
-            }
             changes["notes"].push_back(NoteToServerJson(*live->second));
-            changes["note_texts"].push_back(NoteTextToServerJson(*live->second));
             continue;
         }
         auto del = delNoteById.find(id);
@@ -1332,7 +1446,25 @@ bool Push(const taskas_server::Config& cfg, const DirtySets& dirty,
             changes["notes"].push_back(DeletedNoteToServerJson(*del->second));
             continue;
         }
-        skipId(skipped.noteIds, id, Tr(L"lng_record_missing_local_snapshot"));
+        skipId(skipped.noteMetaIds, id, Tr(L"lng_record_missing_local_snapshot"));
+    }
+    for (const auto& id : dirty.noteTextIds) {
+        if (!IsValidEntityId(id)) {
+            skipId(skipped.noteTextIds, id, Tr(L"lng_invalid_identifier"));
+            continue;
+        }
+        auto live = noteById.find(id);
+        if (live == noteById.end()) {
+            // Удалённая/отсутствующая заметка: отдельной строки текста нет,
+            // подтверждаем пометку без запроса.
+            continue;
+        }
+        if (!live->second->hasText) continue;
+        if (CodePointCount(live->second->text) > kMaxNoteTextCodePoints) {
+            skipId(skipped.noteTextIds, id, Tr(L"lng_note_size_limit_exceeded_1_mib"));
+            continue;
+        }
+        changes["note_texts"].push_back(NoteTextToServerJson(*live->second));
     }
     for (const auto& id : dirty.canvasIds) {
         if (!IsValidEntityId(id)) {
@@ -1458,6 +1590,7 @@ bool Push(const taskas_server::Config& cfg, const DirtySets& dirty,
             if (full.hasQuickSearch) {
                 acc.hasQuickSearch = true;
                 acc.quickSearch = std::move(full.quickSearch);
+                acc.quickSearchModified = std::move(full.quickSearchModified);
             }
             finalRev = full.rev;
             long long pulledRev = 0;
@@ -1500,6 +1633,7 @@ bool Push(const taskas_server::Config& cfg, const DirtySets& dirty,
         for (auto& t : materialized.deletedCanvases) out->deletedCanvases.push_back(std::move(t));
         out->hasQuickSearch = materialized.hasQuickSearch;
         out->quickSearch = materialized.quickSearch;
+        out->quickSearchModified = materialized.quickSearchModified;
         // true — push был отклонён reset_required, но клиент перезагрузил
         // полный снимок и повторил push успешно; полный снимок уже вошёл в
         // дельты выше.
@@ -1551,7 +1685,182 @@ bool Push(const taskas_server::Config& cfg, const DirtySets& dirty,
 
     if (finalRev.empty()) finalRev = std::to_wstring(baseInt);
     outRev = finalRev;
-    SetBaseRev(outRev);
     return true;
+}
+
+DirtySnapshot SelectPushBatch(const DirtySnapshot& all,
+    const std::wstring& quickSearch,
+    const std::vector<Task>& tasks, const std::vector<Tombstone>& delTasks,
+    const std::vector<Note>& notes, const std::vector<Tombstone>& delNotes,
+    const std::vector<NoteFolder>& folders, const std::vector<Tombstone>& delFolders,
+    const std::vector<Canvas>& canvases, const std::vector<Tombstone>& delCanvases,
+    bool& hasMore)
+{
+    hasMore = false;
+    DirtySnapshot batch;
+    auto putGen = [](std::vector<std::pair<std::wstring, uint64_t>>& dst,
+        const std::wstring& id, uint64_t gen) { dst.emplace_back(id, gen); };
+
+    std::map<std::wstring, const Task*> taskById;
+    for (const auto& t : tasks) taskById.emplace(t.id, &t);
+    std::map<std::wstring, const Tombstone*> delTaskById;
+    for (const auto& t : delTasks) delTaskById.emplace(t.id, &t);
+    std::map<std::wstring, const Note*> noteById;
+    for (const auto& n : notes) noteById.emplace(n.id, &n);
+    std::map<std::wstring, const Tombstone*> delNoteById;
+    for (const auto& t : delNotes) delNoteById.emplace(t.id, &t);
+    std::map<std::wstring, const NoteFolder*> folderById;
+    for (const auto& f : folders) folderById.emplace(f.id, &f);
+    std::map<std::wstring, const Tombstone*> delFolderById;
+    for (const auto& t : delFolders) delFolderById.emplace(t.id, &t);
+    std::map<std::wstring, const Canvas*> canvasById;
+    for (const auto& c : canvases) canvasById.emplace(c.id, &c);
+    std::map<std::wstring, const Tombstone*> delCanvasById;
+    for (const auto& t : delCanvases) delCanvasById.emplace(t.id, &t);
+
+    size_t bytes = 32;   // оболочка {"base_rev":N,"changes":{...}}
+    size_t cntTask = 0, cntFolder = 0, cntNoteMeta = 0, cntNoteText = 0, cntCanvas = 0;
+    auto fits = [&](size_t sz, size_t& cnt) {
+        if (cnt >= kMaxItemsPerSection) return false;
+        if (bytes + sz > kPushBatchBudgetBytes) return false;
+        return true;
+        };
+    auto addTask = [&](const std::wstring& id, uint64_t gen, size_t sz) {
+        batch.ids.taskIds.push_back(id); putGen(batch.taskGens, id, gen); bytes += sz; ++cntTask;
+        };
+
+    // quick_search — одна маленькая настройка, всегда в первом пакете.
+    if (all.ids.settings) {
+        json s; s["id"] = "quick_search"; s["value"] = W2U8(quickSearch);
+        const size_t sz = s.dump().size();
+        if (fits(sz, cntTask)) {
+            batch.ids.settings = true;
+            batch.settingsGen = all.settingsGen;
+            bytes += sz;
+        }
+        else hasMore = true;
+    }
+
+    for (const auto& kv : all.taskGens) {
+        const std::wstring& id = kv.first;
+        size_t sz = 0;
+        if (IsValidEntityId(id)) {
+            auto live = taskById.find(id);
+            if (live != taskById.end()) {
+                if (CodePointCount(live->second->text) <= kMaxTaskTextCodePoints)
+                    sz = TaskToServerJson(*live->second).dump().size() + 1;
+            }
+            else {
+                auto del = delTaskById.find(id);
+                if (del != delTaskById.end())
+                    sz = DeletedTaskToServerJson(*del->second).dump().size() + 1;
+            }
+        }
+        if (sz == 0) { addTask(id, kv.second, 0); continue; }   // будет skipped/подтверждён
+        if (fits(sz, cntTask)) addTask(id, kv.second, sz);
+        else hasMore = true;
+    }
+    for (const auto& kv : all.folderGens) {
+        const std::wstring& id = kv.first;
+        size_t sz = 0;
+        if (IsValidEntityId(id)) {
+            auto live = folderById.find(id);
+            if (live != folderById.end()) sz = NoteFolderToServerJson(*live->second).dump().size() + 1;
+            else {
+                auto del = delFolderById.find(id);
+                if (del != delFolderById.end())
+                    sz = DeletedNoteFolderToServerJson(*del->second).dump().size() + 1;
+            }
+        }
+        if (sz == 0 || fits(sz, cntFolder)) {
+            batch.ids.folderIds.push_back(id); putGen(batch.folderGens, id, kv.second);
+            bytes += sz; ++cntFolder;
+        }
+        else hasMore = true;
+    }
+
+    // Заметки: notes и note_texts одного id отправляем в одном пакете.
+    std::map<std::wstring, uint64_t> textDirty(all.noteTextGens.begin(), all.noteTextGens.end());
+    std::set<std::wstring> textDone;
+    auto noteMetaSize = [&](const std::wstring& id) -> size_t {
+        if (!IsValidEntityId(id)) return 0;
+        auto live = noteById.find(id);
+        if (live != noteById.end()) return NoteToServerJson(*live->second).dump().size() + 1;
+        auto del = delNoteById.find(id);
+        if (del != delNoteById.end()) return DeletedNoteToServerJson(*del->second).dump().size() + 1;
+        return 0;
+        };
+    auto noteTextSize = [&](const std::wstring& id) -> size_t {
+        if (!IsValidEntityId(id)) return 0;
+        auto live = noteById.find(id);
+        if (live == noteById.end() || !live->second->hasText) return 0;
+        if (CodePointCount(live->second->text) > kMaxNoteTextCodePoints) return 0;
+        return NoteTextToServerJson(*live->second).dump().size() + 1;
+        };
+    for (const auto& kv : all.noteMetaGens) {
+        const std::wstring& id = kv.first;
+        const size_t msz = noteMetaSize(id);
+        auto td = textDirty.find(id);
+        if (td != textDirty.end()) {
+            const size_t tsz = noteTextSize(id);
+            if (msz == 0 || tsz == 0) {
+                // нулевая часть ничего не весит и должна быть подтверждена/отклонена
+                batch.ids.noteMetaIds.push_back(id); putGen(batch.noteMetaGens, id, kv.second);
+                if (msz > 0) { bytes += msz; ++cntNoteMeta; }
+                batch.ids.noteTextIds.push_back(id); putGen(batch.noteTextGens, id, td->second);
+                if (tsz > 0) { bytes += tsz; ++cntNoteText; }
+                textDone.insert(id);
+                continue;
+            }
+            if (cntNoteMeta < kMaxItemsPerSection && cntNoteText < kMaxItemsPerSection &&
+                bytes + msz + tsz <= kPushBatchBudgetBytes) {
+                batch.ids.noteMetaIds.push_back(id); putGen(batch.noteMetaGens, id, kv.second);
+                batch.ids.noteTextIds.push_back(id); putGen(batch.noteTextGens, id, td->second);
+                bytes += msz + tsz; ++cntNoteMeta; ++cntNoteText;
+                textDone.insert(id);
+            }
+            else hasMore = true;
+            continue;
+        }
+        if (msz == 0) {
+            batch.ids.noteMetaIds.push_back(id); putGen(batch.noteMetaGens, id, kv.second);
+        }
+        else if (fits(msz, cntNoteMeta)) {
+            batch.ids.noteMetaIds.push_back(id); putGen(batch.noteMetaGens, id, kv.second);
+            bytes += msz; ++cntNoteMeta;
+        }
+        else hasMore = true;
+    }
+    for (const auto& kv : all.noteTextGens) {
+        if (textDone.count(kv.first)) continue;
+        const size_t tsz = noteTextSize(kv.first);
+        if (tsz == 0 || fits(tsz, cntNoteText)) {
+            batch.ids.noteTextIds.push_back(kv.first); putGen(batch.noteTextGens, kv.first, kv.second);
+            bytes += tsz; ++cntNoteText;
+        }
+        else hasMore = true;
+    }
+    for (const auto& kv : all.canvasGens) {
+        const std::wstring& id = kv.first;
+        size_t sz = 0;
+        if (IsValidEntityId(id)) {
+            auto live = canvasById.find(id);
+            if (live != canvasById.end()) {
+                if (W2U8(live->second->data).size() <= kServerMaxCanvasBytes)
+                    sz = CanvasToServerJson(*live->second).dump().size() + 1;
+            }
+            else {
+                auto del = delCanvasById.find(id);
+                if (del != delCanvasById.end())
+                    sz = DeletedCanvasToServerJson(*del->second).dump().size() + 1;
+            }
+        }
+        if (sz == 0 || fits(sz, cntCanvas)) {
+            batch.ids.canvasIds.push_back(id); putGen(batch.canvasGens, id, kv.second);
+            bytes += sz; ++cntCanvas;
+        }
+        else hasMore = true;
+    }
+    return batch;
 }
 } // namespace ServerSync

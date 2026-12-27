@@ -74,6 +74,11 @@ function json_error(string $code, string $message, int $http = 400): never
 /**
  * Прочитать JSON-тело запроса в ассоциативный массив.
  *
+ * Размер проверяется ДО загрузки тела в память: сначала Content-Length, затем
+ * потоковое чтение php://input с остановкой на лимите. Иначе клиент, занизивший
+ * Content-Length или использующий chunked transfer-encoding, заставил бы PHP
+ * буферизовать произвольный объёт (DoS по памяти).
+ *
  * @throws ApiError
  */
 function read_json_body(int $maxBytes = 33_554_432): array
@@ -83,12 +88,9 @@ function read_json_body(int $maxBytes = 33_554_432): array
         throw new ApiError('payload_too_large', 'Request body is too large', 413);
     }
 
-    $raw = file_get_contents('php://input');
-    if ($raw === false || $raw === '') {
+    $raw = read_raw_body($maxBytes);
+    if ($raw === '') {
         throw new ApiError('bad_request', 'Empty request body');
-    }
-    if (strlen($raw) > $maxBytes) {
-        throw new ApiError('payload_too_large', 'Request body is too large', 413);
     }
 
     try {
@@ -100,6 +102,38 @@ function read_json_body(int $maxBytes = 33_554_432): array
         throw new ApiError('bad_request', 'JSON object expected');
     }
     return $data;
+}
+
+/**
+ * Потоковое чтение тела запроса с жёстким лимитом.
+ *
+ * Читает по 64 КиБ и прерывается на первом превышении $maxBytes, поэтому в
+ * памяти не оказывается больше лимита + один блок.
+ */
+function read_raw_body(int $maxBytes): string
+{
+    $stream = fopen('php://input', 'rb');
+    if ($stream === false) {
+        throw new ApiError('bad_request', 'Cannot read request body');
+    }
+
+    try {
+        $buffer = '';
+        $limit = max(0, $maxBytes);
+        while (!feof($stream)) {
+            $chunk = fread($stream, 65_536);
+            if ($chunk === false || $chunk === '') {
+                break;
+            }
+            if (strlen($buffer) + strlen($chunk) > $limit) {
+                throw new ApiError('payload_too_large', 'Request body is too large', 413);
+            }
+            $buffer .= $chunk;
+        }
+        return $buffer;
+    } finally {
+        fclose($stream);
+    }
 }
 
 /**

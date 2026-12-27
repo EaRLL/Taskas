@@ -6,7 +6,14 @@ DirectoryIndex index.php
 
 # --- Запрет прямого доступа к конфигу, схеме и прочим служебным файлам ---
 <IfModule mod_authz_core.c>
-    <FilesMatch "^(config\.php|config\.example\.php|schema\.sql|README\.md|.*\.sql|.*\.part|.*\.log)$">
+    <FilesMatch "^(config\.php|config\.example\.php|schema\.sql|README\.md|.*\.sql|.*\.part|.*\.log|.*\.conf|.*\.ini)$">
+        Require all denied
+    </FilesMatch>
+    # Служебные файлы и deploy-шаблоны конфигов веб-сервера.
+    <FilesMatch "^(nginx|apache)\.conf$">
+        Require all denied
+    </FilesMatch>
+    <FilesMatch "^\.(git|env|htpasswd|htaccess|user\.ini)">
         Require all denied
     </FilesMatch>
     # Служебные/отладочные файлы (…_tmp.php, debug*.php, phpinfo*.php и т.п.)
@@ -18,14 +25,18 @@ DirectoryIndex index.php
     </FilesMatch>
 </IfModule>
 
-# Каталоги lib/, files/ и tools/ целиком закрыты снаружи (mod_alias, работает и на старых 2.4).
+# Каталоги lib/, files/, tools/ и deploy/ целиком закрыты снаружи (mod_alias, работает и на старых 2.4).
 # Правила рассчитаны на развёртывание в корне домена; в подкаталоге — поправьте пути.
-RedirectMatch 403 ^/(lib|files)/
+RedirectMatch 403 ^/(lib|files|deploy)/
 # tools/ — CLI-утилиты обслуживания (cron), из веба недоступны.
 RedirectMatch 403 ^/tools/
 
 <IfModule !mod_authz_core.c>
-    <FilesMatch "^(config\.php|config\.example\.php|schema\.sql|README\.md|.*\.sql|.*\.part|.*\.log)$">
+    <FilesMatch "^(config\.php|config\.example\.php|schema\.sql|README\.md|.*\.sql|.*\.part|.*\.log|.*\.conf|.*\.ini)$">
+        Order allow,deny
+        Deny from all
+    </FilesMatch>
+    <FilesMatch "^\.(git|env|htpasswd|htaccess|user\.ini)">
         Order allow,deny
         Deny from all
     </FilesMatch>
@@ -37,6 +48,13 @@ RedirectMatch 403 ^/tools/
         Order allow,deny
         Deny from all
     </FilesMatch>
+</IfModule>
+
+# --- Скачивание из панели: публичный адрес только /panel/download/NNNN ---
+# Прямой запрос /panel/download.php?code=… отклоняется самим скриптом.
+<IfModule mod_rewrite.c>
+    RewriteEngine On
+    RewriteRule ^panel/download/([0-9]{4})$ panel/download.php?code=$1 [L,QSA]
 </IfModule>
 
 # --- Передача Authorization: Basic в PHP (часть серверов режет заголовок) ---

@@ -33,6 +33,46 @@ internal object NoteEditStoragePolicy {
     /** Вызвать upsert можно только после успешного чтения. */
     fun persist(load: LoadResult<NotesFile>, write: () -> Boolean): Boolean =
         if (canPersist(load)) write() else false
+
+    /** Времена и presence заметки после сохранения в редакторе (RA-11). */
+    data class SavedTimestamps(
+        val modified: String,
+        val textModified: String,
+        val hasText: Boolean
+    )
+
+    /**
+     * Раздельные `modified` (метаданные: title/folder) и `textModified` (текст).
+     * Меняется только изменившаяся часть; неизменённая сохраняет прежнюю метку,
+     * поэтому правка только заголовка не обновляет текст и не переотправляет его.
+     * `hasText` — сохранённый/новый текст; у заметки без текста (metadata-only из
+     * sync) правка заголовка не создаёт текст.
+     */
+    fun savedTimestamps(
+        isNew: Boolean,
+        title: String,
+        lastSavedTitle: String,
+        text: String,
+        lastSavedText: String,
+        existingModified: String,
+        existingTextModified: String,
+        existingHasText: Boolean,
+        now: String
+    ): SavedTimestamps {
+        val titleChanged = isNew || title != lastSavedTitle
+        val textChanged = isNew || text != lastSavedText
+        val hasTextNow = existingHasText || textChanged
+        val textModified = when {
+            !hasTextNow -> ""
+            textChanged -> now
+            else -> existingTextModified.ifEmpty { existingModified.ifEmpty { now } }
+        }
+        return SavedTimestamps(
+            modified = if (titleChanged) now else existingModified,
+            textModified = textModified,
+            hasText = hasTextNow
+        )
+    }
 }
 
 /**
@@ -62,6 +102,9 @@ class NoteEditActivity : AppCompatActivity() {
     private var existingFolderId: String = ""
     /** Ревизия строки сервера (справочно для локальной БД). */
     private var existingRev: Long = 0L
+    private var existingModified: String = ""
+    private var existingTextModified: String = ""
+    private var existingHasText: Boolean = true
 
     private val watcher = object : TextWatcher {
         override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
@@ -125,6 +168,9 @@ class NoteEditActivity : AppCompatActivity() {
                     lastSavedText = existing.text
                     existingFolderId = existing.folderId
                     existingRev = existing.rev
+                    existingModified = existing.modified
+                    existingTextModified = existing.textModified
+                    existingHasText = existing.hasText
                 } else {
                     lastSavedTitle = ""
                     lastSavedText = ""
@@ -195,11 +241,25 @@ class NoteEditActivity : AppCompatActivity() {
             blockStorage()
             return false
         }
+        val now = DateUtils.nowModified()
+        val stamps = NoteEditStoragePolicy.savedTimestamps(
+            isNew = noteId == null,
+            title = title,
+            lastSavedTitle = lastSavedTitle,
+            text = text,
+            lastSavedText = lastSavedText,
+            existingModified = existingModified,
+            existingTextModified = existingTextModified,
+            existingHasText = existingHasText,
+            now = now
+        )
         val note = Note(
             id = id,
             title = title,
-            modified = DateUtils.nowModified(),
+            modified = stamps.modified,
             text = text,
+            textModified = stamps.textModified,
+            hasText = stamps.hasText,
             folderId = existingFolderId,
             rev = existingRev
         )
@@ -211,6 +271,9 @@ class NoteEditActivity : AppCompatActivity() {
             return false
         }
         noteId = id
+        existingModified = note.modified
+        existingTextModified = note.textModified
+        existingHasText = note.hasText
         lastSavedTitle = title
         lastSavedText = text
         lastSavedHash = currentHash

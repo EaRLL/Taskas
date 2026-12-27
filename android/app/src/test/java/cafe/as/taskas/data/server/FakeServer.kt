@@ -259,7 +259,10 @@ class FakeServer(
                 changes.getAsJsonArray("note_folders"), folders, conflicts, applied,
                 "note_folders", ::storedFolderFromJson
             )
-            pushSection(changes.getAsJsonArray("notes"), notes, conflicts, applied, "notes", ::storedNoteFromJson)
+            pushSection(
+                changes.getAsJsonArray("notes"), notes, conflicts, applied, "notes",
+                ::storedNoteFromJson, ::noteFolderInvalidReason
+            )
             pushNoteTexts(changes.getAsJsonArray("note_texts"), conflicts, applied)
             // files через sync не поддерживаем (Android их не пушит)
         }
@@ -300,7 +303,8 @@ class FakeServer(
         conflicts: JsonArray,
         applied: MutableMap<String, Int>,
         entity: String,
-        parse: (JsonObject) -> StoredEntity
+        parse: (JsonObject) -> StoredEntity,
+        validate: (JsonObject) -> String? = { null }
     ) {
         if (items == null) return
         for (element in items) {
@@ -309,6 +313,11 @@ class FakeServer(
             val updatedAt = item.get("updated_at")?.asString ?: ""
             if (id.isEmpty() || id.length > 64 || updatedAt.isEmpty()) {
                 conflicts.add(conflict(entity, id, "invalid_id"))
+                continue
+            }
+            val invalid = validate(item)
+            if (invalid != null) {
+                conflicts.add(conflict(entity, id, invalid))
                 continue
             }
             val existing = target[id]
@@ -400,6 +409,21 @@ class FakeServer(
             json = item.deepCopy(),
             rev = 0
         )
+    }
+
+    /**
+     * Как настоящий сервер (`sync_check_notes`): непустой `folder_id` обязан
+     * указывать на живую папку; пустая строка — корень (всегда допустим),
+     * отсутствие поля — «не менять папку» (тоже допустимо).
+     */
+    private fun noteFolderInvalidReason(item: JsonObject): String? {
+        val raw = item.get("folder_id") ?: return null
+        if (raw.isJsonNull) return null
+        val folderId = raw.asString
+        if (folderId.isEmpty()) return null
+        if (!Regex("[A-Za-z0-9_-]{1,64}").matches(folderId)) return "invalid_folder_id"
+        val folder = folders[folderId] ?: return "invalid_folder_id"
+        return if (folder.deleted) "invalid_folder_id" else null
     }
 
     private fun storedNoteFromJson(item: JsonObject): StoredEntity {

@@ -255,20 +255,18 @@ class ServerSyncProtocol(
                     modified = meta?.note?.modified.orEmpty(),
                     text = text?.content.orEmpty(),
                     folderId = meta?.note?.folderId.orEmpty(),
-                    rev = meta?.note?.rev ?: 0L
+                    rev = meta?.note?.rev ?: 0L,
+                    textModified = text?.modified.orEmpty(),
+                    hasText = text != null
                 )
-                var textModified = ""
-                var hasText = false
-                if (text != null) {
-                    hasText = true
-                    textModified = text.modified
-                    if (textModified > note.modified) note.modified = textModified
-                }
+                val textModified = text?.modified.orEmpty()
+                val hasText = text != null
                 deltas += ServerNoteDelta(
                     note = note,
                     hasText = hasText,
                     textModified = textModified,
-                    hasFolderId = meta?.hasFolderId ?: false
+                    hasFolderId = meta?.hasFolderId ?: false,
+                    hasMetadata = meta != null
                 )
             }
 

@@ -9,22 +9,21 @@ import java.time.ZonedDateTime
 import java.util.Locale
 
 /**
- * Конверсия времени между форматами клиента и сервера Taskas.
+ * Форматирование времени между форматами клиента и сервера Taskas.
  *
- * - клиент (локальное время): `"YYYY_MM_DD_HH_MM_SS[_mmm]"` — так хранятся
- *   `Task.modified`, `Note.modified` и надгробия;
- * - сервер (UTC по договорённости): `"YYYY-MM-DD HH:MM:SS.mmm"`.
+ * Оба формата хранят **UTC-момент**:
+ * - клиентский: `"YYYY_MM_DD_HH_MM_SS[_mmm]"` — так хранятся `Task.modified`,
+ *   `Note.modified`, `Note.textModified` и время надгробий;
+ * - серверный: `"YYYY-MM-DD HH:MM:SS.mmm"` (UTC).
  *
- * Сравнивать время можно только внутри одного формата (лексикографически),
- * поэтому в приложении все `modified` держатся в клиентском формате, а
- * конверсия делается на границе с сервером.
+ * Конверсия на границе — только форматирование UTC, без пересчёта по часовому
+ * поясу устройства: [clientToServer] и [serverToClient] не сдвигают момент.
+ * Параметр `zone` принимается для тестов инварианта «пояс не влияет» и в этих
+ * функциях не используется. Единственное место, где пояс действительно
+ * применяется, — одноразовая нормализация уже сохранённых локальных меток
+ * [legacyLocalToUtc].
  *
- * `zone` параметризован для тестов (UTC+10, DST Европы и т.п.); по умолчанию —
- * системная зона устройства.
- *
- * Поведение на переходах DST: несуществующее локальное время сдвигается вперёд
- * на величину перехода, неоднозначное — берётся первое вхождение (как
- * `ZonedDateTime.of` в java.time). Изменение при этом не теряется.
+ * Сравнивать время можно лексикографически внутри одного формата.
  */
 object ServerTime {
 
@@ -38,8 +37,12 @@ object ServerTime {
 
     private val DUE_RE = Regex("""^(\d{4})-(\d{2})-(\d{2})$""")
 
-    /** Клиентское локальное время → UTC `"YYYY-MM-DD HH:MM:SS.mmm"`; null — не разобралось. */
-    fun clientToServer(clientTs: String, zone: ZoneId = ZoneId.systemDefault()): String? {
+    /**
+     * Клиентская UTC-метка `"YYYY_MM_DD_HH_MM_SS[_mmm]"` → серверная UTC
+     * `"YYYY-MM-DD HH:MM:SS.mmm"` (только форматирование; `zone` не участвует);
+     * null — не разобралось.
+     */
+    fun clientToServer(clientTs: String, zone: java.time.ZoneId = java.time.ZoneOffset.UTC): String? {
         val m = CLIENT_RE.matchEntire(clientTs.trim()) ?: return null
         val year = m.groupValues[1].toInt()
         val month = m.groupValues[2].toInt()
@@ -49,12 +52,30 @@ object ServerTime {
         val second = m.groupValues[6].toInt()
         val millis = parseMillis(m.groupValues[7])
         val local = buildLocal(year, month, day, hour, minute, second, millis) ?: return null
-        val utc = ZonedDateTime.of(local, zone).withZoneSameInstant(ZoneOffset.UTC).toLocalDateTime()
-        return formatServer(utc)
+        return formatServer(local)
     }
 
-    /** UTC `"YYYY-MM-DD HH:MM:SS[.mmm]"` (допускаются `T`, `Z`, смещение) → клиентское локальное. */
-    fun serverToClient(serverUtc: String, zone: ZoneId = ZoneId.systemDefault()): String? {
+    /**
+     * Одноразовая миграция: старая локальная метка (в поясе [zone]) → UTC
+     * `"YYYY-MM-DD HH:MM:SS.mmm"`. В обычной конверсии не используется.
+     */
+    fun legacyLocalToUtc(clientTs: String, zone: ZoneId): String? {
+        val m = CLIENT_RE.matchEntire(clientTs.trim()) ?: return null
+        val local = buildLocal(
+            m.groupValues[1].toInt(), m.groupValues[2].toInt(), m.groupValues[3].toInt(),
+            m.groupValues[4].toInt(), m.groupValues[5].toInt(), m.groupValues[6].toInt(),
+            parseMillis(m.groupValues[7])
+        ) ?: return null
+        return formatServer(ZonedDateTime.of(local, zone).withZoneSameInstant(ZoneOffset.UTC).toLocalDateTime())
+    }
+
+    /**
+     * Серверная UTC-метка `"YYYY-MM-DD HH:MM:SS[.mmm]"` (допускаются `T`, `Z`,
+     * смещение — приводится к UTC) → клиентская UTC-метка
+     * `"YYYY_MM_DD_HH_MM_SS_mmm"` (только форматирование; `zone` не участвует);
+     * null — не разобралось.
+     */
+    fun serverToClient(serverUtc: String, zone: java.time.ZoneId = java.time.ZoneOffset.UTC): String? {
         val m = SERVER_RE.matchEntire(serverUtc.trim()) ?: return null
         val year = m.groupValues[1].toInt()
         val month = m.groupValues[2].toInt()
@@ -73,7 +94,7 @@ object ServerTime {
                 local.toInstant(offset)
             }
         }
-        return formatClient(instant.atZone(zone).toLocalDateTime())
+        return formatClient(instant.atZone(ZoneOffset.UTC).toLocalDateTime())
     }
 
     /** Дата срока `(year, month, day)` → `"YYYY-MM-DD"`; null — некорректная дата. */
@@ -102,15 +123,17 @@ object ServerTime {
         }
     }
 
-    /** Текущее время как серверное UTC (для только что созданных сущностей без `modified`). */
-    fun nowServerUtc(zone: ZoneId = ZoneId.systemDefault(), clock: Clock = Clock.system(zone)): String {
-        val utc = ZonedDateTime.now(clock).withZoneSameInstant(ZoneOffset.UTC).toLocalDateTime()
-        return formatServer(utc)
+    /**
+     * Текущее время UTC в серверном формате (для только что созданных сущностей
+     * без `modified`). `clock`/`zone` параметризованы для тестов; момент всегда UTC.
+     */
+    fun nowServerUtc(zone: java.time.ZoneId = ZoneOffset.UTC, clock: Clock = Clock.systemUTC()): String {
+        return formatServer(java.time.LocalDateTime.now(clock).atOffset(ZoneOffset.UTC).toLocalDateTime())
     }
 
-    /** Текущее клиентское время в формате с миллисекундами. */
-    fun nowClient(zone: ZoneId = ZoneId.systemDefault(), clock: Clock = Clock.system(zone)): String =
-        formatClient(ZonedDateTime.now(clock).withZoneSameInstant(zone).toLocalDateTime())
+    /** Текущее время UTC в клиентском формате с миллисекундами. */
+    fun nowClient(zone: java.time.ZoneId = ZoneOffset.UTC, clock: Clock = Clock.systemUTC()): String =
+        formatClient(java.time.LocalDateTime.now(clock).atOffset(ZoneOffset.UTC).toLocalDateTime())
 
     // ------------------------------------------------------------------
     // Внутреннее

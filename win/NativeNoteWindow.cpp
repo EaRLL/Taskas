@@ -10,6 +10,7 @@
 #include "SyncMode.h"      // для SyncMode::Server
 #include "ServerSync.h"    // для серверного режима Taskas
 #include "NotesStore.h"
+#include "NoteTextEdit.h"
 #include "SqlStore.h"
 #include "UtfConv.h"
 #include "WebView2.h"
@@ -39,6 +40,20 @@ using namespace Microsoft::WRL;
 using json = nlohmann::json;
 
 namespace {
+
+    size_t CodePointCountW(const std::wstring& w) {
+        size_t n = 0;
+        for (size_t i = 0; i < w.size(); ++i) {
+            const wchar_t c = w[i];
+            if (c >= 0xD800 && c <= 0xDBFF && i + 1 < w.size() &&
+                w[i + 1] >= 0xDC00 && w[i + 1] <= 0xDFFF) {
+                ++i;
+            }
+            ++n;
+        }
+        return n;
+    }
+    constexpr size_t kMaxNoteTextCodePoints = 1048576;
 
     const wchar_t* kNoteClass = L"NativeNoteWindowClass";
     const int RESIZE_BORDER = 6; // Отступ WebView2 от краёв для ресайза
@@ -329,6 +344,8 @@ namespace {
         json j;
         try { j = json::parse(u8); }
         catch (...) { return S_OK; }
+        if (!j.is_object()) return S_OK;
+        try {
         std::string type = j.value("type", std::string{});
 
         // Кастомная шапка окна заметки (без системного titlebar).
@@ -358,6 +375,20 @@ namespace {
         }
         if (type == "NOTE_WINDOW_GET_STATE") {
             PostWindowState(st);
+            return S_OK;
+        }
+        if (type == "NOTE_FLUSH_RESULT") {
+            // Явный результат флаша при закрытии: ok — закрываем окно,
+            // иначе окно остаётся открытым (конфликт/ошибка сохранения).
+            bool ok = false;
+            if (j.contains("payload") && j["payload"].is_object() &&
+                j["payload"].contains("ok") && j["payload"]["ok"].is_boolean())
+                ok = j["payload"]["ok"].get<bool>();
+            if (st) {
+                st->closePending = false;
+                if (st->hwnd) KillTimer(st->hwnd, kNoteFlushTimerId);
+                if (ok && st->hwnd) PostMessage(st->hwnd, WM_APP_NOTE_DISCARD_CLOSE, 0, 0);
+            }
             return S_OK;
         }
 
@@ -442,12 +473,14 @@ namespace {
             // не должно двигать modified/updated_at/rev, писать в SQLite
             // и запускать синхронизацию. UI такие SAVE не отправляет, но
             // FLUSH_NOTE/старые версии/гонки могли — режем в нативном слое.
+            NoteTextEdit::Backup backup;
             {
                 const Note* cur = nullptr;
                 for (const auto& n : g_notes) {
                     if (n.id == st->id) { cur = &n; break; }
                 }
-                if (cur && cur->text == text) {
+                if (cur) { backup.existed = true; backup.note = *cur; }
+                if (cur && !NoteTextEdit::TextChanged(*cur, text)) {
                     json reply;
                     reply["type"] = "NOTE_SAVE_RESULT";
                     reply["payload"]["ok"] = true;
@@ -457,49 +490,59 @@ namespace {
                     reply["payload"]["cloudPending"] = false;
                     PostJson(st, reply);
                     OutputDebugStringW(L"[NativeNote] SAVE: unchanged - skipped\n");
-                    // Окно ждало флаша при закрытии — сохранять нечего, закрываем.
-                    if (st->closePending && st->hwnd) {
-                        PostMessage(st->hwnd, WM_APP_NOTE_DISCARD_CLOSE, 0, 0);
-                    }
                     return S_OK;
                 }
             }
 
-            // Текст — в памяти (SQLite), отдельных .md нет.
-            bool textOk = NotesStore_SetLocalText(st->id, text);
-            std::wstring nowTs = NotesStore_MakeId();
-            bool found = false;
+            // Текст — в памяти (SQLite); меняется только текст, его timestamp
+            // и dirty-пометка note_texts. Метаданные не двигаются.
+            const std::wstring nowTs = NotesStore_MakeId();
+            bool textOk = false;
+            std::wstring textTs;
+            std::wstring metaTs;
             for (auto& n : g_notes) {
                 if (n.id == st->id) {
-                    n.modified = nowTs;
-                    found = true;
+                    const int changed = NoteTextEdit::Apply(n, L"", text, nowTs);
+                    if (changed & 1) textTs = nowTs;
+                    textOk = true;
                     break;
                 }
             }
-            if (!found) {
-                Note n;
-                n.id = st->id;
-                n.title = st->title;
-                n.modified = nowTs;
-                n.text = text;
-                g_notes.push_back(n);
+            if (!textOk) {
+                g_notes.push_back(NoteTextEdit::MakeNew(st->id, st->title, text, nowTs));
+                textTs = nowTs;
+                metaTs = nowTs;
                 textOk = true;
             }
             // Тексты + надгробия удалений — в SQLite одной транзакцией.
-            bool metaOk = NotesStore_SaveLocalRaw(g_notes, g_noteFolders,
+            const bool metaOk = NotesStore_SaveLocalRaw(g_notes, g_noteFolders,
                 g_deletedNotes, g_deletedNoteFolders, nowTs);
-            // Предупреждаем про серверный лимит текста (1 МиБ).
-            if (metaOk && W2U8(text).size() > kServerMaxNoteTextBytes) {
+            if (!metaOk) {
+                // Откат: без него повтор с тем же текстом попал бы в ветку
+                // «unchanged» и ответил бы ok=true, хотя правка не записана
+                // и не помечена dirty (тихая потеря после перезапуска).
+                if (backup.existed) {
+                    for (auto& n : g_notes) {
+                        if (n.id == st->id) { NoteTextEdit::Restore(n, backup); break; }
+                    }
+                }
+                else {
+                    g_notes.erase(std::remove_if(g_notes.begin(), g_notes.end(),
+                        [&](const Note& n) { return n.id == st->id; }), g_notes.end());
+                }
+                OutputDebugStringW(L"[NativeNote] SAVE: persist failed - rolled back\n");
+            }
+            // Предупреждаем про серверный лимит текста (Unicode code points).
+            if (metaOk && CodePointCountW(text) > kMaxNoteTextCodePoints) {
                 App_SetStatus(Tr(L"lng_note_larger_1_mib_server_accept_text_saved"), false);
-                OutputDebugStringW(L"[NativeNote] text exceeds server limit (1 MiB)\n");
+                OutputDebugStringW(L"[NativeNote] text exceeds server limit\n");
             }
 
             // Ответ в это окно
             const bool serverMode = (g_syncMode.load() == SyncMode::Server);
             if (textOk && metaOk) {
-                // Заметка изменилась — постоянная пометка в outbox (SQLite),
-                // чтобы при включённом сервере уехало только изменённое.
-                ServerSync::MarkNoteDirty(st->id);
+                if (!textTs.empty()) ServerSync::MarkNoteTextDirty(st->id);
+                if (!metaTs.empty()) ServerSync::MarkNoteMetaDirty(st->id);
             }
             bool cloudPending = textOk && metaOk && serverMode &&
                 ServerSync::IsConfigured();
@@ -513,7 +556,12 @@ namespace {
                 // Здесь текст реально изменился (unchanged=false) +
                 // актуальное поколение заметки.
                 reply["payload"]["unchanged"] = false;
-                reply["payload"]["modified"] = W2U8(nowTs);
+                std::wstring replyModified;
+                for (const auto& n : g_notes) if (n.id == st->id) { replyModified = n.modified; break; }
+                const bool ok = textOk && metaOk;
+                reply["payload"]["modified"] = W2U8(ok
+                    ? (replyModified.empty() ? nowTs : replyModified)
+                    : (backup.existed ? backup.note.modified : L""));
                 if (!textOk) reply["payload"]["error"] = W2U8(Tr(L"lng_failed_update_note_text"));
                 else if (!metaOk) {
                     reply["payload"]["error"] = W2U8(Tr(L"lng_failed_save_note"));
@@ -529,12 +577,6 @@ namespace {
                 if (g_hMainWnd && IsWindow(g_hMainWnd)) {
                     PostMessage(g_hMainWnd, WM_APP_NOTES_SYNC_AFTER_SAVE, 0, 0);
                 }
-            }
-            // Текст только что сохранён, а окно ждало флаша при закрытии —
-            // закрываем его (через сообщение: нельзя разрушать окно внутри
-            // колбэка WebView2).
-            if (st->closePending && st->hwnd) {
-                PostMessage(st->hwnd, WM_APP_NOTE_DISCARD_CLOSE, 0, 0);
             }
             return S_OK;
         }
@@ -593,6 +635,15 @@ namespace {
             return S_OK;
         }
         return S_OK;
+        }
+        catch (const std::exception& e) {
+            OutputDebugStringA(("[NativeNote] handler exception: " + std::string(e.what()) + "\n").c_str());
+            return S_OK;
+        }
+        catch (...) {
+            OutputDebugStringW(L"[NativeNote] handler unknown exception\n");
+            return S_OK;
+        }
     }
 
     // ---------- WebView2 ----------
@@ -604,17 +655,27 @@ namespace {
         st->controller->put_Bounds(bounds);
     }
 
-    // Внешние ссылки из текста заметки открываем в системном браузере:
-    // иначе WebView уйдёт с локальной страницы и заменит весь интерфейс.
-    bool IsExternalUri(const std::wstring& uri) {
+    // Внутренняя страница приложения — только собственная точка входа;
+    // всё остальное (включая относительные ссылки и file:/about:/data:/blob:)
+    // не должно уводить WebView с приложения.
+    bool IsInternalAppUri(const std::wstring& uri) {
         if (uri.empty()) return false;
-        // Виртуальный хост приложения — локальная страница, не внешняя ссылка.
-        if (uri.rfind(L"https://taskas.local/", 0) == 0) return false;
-        if (uri.rfind(L"about:", 0) == 0) return false;
-        if (uri.rfind(L"data:", 0) == 0) return false;
-        if (uri.rfind(L"blob:", 0) == 0) return false;
-        if (uri.rfind(L"file:", 0) == 0) return false;
-        return true;
+        if (uri == L"about:blank") return true;
+        static const std::wstring kBase = L"https://taskas.local/index.html";
+        if (uri.rfind(kBase, 0) != 0) return false;
+        if (uri.size() == kBase.size()) return true;
+        return uri[kBase.size()] == L'#' || uri[kBase.size()] == L'?';
+    }
+
+    bool IsTaskasLocalHostUri(const std::wstring& uri) {
+        static const wchar_t* kPrefixes[] = {
+            L"https://taskas.local/", L"http://taskas.local/"
+        };
+        for (const wchar_t* p : kPrefixes) {
+            const size_t n = wcslen(p);
+            if (uri.size() >= n && _wcsnicmp(uri.c_str(), p, n) == 0) return true;
+        }
+        return false;
     }
 
     HRESULT OnNavigationStarting(NoteState* st, ICoreWebView2*,
@@ -624,11 +685,16 @@ namespace {
         wil::unique_cotaskmem_string uri;
         if (FAILED(args->get_Uri(&uri)) || !uri) return S_OK;
         std::wstring u(uri.get());
-        if (!IsExternalUri(u)) return S_OK;
+        if (IsInternalAppUri(u)) return S_OK;
         // Запоминаем, что отменили переход сами: его завершение придёт как
         // «неудачная навигация» и не должно заменять страницу заметки.
         st->cancelledNavigations.fetch_add(1);
         args->put_Cancel(TRUE);
+        // Несуществующие пути виртуального хоста приложения — не внешняя ссылка.
+        if (IsTaskasLocalHostUri(u)) {
+            OutputDebugStringW((L"[NativeNote] internal navigation cancelled: " + u + L"\n").c_str());
+            return S_OK;
+        }
         // Только безопасные схемы (см. UiHost).
         static const wchar_t* kAllowedSchemes[] = {
             L"http:", L"https:", L"mailto:", L"tel:"
@@ -944,7 +1010,9 @@ namespace {
                 json flush;
                 flush["type"] = "FLUSH_NOTE";
                 PostJson(st, flush);
-                SetTimer(hwnd, kNoteFlushTimerId, 400, nullptr);
+                // Страховка от зависшего WebView; штатно окно закрывается
+                // после явного NOTE_FLUSH_RESULT.
+                SetTimer(hwnd, kNoteFlushTimerId, 5000, nullptr);
                 return 0;
             }
             KillTimer(hwnd, kNoteFlushTimerId);

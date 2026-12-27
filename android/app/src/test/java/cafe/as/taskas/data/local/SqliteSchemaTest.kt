@@ -78,6 +78,33 @@ class SqliteSchemaTest {
     }
 
     @Test
+    fun `v1 to v2 upgrade plan is ordered and retry safe`() {
+        val add = SqliteSchema.UpgradeStep.ADD_NOTE_TEXTS_PRESENT
+        val norm = SqliteSchema.UpgradeStep.NORMALIZE_LEGACY_TIMESTAMPS
+        val set = SqliteSchema.UpgradeStep.SET_VERSION
+        val create = SqliteSchema.UpgradeStep.CREATE_SCHEMA
+
+        // Первый запуск v1→v2: добавить колонку, нормализовать метки, выставить версию.
+        assertEquals(listOf(add, norm, set), SqliteSchema.upgradeSteps(1, hasNoteTextsPresent = false))
+        // Повторный запуск после прерванного обновления (колонка уже есть): без повторного ALTER.
+        assertEquals(listOf(norm, set), SqliteSchema.upgradeSteps(1, hasNoteTextsPresent = true))
+        // Новая БД: только создать схему (present уже в CREATE TABLE) и выставить версию.
+        assertEquals(listOf(create, set), SqliteSchema.upgradeSteps(0, hasNoteTextsPresent = false))
+        // Актуальная версия: план пуст.
+        assertTrue(
+            SqliteSchema.upgradeSteps(SqliteSchema.VERSION, hasNoteTextsPresent = true).isEmpty()
+        )
+        // Версия новее (откат сборки): только выставить текущую версию.
+        assertEquals(
+            listOf(set),
+            SqliteSchema.upgradeSteps(SqliteSchema.VERSION + 1, hasNoteTextsPresent = true)
+        )
+        // Колонка present есть и в CREATE TABLE для новых БД, и в MIGRATE для v1.
+        assertTrue(createSql.contains("present integer not null default 1"))
+        assertTrue(SqliteSchema.MIGRATE_V1_TO_V2.contains("ALTER TABLE note_texts ADD COLUMN present"))
+    }
+
+    @Test
     fun `schema has no room or external cloud leftovers`() {
         assertFalse(createSql.contains("room"))
         assertFalse(createSql.contains("google"))

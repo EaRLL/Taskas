@@ -29,6 +29,13 @@ function app_config(): array
         error_log('[taskas] config.php must return an array');
         throw new RuntimeException('Invalid configuration');
     }
+    // Пароль БД обязан быть задан явно в config.php (пустая строка — допустимое
+    // значение, отсутствие ключа — ошибка конфигурации, а не тихий дефолт).
+    // Проверяем ДО слияния с дефолтами, иначе ключ появится из дефолтов всегда.
+    if (!array_key_exists('DB_PASS', $loaded)) {
+        error_log('[taskas] config.php: DB_PASS must be present (use empty string for an empty password)');
+        throw new RuntimeException('Invalid configuration');
+    }
 
     $config = $loaded + [
         'DB_HOST' => '127.0.0.1',
@@ -37,23 +44,65 @@ function app_config(): array
         'DB_USER' => 'taskas',
         'DB_PASS' => '',
         // Корневой каталог файлового хранилища: blob'ы и незавершённые загрузки.
-        'FILES_DIR' => dirname(__DIR__) . '/files',
+        // Обязан лежать ВНЕ веб-корня; пустое значение по умолчанию не допускается
+        // проверкой ниже.
+        'FILES_DIR' => '',
         'MAX_FILE_SIZE' => 64 * 1024 * 1024,
         'USER_QUOTA' => 1024 * 1024 * 1024,
         // Общий потолок объёма незавершённых загрузок (files/tmp/*.part).
         // Защита от заполнения диска обрывами загрузок; 0 — без ограничения.
         'UPLOAD_TMP_MAX_BYTES' => 2 * 1024 * 1024 * 1024,
-        // Ретеншен: сколько дней файл хранится с момента загрузки (0 — бессрочно).
+        // Ретеншен: сколько дней файл хранится с момента последнего
+        // использования (files.last_used_at). 0 — бессрочно.
         // Применяется в tools/maintenance.php (cron).
         'FILE_RETENTION_DAYS' => 90,
         // Ретеншен надгробий: сколько дней хранить удалённые записи
         // (deleted = 1), после чего удалять физически (0 — бессрочно).
         'TOMBSTONE_RETENTION_DAYS' => 90,
+        // Допуск клиентского updated_at в будущее (секунды). Метка, ушедшая
+        // дальше now + допуск, приравнивается к серверному времени; валидное
+        // прошлое (офлайн-правка) сохраняется как есть и естественно проигрывает
+        // LWW более новой серверной строке.
+        'SYNC_TIME_MAX_FUTURE_SECONDS' => 300,
+        // Байтовый бюджет одной pull-страницы (окно ревизий сужается двоичным
+        // поиском до наибольшего префикса, помещающегося в бюджет).
+        'SYNC_PAGE_MAX_BYTES' => 16 * 1024 * 1024,
+        // Разрешённые MIME на выдаче; прочие отдаются как application/octet-stream.
+        'SERVE_MIME_ALLOW' => [],
+        // Адреса обратных прокси, чьему X-Forwarded-For доверяем. Пусто — только REMOTE_ADDR.
+        'TRUSTED_PROXIES' => [],
+        // Антибрутфорс (lib/throttle.php).
+        'THROTTLE_MAX_FAILURES' => 5,
+        'THROTTLE_FAIL_WINDOW' => 900,
+        'THROTTLE_LOCK_SECONDS' => 900,
+        'THROTTLE_IP_BUDGET' => 60,
     ];
 
     foreach (['DB_HOST', 'DB_NAME', 'DB_USER', 'FILES_DIR'] as $required) {
         if (!is_string($config[$required]) || $config[$required] === '') {
             error_log('[taskas] config.php: required key is empty: ' . $required);
+            throw new RuntimeException('Invalid configuration');
+        }
+    }
+
+    // Пароль БД (ключ уже проверен выше на присутствие) обязан быть строкой.
+    if (!is_string($config['DB_PASS'])) {
+        error_log('[taskas] config.php: DB_PASS must be a string');
+        throw new RuntimeException('Invalid configuration');
+    }
+
+    // Числовые лимиты: неотрицательные целые. 0 означает «ограничение
+    // отключено», поэтому опечатка не должна молча снимать лимит.
+    foreach ([
+        'MAX_FILE_SIZE', 'USER_QUOTA', 'UPLOAD_TMP_MAX_BYTES',
+        'FILE_RETENTION_DAYS', 'TOMBSTONE_RETENTION_DAYS',
+        'SYNC_TIME_MAX_FUTURE_SECONDS',
+        'SYNC_PAGE_MAX_BYTES',
+        'THROTTLE_MAX_FAILURES', 'THROTTLE_FAIL_WINDOW',
+        'THROTTLE_LOCK_SECONDS', 'THROTTLE_IP_BUDGET',
+    ] as $numeric) {
+        if (!is_int($config[$numeric]) || $config[$numeric] < 0) {
+            error_log('[taskas] config.php: invalid numeric value for ' . $numeric);
             throw new RuntimeException('Invalid configuration');
         }
     }
@@ -106,28 +155,59 @@ function db(): PDO
 /**
  * Выполнить callback в транзакции. Откат при любом исключении.
  *
+ * Deadlock (MySQL 1213) и «lock wait timeout» (1205) — нормальное следствие
+ * сериализации одного пользователя (user_rev FOR UPDATE) и работы GC/retention:
+ * транзакция откатывается целиком и безопасна к повтору, поэтому делаем до
+ * двух коротких повторов вместо 500 на клиенте.
+ *
  * @template T
  * @param callable(PDO):T $fn
  * @return T
  */
-function db_tx(callable $fn): mixed
+function db_tx(callable $fn, int $retries = 2): mixed
 {
     $pdo = db();
     if ($pdo->inTransaction()) {
         throw new LogicException('db_tx() cannot be nested');
     }
 
-    $pdo->beginTransaction();
-    try {
-        $result = $fn($pdo);
-        $pdo->commit();
-        return $result;
-    } catch (Throwable $e) {
-        if ($pdo->inTransaction()) {
-            $pdo->rollBack();
+    for ($attempt = 0; ; $attempt++) {
+        try {
+            $pdo->beginTransaction();
+        } catch (PDOException $e) {
+            throw new RuntimeException('Cannot start transaction: ' . $e->getMessage(), 0, $e);
         }
-        throw $e;
+
+        try {
+            $result = $fn($pdo);
+            $pdo->commit();
+            return $result;
+        } catch (Throwable $e) {
+            if ($pdo->inTransaction()) {
+                try {
+                    $pdo->rollBack();
+                } catch (Throwable $rollbackError) {
+                    error_log('[taskas] rollback failed: ' . $rollbackError->getMessage());
+                }
+            }
+            if ($attempt < $retries && db_is_retryable($e)) {
+                error_log(sprintf('[taskas] transaction retry %d: %s', $attempt + 1, $e->getMessage()));
+                usleep(20_000 * ($attempt + 1));
+                continue;
+            }
+            throw $e;
+        }
     }
+}
+
+/** Откатывается ли транзакция на этой ошибке и безопасен ли повтор. */
+function db_is_retryable(Throwable $e): bool
+{
+    if (!$e instanceof PDOException) {
+        return false;
+    }
+    $driverCode = (int) ($e->errorInfo[1] ?? 0);
+    return $driverCode === 1213 || $driverCode === 1205; // deadlock / lock wait timeout
 }
 
 /** Текущее время UTC в формате MySQL DATETIME(3). */
@@ -224,11 +304,75 @@ function is_valid_sha256(mixed $sha): bool
     return is_string($sha) && preg_match('/\A[0-9a-f]{64}\z/', $sha) === 1;
 }
 
-/** Длина строки в символах UTF-8 (без mbstring — по байтам). */
+/**
+ * Длина строки в Unicode code points.
+ *
+ * Полевые лимиты (title, name, extra, text, content) измеряются в code points:
+ * это то же число «видимых символов», которое считают клиенты, и оно не зависит
+ * от наличия mbstring. Без mb_strlen считается длина валидной UTF-8 последо-
+ * вательности по первичным байтам; для невалидных байт — по байтам.
+ */
 function text_length(string $value): int
 {
+    if ($value === '') {
+        return 0;
+    }
     if (function_exists('mb_strlen')) {
-        return mb_strlen($value, 'UTF-8');
+        $length = @mb_strlen($value, 'UTF-8');
+        if (is_int($length)) {
+            return $length;
+        }
+        // Невалидный UTF-8: mb_strlen() вернул false — считаем по байтам,
+        // как и fallback-ветка ниже (недооценка длины недопустима).
+        return strlen($value);
+    }
+    if (preg_match('//u', $value) === 1) {
+        // Валидный UTF-8: число символов = число последовательностей, начинаю-
+        // щихся с не-continuation байта (0xxxxxxx или 11xxxxxx).
+        return preg_match_all('/[\x00-\x7F\xC0-\xFF]/', $value);
     }
     return strlen($value);
+}
+
+/**
+ * Допуск клиентского времени в будущее (секунды).
+ *
+ * Прошлое не ограничивается: валидная старая метка (офлайн-правка) сохраняется
+ * как есть, и LWW естественно отклоняет её как server_newer, если на сервере
+ * уже есть более новая версия. Заведомо невозможные даты (год < 2000 или
+ * > 2100) отсекаются normalize_client_datetime().
+ *
+ * @return array{future:int}
+ */
+function client_time_window(): array
+{
+    return [
+        'future' => max(0, (int) cfg('SYNC_TIME_MAX_FUTURE_SECONDS', 300)),
+    ];
+}
+
+/**
+ * Ограничить только будущее клиентское время.
+ *
+ * Метка, ушедшая слишком далеко в будущее, не может решать конфликт LWW: её
+ * приравниваем к серверному времени. Иначе устройство с выбитыми часами
+ * навсегда блокировало бы запись (push других устройств отклонялся бы как
+ * server_newer, а штатного способа получить серверное значение нет — pull
+ * отдаёт только rev > base_rev). Валидное прошлое не трогаем: превращение
+ * старой офлайн-правки в «сейчас» дало бы ей ложно выиграть LWW.
+ *
+ * @return array{value:string,adjusted:bool}
+ */
+function clamp_client_datetime(string $normalizedUtc): array
+{
+    $window = client_time_window();
+    $now = time();
+    $then = (int) strtotime($normalizedUtc . ' UTC');
+    if ($then === false) {
+        return ['value' => utc_now(), 'adjusted' => true];
+    }
+    if ($then > $now + $window['future']) {
+        return ['value' => utc_now(), 'adjusted' => true];
+    }
+    return ['value' => $normalizedUtc, 'adjusted' => false];
 }

@@ -482,6 +482,23 @@ const CanvasPanel: React.FC<Props>=({disabled,onActiveTitleChange}) => {
         return () => { flushSaveRef.current(); };
     },[]);
 
+    // Закрытие/скрытие окна не должно терять последние правки в пределах
+    // debounce: немедленно отправляем документ на сохранение.
+    useEffect(() => {
+        const flush=() => { flushSaveRef.current(); };
+        const onVisibility=() => {
+            if(document.visibilityState==='hidden') flush();
+        };
+        window.addEventListener('pagehide',flush);
+        window.addEventListener('beforeunload',flush);
+        document.addEventListener('visibilitychange',onVisibility);
+        return () => {
+            window.removeEventListener('pagehide',flush);
+            window.removeEventListener('beforeunload',flush);
+            document.removeEventListener('visibilitychange',onVisibility);
+        };
+    },[]);
+
     // ---- Выбор активного холста / внешние обновления из store ----
     useEffect(() => {
         if(pendingNewIdRef.current) {

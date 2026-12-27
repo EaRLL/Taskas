@@ -20,6 +20,7 @@ int          g_autoSaveMinutes = 10;
 bool         g_saveOnExit = true;
 bool         g_hideCompleted = false;
 std::wstring g_tasksQuickSearch;
+std::wstring g_tasksQuickSearchModified;
 bool         g_tasksBoardOverdue = true;
 bool         g_tasksBoardToday = true;
 bool         g_tasksBoardTomorrow = true;
@@ -206,6 +207,7 @@ bool AppSettings_Load() {
     g_hideCompleted = GetBool(L"system.hideCompleted", false);
     g_saveOnExit = GetBool(L"system.saveOnExit", true);
     g_tasksQuickSearch = GetStr(L"tasks.quickSearch", L"");
+    g_tasksQuickSearchModified = GetStr(L"tasks.quickSearchModified", L"");
     // Локальное представление задач: не синхронизируемые настройки.
     g_tasksBoardOverdue = GetBool(L"tasks.board.overdue", true);
     g_tasksBoardToday = GetBool(L"tasks.board.today", true);
@@ -276,6 +278,7 @@ bool AppSettings_Save() {
     kv.emplace_back(L"system.autoSaveMinutes", IntToW(g_autoSaveMinutes));
     kv.emplace_back(L"system.hideCompleted", BoolToW(g_hideCompleted));
     kv.emplace_back(L"tasks.quickSearch", g_tasksQuickSearch);
+    kv.emplace_back(L"tasks.quickSearchModified", g_tasksQuickSearchModified);
     // Локальные настройки представления задач (в серверной синхронизации
     // участвует только tasks.quickSearch, см. AppSync.cpp).
     kv.emplace_back(L"tasks.board.overdue", BoolToW(g_tasksBoardOverdue));

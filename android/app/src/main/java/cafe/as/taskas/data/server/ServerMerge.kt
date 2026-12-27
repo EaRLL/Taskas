@@ -1,5 +1,6 @@
 package cafe.`as`.taskas.data.server
 
+import cafe.`as`.taskas.data.local.Outbox
 import cafe.`as`.taskas.data.model.Note
 import cafe.`as`.taskas.data.model.NoteFolder
 import cafe.`as`.taskas.data.model.Task
@@ -23,7 +24,8 @@ data class ServerNoteDelta(
     val note: Note,
     val hasText: Boolean,
     val textModified: String,
-    val hasFolderId: Boolean = true
+    val hasFolderId: Boolean = true,
+    val hasMetadata: Boolean = true
 )
 
 /**
@@ -51,7 +53,17 @@ object ServerMerge {
         val notes: List<Note>,
         val deleted: List<Tombstone>,
         val resolved: Set<String>,
+        val resolvedText: Set<String> = emptySet(),
         val changed: Boolean
+    )
+
+    data class SnapshotState(
+        val tasks: List<Task>,
+        val deletedTasks: List<Tombstone>,
+        val notes: List<Note>,
+        val deletedNotes: List<Tombstone>,
+        val folders: List<NoteFolder>,
+        val deletedFolders: List<Tombstone>
     )
 
     data class FolderApply(
@@ -134,47 +146,65 @@ object ServerMerge {
         val notes = ArrayList(localNotes)
         val deleted = ArrayList(localDeleted)
         val resolved = LinkedHashSet<String>()
+        val resolvedText = LinkedHashSet<String>()
 
         for (delta in deltas) {
             val idx = notes.indexOfFirst { it.id == delta.note.id }
             if (idx >= 0) {
                 var current = notes[idx]
-                // У метаданных и текста РАЗНЫЕ updated_at на сервере.
-                val metaNewer = delta.note.modified >= current.modified
-                if (metaNewer && delta.note.title.isNotEmpty()) {
-                    current = current.copy(title = delta.note.title)
-                }
-                // folder_id: обновляем только если сервер прислал это поле.
-                // Иначе старая версия сервера/ответа сбросила бы папку.
-                if (metaNewer && delta.hasFolderId) {
-                    current = current.copy(folderId = delta.note.folderId)
+                // Метаданные и текст — независимые части со своими timestamp.
+                if (delta.hasMetadata && delta.note.modified.isNotEmpty() &&
+                    delta.note.modified >= current.modified
+                ) {
+                    current = current.copy(
+                        title = delta.note.title,   // пустой title — валидное значение
+                        folderId = if (delta.hasFolderId) delta.note.folderId else current.folderId,
+                        modified = delta.note.modified,
+                        rev = delta.note.rev
+                    )
+                    resolved += delta.note.id
                 }
                 if (delta.hasText) {
                     val textTs = delta.textModified.ifEmpty { delta.note.modified }
-                    // Не затираем более новый локальный текст старым серверным.
-                    if (textTs >= current.modified || current.text.isEmpty()) {
-                        current = current.copy(text = delta.note.text)
+                    val localTextTs = current.textModified.ifEmpty { current.modified }
+                    val localHasText = current.hasText && (current.textModified.isNotEmpty() || current.text.isNotEmpty())
+                    // Пустой текст — сохранённое значение (presence), а не отсутствие.
+                    if (!localHasText || (textTs.isNotEmpty() && textTs >= localTextTs)) {
+                        current = current.copy(
+                            text = delta.note.text,
+                            textModified = textTs,
+                            hasText = true
+                        )
+                        resolvedText += delta.note.id
                     }
-                }
-                if (metaNewer) {
-                    current = current.copy(modified = delta.note.modified, rev = delta.note.rev)
-                    resolved += delta.note.id
                 }
                 notes[idx] = current
                 continue
             }
 
-            // Дельта только по тексту, а метаданных заметки локально нет:
-            // ждём дельту метаданных, иначе создали бы «мусорную» заметку.
-            if (delta.note.title.isEmpty() && delta.hasText) continue
+            // Текст без метаданных не создаёт заметку.
+            if (!delta.hasMetadata && delta.hasText) continue
+            if (!delta.hasMetadata) continue
 
             val tombIdx = deleted.indexOfFirst { it.id == delta.note.id }
             if (tombIdx >= 0) {
                 if (deleted[tombIdx].modified > delta.note.modified) continue
                 deleted.removeAt(tombIdx)
             }
-            var note = delta.note.copy()
-            if (note.title.isEmpty()) note = note.copy(title = note.id)
+            var note = delta.note.copy(
+                text = "",
+                textModified = "",
+                hasText = false
+            )
+            if (delta.hasText) {
+                val textTs = delta.textModified.ifEmpty { delta.note.modified }
+                note = note.copy(
+                    text = delta.note.text,
+                    textModified = textTs,
+                    hasText = true
+                )
+                resolvedText += note.id
+            }
             notes += note
             resolved += note.id
         }
@@ -186,6 +216,7 @@ object ServerMerge {
                 notes.removeAt(idx)
                 upsertTombstone(deleted, dt.id, dt.modified)
                 resolved += dt.id
+                resolvedText += dt.id
                 continue
             }
             val tombIdx = deleted.indexOfFirst { it.id == dt.id }
@@ -195,12 +226,14 @@ object ServerMerge {
                 deleted[tombIdx] = Tombstone(dt.id, dt.modified)
             }
             resolved += dt.id
+            resolvedText += dt.id
         }
 
         return NoteApply(
             notes = notes,
             deleted = deleted,
             resolved = resolved,
+            resolvedText = resolvedText,
             changed = notes != localNotes || deleted != localDeleted
         )
     }
@@ -276,6 +309,122 @@ object ServerMerge {
             deleted = deleted,
             resolved = resolved,
             changed = folders != localFolders || deleted != localDeleted
+        )
+    }
+
+    fun applyFullSnapshot(
+        localTasks: List<Task>,
+        localDeletedTasks: List<Tombstone>,
+        localNotes: List<Note>,
+        localDeletedNotes: List<Tombstone>,
+        localFolders: List<NoteFolder>,
+        localDeletedFolders: List<Tombstone>,
+        serverTasks: List<Task>,
+        serverDeletedTasks: List<Tombstone>,
+        serverNoteDeltas: List<ServerNoteDelta>,
+        serverDeletedNotes: List<Tombstone>,
+        serverFolders: List<NoteFolder>,
+        serverDeletedFolders: List<Tombstone>,
+        dirty: Outbox.Snapshot
+    ): SnapshotState {
+        // ---- Задачи ----
+        val taskLive = LinkedHashMap<String, Task>()
+        val taskTomb = LinkedHashMap<String, Tombstone>()
+        for (t in serverTasks) taskLive[t.id] = t
+        for (t in serverDeletedTasks) taskTomb[t.id] = t
+        val dirtyTasks = dirty.taskIds
+        for (t in localTasks) {
+            if (t.id in dirtyTasks) {
+                taskTomb.remove(t.id)
+                taskLive[t.id] = t
+            }
+        }
+        for (t in localDeletedTasks) {
+            if (t.id in dirtyTasks) {
+                taskLive.remove(t.id)
+                taskTomb[t.id] = t
+            }
+        }
+
+        // ---- Заметки: независимые части notes / note_texts ----
+        val serverMeta = LinkedHashMap<String, Note>()
+        val serverTexts = LinkedHashMap<String, Pair<String, String>>() // id -> (text, textModified)
+        for (d in serverNoteDeltas) {
+            if (d.hasMetadata) {
+                serverMeta[d.note.id] = d.note.copy(text = "", textModified = "", hasText = false)
+            }
+            if (d.hasText) {
+                serverTexts[d.note.id] = d.note.text to d.textModified.ifEmpty { d.note.modified }
+            }
+        }
+        val noteLive = LinkedHashMap<String, Note>()
+        for ((id, meta) in serverMeta) {
+            val text = serverTexts[id]
+            noteLive[id] = if (text != null) meta.copy(text = text.first, textModified = text.second, hasText = true) else meta
+        }
+        val noteTomb = LinkedHashMap<String, Tombstone>()
+        for (t in serverDeletedNotes) noteTomb[t.id] = t
+        val dirtyMeta = dirty.noteIds
+        val dirtyText = dirty.noteTextIds
+        for (local in localNotes) {
+            val id = local.id
+            val metaDirty = id in dirtyMeta
+            val textDirty = id in dirtyText
+            val base = noteLive[id]
+            if (metaDirty) {
+                noteTomb.remove(id)
+                var merged = local.copy(
+                    // если текст не dirty, берём серверную часть текста (или отсутствие)
+                    text = if (textDirty) local.text else base?.text.orEmpty(),
+                    textModified = if (textDirty) local.textModified else base?.textModified.orEmpty(),
+                    hasText = if (textDirty) local.hasText else base?.hasText == true
+                )
+                if (!textDirty && !local.hasText && base == null) {
+                    merged = merged.copy(hasText = false, text = "", textModified = "")
+                }
+                noteLive[id] = merged
+            } else if (textDirty && base != null) {
+                noteLive[id] = base.copy(
+                    text = local.text,
+                    textModified = local.textModified.ifEmpty { local.modified },
+                    hasText = local.hasText
+                )
+            }
+            // clean-заметка: остаётся серверная версия (или отсутствует)
+        }
+        for (t in localDeletedNotes) {
+            if (t.id in dirtyMeta) {
+                noteLive.remove(t.id)
+                noteTomb[t.id] = t
+            }
+        }
+
+        // ---- Папки ----
+        val folderLive = LinkedHashMap<String, NoteFolder>()
+        val folderTomb = LinkedHashMap<String, Tombstone>()
+        for (f in serverFolders) folderLive[f.id] = f
+        for (t in serverDeletedFolders) folderTomb[t.id] = t
+        val dirtyFolders = dirty.folderIds
+        for (f in localFolders) {
+            if (f.id in dirtyFolders) {
+                folderTomb.remove(f.id)
+                folderLive[f.id] = f
+            }
+        }
+        for (t in localDeletedFolders) {
+            if (t.id in dirtyFolders) {
+                folderLive.remove(t.id)
+                folderTomb[t.id] = t
+            }
+        }
+
+        return SnapshotState(
+            tasks = taskLive.values.toList(),
+            deletedTasks = taskTomb.values.toList(),
+            notes = noteLive.values.toList(),
+            deletedNotes = noteTomb.values.toList(),
+            folders = folderLive.values.toList(),
+            deletedFolders = folderTomb.values.toList()
         )
     }
 }

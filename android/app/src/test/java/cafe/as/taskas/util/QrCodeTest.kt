@@ -28,4 +28,14 @@ class QrCodeTest {
         assertNull(QrCode.parseCode("f15049b0e0a4489246b2b3063bb82da5"))
         assertEquals(null, QrCode.parseCode("12345"))
     }
+
+    @Test
+    fun `md5 is parsed from payload`() {
+        val md5 = "9f3a0c1b2d4e5f60718293a4b5c6d7e8"
+        assertEquals(md5, QrCode.parseMd5("TASKAS|id=1234|md5=$md5"))
+        assertEquals(md5, QrCode.parseMd5("TASKAS|id=1234|md5=${md5.uppercase()}"))
+        assertNull(QrCode.parseMd5("TASKAS|id=1234"))
+        assertNull(QrCode.parseMd5("TASKAS|id=1234|md5=abc"))
+        assertNull(QrCode.parseMd5(""))
+    }
 }

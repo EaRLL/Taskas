@@ -16,7 +16,7 @@ package cafe.`as`.taskas.data.local
  */
 object SqliteSchema {
 
-    const val VERSION = 1
+    const val VERSION = 2
 
     const val TABLE_SETTINGS = "settings"
     const val TABLE_TASKS = "tasks"
@@ -89,7 +89,8 @@ object SqliteSchema {
             note_id    TEXT PRIMARY KEY,
             content    TEXT NOT NULL DEFAULT '',
             updated_at TEXT NOT NULL DEFAULT '',
-            rev        INTEGER NOT NULL DEFAULT 0
+            rev        INTEGER NOT NULL DEFAULT 0,
+            present    INTEGER NOT NULL DEFAULT 1
         )
         """,
         """
@@ -143,4 +144,21 @@ object SqliteSchema {
         "CREATE INDEX IF NOT EXISTS idx_notes_folder ON notes(folder_id)",
         "CREATE INDEX IF NOT EXISTS idx_outbox_entity ON outbox(entity)"
     )
+
+    const val MIGRATE_V1_TO_V2 = "ALTER TABLE note_texts ADD COLUMN present INTEGER NOT NULL DEFAULT 1"
+
+    enum class UpgradeStep { CREATE_SCHEMA, ADD_NOTE_TEXTS_PRESENT, NORMALIZE_LEGACY_TIMESTAMPS, SET_VERSION }
+
+    fun upgradeSteps(fromVersion: Int, hasNoteTextsPresent: Boolean): List<UpgradeStep> {
+        if (fromVersion == VERSION) return emptyList()
+        val steps = ArrayList<UpgradeStep>()
+        if (fromVersion == 0) {
+            steps += UpgradeStep.CREATE_SCHEMA
+        } else if (fromVersion < VERSION) {
+            if (!hasNoteTextsPresent) steps += UpgradeStep.ADD_NOTE_TEXTS_PRESENT
+            steps += UpgradeStep.NORMALIZE_LEGACY_TIMESTAMPS
+        }
+        steps += UpgradeStep.SET_VERSION
+        return steps
+    }
 }

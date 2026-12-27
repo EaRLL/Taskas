@@ -199,19 +199,26 @@ namespace UiHost {
             return L"--disable-extensions --disable-features=ExtensionsToolbarMenu,ExtensionInstallVerification --no-first-run --disable-component-extensions-with-background-pages";
         }
 
-        // Ссылка в отрендеренном markdown: это единственный «внешний» переход
-        // из локальной страницы. Не даём WebView уйти с неё (иначе приложение
-        // превращается в браузер без кнопки «назад») — открываем в системе.
-        static bool IsExternalUri(const std::wstring& uri) {
+        // Внутренняя страница — только собственная точка входа; относительные
+        // ссылки и file:/about:/data:/blob: не должны уводить WebView.
+        static bool IsInternalAppUri(const std::wstring& uri) {
             if (uri.empty()) return false;
-            // Виртуальный хост самого приложения — локальная страница,
-            // а не внешняя ссылка.
-            if (uri.rfind(L"https://taskas.local/", 0) == 0) return false;
-            if (uri.rfind(L"about:", 0) == 0) return false;
-            if (uri.rfind(L"data:", 0) == 0) return false;
-            if (uri.rfind(L"blob:", 0) == 0) return false;
-            if (uri.rfind(L"file:", 0) == 0) return false;
-            return true;
+            if (uri == L"about:blank") return true;
+            static const std::wstring kBase = L"https://taskas.local/index.html";
+            if (uri.rfind(kBase, 0) != 0) return false;
+            if (uri.size() == kBase.size()) return true;
+            return uri[kBase.size()] == L'#' || uri[kBase.size()] == L'?';
+        }
+
+        static bool IsTaskasLocalHostUri(const std::wstring& uri) {
+            static const wchar_t* kPrefixes[] = {
+                L"https://taskas.local/", L"http://taskas.local/"
+            };
+            for (const wchar_t* p : kPrefixes) {
+                const size_t n = wcslen(p);
+                if (uri.size() >= n && _wcsnicmp(uri.c_str(), p, n) == 0) return true;
+            }
+            return false;
         }
 
         // Во внешнем обработчике открываем только безопасные схемы.
@@ -236,10 +243,13 @@ namespace UiHost {
             wil::unique_cotaskmem_string uri;
             if (FAILED(args->get_Uri(&uri)) || !uri) return S_OK;
             std::wstring u(uri.get());
-            if (!IsExternalUri(u)) return S_OK;
+            if (IsInternalAppUri(u)) return S_OK;
             g_state.cancelledNavigations.fetch_add(1);
             args->put_Cancel(TRUE);
-            if (IsAllowedExternalScheme(u)) {
+            if (IsTaskasLocalHostUri(u)) {
+                OutputDebugStringW((L"[UiHost] internal navigation cancelled: " + u + L"\n").c_str());
+            }
+            else if (IsAllowedExternalScheme(u)) {
                 ShellExecuteW(nullptr, L"open", u.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
             }
             else {

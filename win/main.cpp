@@ -520,6 +520,9 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, PWSTR, int nCmdShow) {
     // Manrope должен быть зарегистрирован до создания WebView2, иначе
     // браузерный процесс не увидит добавленный шрифт.
     RegisterBundledFont();
+    // Окружение WebView2 стартует сразу: его запуск перекрывается с
+    // загрузкой данных, PIN-диалогом и созданием главного окна.
+    UiHost::PrewarmEnvironment();
 
     {
         std::wstring err;

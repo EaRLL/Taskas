@@ -4,6 +4,7 @@
 #include "Lang.h"
 #include "AppSettings.h"
 #include "UiHtml.h"
+#include "Theme.h"
 #include "ThemeStore.h"
 #include "WebViewEnv.h"
 
@@ -199,6 +200,17 @@ namespace UiHost {
             return L"--disable-extensions --disable-features=ExtensionsToolbarMenu,ExtensionInstallVerification --no-first-run --disable-component-extensions-with-background-pages";
         }
 
+        void EnsureBrowserArguments() {
+            wchar_t existing[2048] = {};
+            DWORD n = GetEnvironmentVariableW(
+                L"WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS", existing, 2048);
+            if (n == 0) {
+                std::wstring args = BuildAdditionalBrowserArgs();
+                SetEnvironmentVariableW(
+                    L"WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS", args.c_str());
+            }
+        }
+
         // Внутренняя страница — только собственная точка входа; относительные
         // ссылки и file:/about:/data:/blob: не должны уводить WebView.
         static bool IsInternalAppUri(const std::wstring& uri) {
@@ -260,22 +272,18 @@ namespace UiHost {
 
     } // namespace
 
+    void PrewarmEnvironment() {
+        EnsureBrowserArguments();
+        WebViewEnv::Get([](ICoreWebView2Environment*) {});
+    }
+
     bool Initialize(HWND parent, const std::wstring& uiIndexPath) {
         g_state.parent = parent;
         g_state.uiIndexPath = uiIndexPath;
         g_state.ready = false;
         g_state.failed = false;
 
-        {
-            wchar_t existing[2048] = {};
-            DWORD n = GetEnvironmentVariableW(
-                L"WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS", existing, 2048);
-            if (n == 0) {
-                std::wstring args = BuildAdditionalBrowserArgs();
-                SetEnvironmentVariableW(
-                    L"WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS", args.c_str());
-            }
-        }
+        EnsureBrowserArguments();
 
         WebViewEnv::Get([](ICoreWebView2Environment* env) {
             if (!env) {
@@ -300,6 +308,18 @@ namespace UiHost {
                             return result;
                         }
                         g_state.controller = controller;
+                        {
+                            wil::com_ptr<ICoreWebView2Controller2> controller2;
+                            if (SUCCEEDED(controller->QueryInterface(
+                                IID_PPV_ARGS(&controller2))) && controller2) {
+                                COREWEBVIEW2_COLOR bg{};
+                                bg.A = 255;
+                                bg.R = GetRValue(Theme::Bg);
+                                bg.G = GetGValue(Theme::Bg);
+                                bg.B = GetBValue(Theme::Bg);
+                                controller2->put_DefaultBackgroundColor(bg);
+                            }
+                        }
                         controller->get_CoreWebView2(&g_state.webview);
 
                         if (g_state.hasPendingBounds) {

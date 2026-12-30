@@ -77,6 +77,17 @@ namespace {
         std::atomic<bool> alive{ true };
         // Окно закрывается: ждём, пока UI пришлёт несохранённый текст.
         bool closePending = false;
+        // UI загрузился и принимает NOTE_WINDOW_LOAD.
+        bool pageReady = false;
+        // Окно скрыто и готово к повторному использованию.
+        bool parked = false;
+        // Скрытое окно прогрева: после загрузки UI паркуется.
+        bool prewarm = false;
+        // Контроллер скрыт, пока новая заметка не отрисована.
+        bool revealPending = false;
+        // Токен последнего NOTE_WINDOW_LOAD: NOTE_UI_READY с чужим id или
+        // токеном игнорируется, чтобы старый DOM не был показан под новым id.
+        unsigned long long loadToken = 0;
     };
 
     // Владелец состояний окон: shared_ptr живёт, пока им пользуются
@@ -87,10 +98,16 @@ namespace {
 
     // Главное окно — приёмник отложенных сообщений освобождения.
     HWND g_hNoteHostWnd = nullptr;
+    // Не более одного скрытого окна в резерве для быстрого открытия заметок.
+    HWND g_parkedNote = nullptr;
+    bool g_noteShutdown = false;
+    std::vector<HWND> g_openWindows;
 
     // Таймер отложенного закрытия окна заметки: даёт асинхронному
     // SAVE_NOTE_TEXT из UI доехать до нативного обработчика.
     const UINT_PTR kNoteFlushTimerId = 0xB01;
+    // Страховка на случай, если UI не пришлёт NOTE_UI_READY после смены заметки.
+    const UINT_PTR kNoteRevealTimerId = 0xB02;
     // Сообщение «закрыть немедленно» (без ожидания флаша).
     const UINT WM_APP_NOTE_DISCARD_CLOSE = WM_APP + 705;
 
@@ -103,6 +120,35 @@ namespace {
         (*dying)->controller.reset();
         (*dying)->webview.reset();
         delete dying;
+    }
+
+    // Закрыть окно без сохранения: для скрытых, прогретых и принудительно
+    // закрываемых окон.
+    void DiscardNoteWindow(HWND hwnd) {
+        if (g_parkedNote == hwnd) g_parkedNote = nullptr;
+        if (hwnd && IsWindow(hwnd)) {
+            PostMessage(hwnd, WM_APP_NOTE_DISCARD_CLOSE, 0, 0);
+        }
+    }
+
+    // Спрятать окно после успешного сохранения, чтобы следующая заметка
+    // открылась без повторного запуска WebView2 и загрузки всего UI.
+    void ParkNoteWindow(HWND hwnd, NoteState* st) {
+        if (!hwnd || !st || !IsWindow(hwnd) || g_noteShutdown || !st->pageReady) {
+            DiscardNoteWindow(hwnd);
+            return;
+        }
+        if (g_parkedNote && g_parkedNote != hwnd && IsWindow(g_parkedNote)) {
+            DiscardNoteWindow(g_parkedNote);
+        }
+        st->parked = true;
+        st->prewarm = false;
+        st->closePending = false;
+        st->revealPending = false;
+        KillTimer(hwnd, kNoteFlushTimerId);
+        KillTimer(hwnd, kNoteRevealTimerId);
+        g_parkedNote = hwnd;
+        if (IsWindowVisible(hwnd)) ShowWindow(hwnd, SW_HIDE);
     }
 
     // ---------- Утилиты ----------
@@ -377,9 +423,31 @@ namespace {
             PostWindowState(st);
             return S_OK;
         }
+        if (type == "NOTE_UI_READY") {
+            if (!st || !j.contains("payload") || !j["payload"].is_object())
+                return S_OK;
+            const auto& ready = j["payload"];
+            const unsigned long long token =
+                ready.value("token", (unsigned long long)0);
+            const std::wstring readyId =
+                U82W(ready.value("id", std::string{}));
+            if (token != st->loadToken || readyId != st->id) return S_OK;
+            st->pageReady = true;
+            if (st->revealPending && st->hwnd) {
+                st->revealPending = false;
+                KillTimer(st->hwnd, kNoteRevealTimerId);
+                if (st->controller) st->controller->put_IsVisible(TRUE);
+            }
+            if (st->prewarm && st->hwnd && IsWindow(st->hwnd) &&
+                !IsWindowVisible(st->hwnd)) {
+                ParkNoteWindow(st->hwnd, st);
+            }
+            return S_OK;
+        }
         if (type == "NOTE_FLUSH_RESULT") {
-            // Явный результат флаша при закрытии: ok — закрываем окно,
-            // иначе окно остаётся открытым (конфликт/ошибка сохранения).
+            // Явный результат флаша при закрытии: ok — прячем окно в резерв
+            // (или закрываем при выходе), иначе оставляем открытым
+            // (конфликт/ошибка сохранения).
             bool ok = false;
             if (j.contains("payload") && j["payload"].is_object() &&
                 j["payload"].contains("ok") && j["payload"]["ok"].is_boolean())
@@ -387,18 +455,25 @@ namespace {
             if (st) {
                 st->closePending = false;
                 if (st->hwnd) KillTimer(st->hwnd, kNoteFlushTimerId);
-                if (ok && st->hwnd) PostMessage(st->hwnd, WM_APP_NOTE_DISCARD_CLOSE, 0, 0);
+                if (ok && st->hwnd) {
+                    if (g_noteShutdown) DiscardNoteWindow(st->hwnd);
+                    else ParkNoteWindow(st->hwnd, st);
+                }
             }
             return S_OK;
         }
 
         if (type == "GET_NOTE_TEXT") {
             std::wstring text;
-            NotesStore_GetLocalText(st->id, text);
+            const bool hasText=NotesStore_GetLocalText(st->id, text);
             std::wstring modified;
             std::wstring folderId;
+            std::wstring title;
+            bool found=false;
             for (const auto& n : g_notes) {
                 if (n.id == st->id) {
+                    found=true;
+                    title=n.title;
                     modified = n.modified;
                     folderId = n.folderId;
                     break;
@@ -408,6 +483,10 @@ namespace {
             reply["type"] = "NOTE_TEXT";
             reply["payload"]["id"] = W2U8(st->id);
             reply["payload"]["text"] = W2U8(text);
+            // Окно заметки получает заголовок сразу, не дожидаясь полного GET_NOTES.
+            if (!title.empty()) reply["payload"]["title"] = W2U8(title);
+            reply["payload"]["found"] = found;
+            reply["payload"]["hasText"] = hasText;
             // Путь папки для шапки: окно заметки не грузит список папок.
             reply["payload"]["folderPath"] = W2U8(NoteFolderPath(folderId));
             // Поколение заметки: окно может сверять без лишних сохранений.
@@ -468,6 +547,18 @@ namespace {
                 PostJson(st, err);
                 return S_OK;
             }
+            if (!NotesStore_IsValidId(id)) {
+                json err;
+                err["type"] = "NOTE_SAVE_RESULT";
+                err["payload"]["ok"] = false;
+                err["payload"]["id"] = W2U8(id);
+                err["payload"]["error"] = "invalid id";
+                PostJson(st, err);
+                return S_OK;
+            }
+            std::wstring title =
+                U82W(j["payload"].value("title", std::string{}));
+            if (title.empty() && id == st->id) title = st->title;
 
             // Defense-in-depth: сохранение без реального изменения текста
             // не должно двигать modified/updated_at/rev, писать в SQLite
@@ -477,14 +568,14 @@ namespace {
             {
                 const Note* cur = nullptr;
                 for (const auto& n : g_notes) {
-                    if (n.id == st->id) { cur = &n; break; }
+                    if (n.id == id) { cur = &n; break; }
                 }
                 if (cur) { backup.existed = true; backup.note = *cur; }
                 if (cur && !NoteTextEdit::TextChanged(*cur, text)) {
                     json reply;
                     reply["type"] = "NOTE_SAVE_RESULT";
                     reply["payload"]["ok"] = true;
-                    reply["payload"]["id"] = W2U8(st->id);
+                    reply["payload"]["id"] = W2U8(id);
                     reply["payload"]["unchanged"] = true;
                     reply["payload"]["modified"] = W2U8(cur->modified);
                     reply["payload"]["cloudPending"] = false;
@@ -501,7 +592,7 @@ namespace {
             std::wstring textTs;
             std::wstring metaTs;
             for (auto& n : g_notes) {
-                if (n.id == st->id) {
+                if (n.id == id) {
                     const int changed = NoteTextEdit::Apply(n, L"", text, nowTs);
                     if (changed & 1) textTs = nowTs;
                     textOk = true;
@@ -509,7 +600,8 @@ namespace {
                 }
             }
             if (!textOk) {
-                g_notes.push_back(NoteTextEdit::MakeNew(st->id, st->title, text, nowTs));
+                g_notes.push_back(NoteTextEdit::MakeNew(
+                    id, title.empty() ? id : title, text, nowTs));
                 textTs = nowTs;
                 metaTs = nowTs;
                 textOk = true;
@@ -523,12 +615,12 @@ namespace {
                 // и не помечена dirty (тихая потеря после перезапуска).
                 if (backup.existed) {
                     for (auto& n : g_notes) {
-                        if (n.id == st->id) { NoteTextEdit::Restore(n, backup); break; }
+                        if (n.id == id) { NoteTextEdit::Restore(n, backup); break; }
                     }
                 }
                 else {
                     g_notes.erase(std::remove_if(g_notes.begin(), g_notes.end(),
-                        [&](const Note& n) { return n.id == st->id; }), g_notes.end());
+                        [&](const Note& n) { return n.id == id; }), g_notes.end());
                 }
                 OutputDebugStringW(L"[NativeNote] SAVE: persist failed - rolled back\n");
             }
@@ -541,8 +633,8 @@ namespace {
             // Ответ в это окно
             const bool serverMode = (g_syncMode.load() == SyncMode::Server);
             if (textOk && metaOk) {
-                if (!textTs.empty()) ServerSync::MarkNoteTextDirty(st->id);
-                if (!metaTs.empty()) ServerSync::MarkNoteMetaDirty(st->id);
+                if (!textTs.empty()) ServerSync::MarkNoteTextDirty(id);
+                if (!metaTs.empty()) ServerSync::MarkNoteMetaDirty(id);
             }
             bool cloudPending = textOk && metaOk && serverMode &&
                 ServerSync::IsConfigured();
@@ -551,13 +643,13 @@ namespace {
                 json reply;
                 reply["type"] = "NOTE_SAVE_RESULT";
                 reply["payload"]["ok"] = textOk && metaOk;
-                reply["payload"]["id"] = W2U8(st->id);
+                reply["payload"]["id"] = W2U8(id);
                 reply["payload"]["cloudPending"] = cloudPending;   // NEW
                 // Здесь текст реально изменился (unchanged=false) +
                 // актуальное поколение заметки.
                 reply["payload"]["unchanged"] = false;
                 std::wstring replyModified;
-                for (const auto& n : g_notes) if (n.id == st->id) { replyModified = n.modified; break; }
+                for (const auto& n : g_notes) if (n.id == id) { replyModified = n.modified; break; }
                 const bool ok = textOk && metaOk;
                 reply["payload"]["modified"] = W2U8(ok
                     ? (replyModified.empty() ? nowTs : replyModified)
@@ -747,6 +839,18 @@ namespace {
                         }
                         NoteState* st = sp.get();
                         st->controller = controller;
+                        {
+                            wil::com_ptr<ICoreWebView2Controller2> controller2;
+                            if (SUCCEEDED(controller->QueryInterface(
+                                IID_PPV_ARGS(&controller2))) && controller2) {
+                                COREWEBVIEW2_COLOR bg{};
+                                bg.A = 255;
+                                bg.R = GetRValue(Theme::Bg);
+                                bg.G = GetGValue(Theme::Bg);
+                                bg.B = GetBValue(Theme::Bg);
+                                controller2->put_DefaultBackgroundColor(bg);
+                            }
+                        }
                         controller->get_CoreWebView2(&st->webview);
 
                         UpdateWebViewBounds(st);
@@ -829,6 +933,53 @@ namespace {
         int x = wa.left + ((wa.right - wa.left) - w) / 2;
         int y = wa.top + ((wa.bottom - wa.top) - h) / 2;
         SetWindowPos(hwnd, nullptr, x, y, 0, 0, SWP_NOSIZE | SWP_NOZORDER);
+    }
+
+    HWND CreateNoteWindow(HWND parent, const std::wstring& noteId,
+        const std::wstring& noteTitle, bool show)
+    {
+        HINSTANCE hInst = parent
+            ? (HINSTANCE)GetWindowLongPtr(parent, GWLP_HINSTANCE)
+            : nullptr;
+        if (!hInst) hInst = GetModuleHandle(nullptr);
+
+        NoteState* st = new NoteState();
+        st->id = noteId;
+        st->title = noteTitle.empty() ? noteId : noteTitle;
+        st->prewarm = !show;
+
+        const DWORD style = WS_POPUP | WS_THICKFRAME | WS_MINIMIZEBOX |
+            WS_MAXIMIZEBOX | WS_CLIPCHILDREN;
+        HWND hwnd = CreateWindowExW(
+            WS_EX_APPWINDOW, kNoteClass, st->title.c_str(),
+            style,
+            CW_USEDEFAULT, CW_USEDEFAULT, 920, 580,
+            nullptr, nullptr, hInst, st);
+        if (!hwnd) {
+            // WM_CREATE не выполнялся — shared_ptr не создан, владеем вручную.
+            delete st;
+            return nullptr;
+        }
+        SetWindowTextW(hwnd, st->title.c_str());
+        HICON taskbarIcon = (HICON)LoadImage(hInst, MAKEINTRESOURCE(101),
+            IMAGE_ICON, 0, 0, LR_DEFAULTSIZE | LR_SHARED);
+        if (taskbarIcon) {
+            SendMessageW(hwnd, WM_SETICON, ICON_BIG, (LPARAM)taskbarIcon);
+            SendMessageW(hwnd, WM_SETICON, ICON_SMALL, (LPARAM)taskbarIcon);
+        }
+        g_openWindows.push_back(hwnd);
+        CenterOnScreen(hwnd);
+        BOOL dark = (GetRValue(Theme::Bg) < 0x80);
+        DwmSetWindowAttribute(hwnd, 20, &dark, sizeof(dark));
+        enum { DWMWA_WINDOW_CORNER_PREFERENCE = 33, DWMWCP_ROUND = 2 };
+        DWORD corner = DWMWCP_ROUND;
+        DwmSetWindowAttribute(hwnd, DWMWA_WINDOW_CORNER_PREFERENCE, &corner, sizeof(corner));
+        if (show) {
+            ShowWindow(hwnd, SW_SHOW);
+            UpdateWindow(hwnd);
+            SetForegroundWindow(hwnd);
+        }
+        return hwnd;
     }
 
     LRESULT CALLBACK NoteWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
@@ -989,6 +1140,19 @@ namespace {
             }
             break;
         case WM_TIMER:
+            if (wParam == kNoteRevealTimerId) {
+                KillTimer(hwnd, kNoteRevealTimerId);
+                if (st && st->revealPending && st->alive.load()) {
+                    st->revealPending = false;
+                    // UI не подтвердил новую заметку: старый DOM под новым
+                    // заголовком показывать нельзя. Закрываем окно, а не
+                    // раскрываем устаревшее содержимое.
+                    OutputDebugStringW(
+                        L"[NativeNote] reveal timeout: closing stale window\n");
+                    PostMessage(hwnd, WM_APP_NOTE_DISCARD_CLOSE, 0, 0);
+                }
+                return 0;
+            }
             if (wParam == kNoteFlushTimerId) {
                 // Флаш не пришёл за отведённое время — закрываем окно.
                 KillTimer(hwnd, kNoteFlushTimerId);
@@ -1005,7 +1169,10 @@ namespace {
             // window.close(). Сообщение доставляется асинхронно, поэтому
             // мгновенный DestroyWindow терял хвост правок. Просим UI
             // сохранить черновик и закрываем окно по таймеру/после сохранения.
-            if (st && st->alive.load() && st->webview && !st->closePending) {
+            if (st && st->alive.load() && st->webview) {
+                // Повторное закрытие во время флаша не должно уничтожать
+                // окно с ещё не подтверждёнными правками.
+                if (st->closePending) return 0;
                 st->closePending = true;
                 json flush;
                 flush["type"] = "FLUSH_NOTE";
@@ -1020,6 +1187,8 @@ namespace {
             return 0;
         case WM_DESTROY:
             KillTimer(hwnd, kNoteFlushTimerId);
+            KillTimer(hwnd, kNoteRevealTimerId);
+            if (g_parkedNote == hwnd) g_parkedNote = nullptr;
             if (st) {
                 st->alive = false;
                 if (st->webview) {
@@ -1122,8 +1291,13 @@ int NativeNoteWindow_OpenCount() {
 }
 
 int NativeNoteWindow_CloseAll(bool force) {
-    return ForEachNoteWindow([force](HWND hwnd, NoteState*) {
-        if (force) {
+    g_noteShutdown = true;
+    int closing = 0;
+    ForEachNoteWindow([force, &closing](HWND hwnd, NoteState* s) {
+        ++closing;
+        const bool hidden = !IsWindowVisible(hwnd) ||
+            (s && (s->parked || s->prewarm));
+        if (force || hidden) {
             PostMessage(hwnd, WM_APP_NOTE_DISCARD_CLOSE, 0, 0);
         }
         else {
@@ -1131,13 +1305,14 @@ int NativeNoteWindow_CloseAll(bool force) {
             PostMessage(hwnd, WM_CLOSE, 0, 0);
         }
         });
+    return closing;
 }
 
 void NativeNoteWindow_CloseByNoteId(const std::wstring& noteId, bool discard) {
     if (noteId.empty()) return;
     ForEachNoteWindow([&noteId, discard](HWND hwnd, NoteState* s) {
         if (!s || s->id != noteId) return;
-        if (discard) {
+        if (discard || s->parked || s->prewarm || !IsWindowVisible(hwnd)) {
             PostMessage(hwnd, WM_APP_NOTE_DISCARD_CLOSE, 0, 0);
         }
         else {
@@ -1153,54 +1328,64 @@ void NativeNoteWindow_BroadcastLangChanged() {
 }
 
 void NativeNoteWindow_Open(HWND parent, const std::wstring& noteId, const std::wstring& noteTitle) {
-    HINSTANCE hInst = (HINSTANCE)GetWindowLongPtr(parent, GWLP_HINSTANCE);
-    if (!hInst) hInst = GetModuleHandle(nullptr);
+    if (g_noteShutdown) return;
 
-    static std::vector<HWND> g_openWindows;
     for (auto it = g_openWindows.begin(); it != g_openWindows.end(); ) {
         if (!IsWindow(*it)) it = g_openWindows.erase(it);
         else {
             NoteState* s = (NoteState*)GetWindowLongPtr(*it, GWLP_USERDATA);
-            if (s && s->id == noteId) { SetForegroundWindow(*it); return; }
+            if (s && !s->parked && !s->prewarm && s->id == noteId) {
+                if (IsIconic(*it)) ShowWindow(*it, SW_RESTORE);
+                SetForegroundWindow(*it);
+                return;
+            }
             ++it;
         }
     }
 
-    NoteState* st = new NoteState();
-    st->id = noteId;
-    st->title = noteTitle.empty() ? noteId : noteTitle;
-
-    const DWORD style = WS_POPUP | WS_THICKFRAME | WS_MINIMIZEBOX | WS_MAXIMIZEBOX | WS_CLIPCHILDREN;
-
-    HWND hwnd = CreateWindowExW(
-        WS_EX_APPWINDOW, kNoteClass, st->title.c_str(),
-        style,
-        CW_USEDEFAULT, CW_USEDEFAULT, 920, 580,
-        nullptr, nullptr, hInst, st);
-
-    if (hwnd) {
-        // Явно фиксируем заголовок для taskbar: при пустом title из IPC
-        // CreateWindowEx мог оставить окно без подписи.
-        SetWindowTextW(hwnd, st->title.c_str());
-        HICON taskbarIcon = (HICON)LoadImage(hInst, MAKEINTRESOURCE(101),
-            IMAGE_ICON, 0, 0, LR_DEFAULTSIZE | LR_SHARED);
-        if (taskbarIcon) {
-            SendMessageW(hwnd, WM_SETICON, ICON_BIG, (LPARAM)taskbarIcon);
-            SendMessageW(hwnd, WM_SETICON, ICON_SMALL, (LPARAM)taskbarIcon);
+    if (g_parkedNote && IsWindow(g_parkedNote)) {
+        NoteState* ps = (NoteState*)GetWindowLongPtr(g_parkedNote, GWLP_USERDATA);
+        if (ps && ps->parked && ps->pageReady && ps->controller && ps->webview) {
+            HWND hwnd = g_parkedNote;
+            g_parkedNote = nullptr;
+            ps->parked = false;
+            ps->id = noteId;
+            ps->title = noteTitle.empty() ? noteId : noteTitle;
+            ps->closePending = false;
+            ps->revealPending = true;
+            ps->pageReady = false;
+            ++ps->loadToken;
+            SetWindowTextW(hwnd, ps->title.c_str());
+            KillTimer(hwnd, kNoteFlushTimerId);
+            ps->controller->put_IsVisible(FALSE);
+            json load;
+            load["type"] = "NOTE_WINDOW_LOAD";
+            load["payload"]["id"] = W2U8(noteId);
+            load["payload"]["title"] = W2U8(ps->title);
+            load["payload"]["token"] = ps->loadToken;
+            PostJson(ps, load);
+            ShowWindow(hwnd, SW_SHOWNORMAL);
+            SetForegroundWindow(hwnd);
+            SetTimer(hwnd, kNoteRevealTimerId, 2000, nullptr);
+            return;
         }
-        g_openWindows.push_back(hwnd);
-        CenterOnScreen(hwnd);
-        BOOL dark = (GetRValue(Theme::Bg) < 0x80);
-        DwmSetWindowAttribute(hwnd, 20, &dark, sizeof(dark));
-        enum { DWMWA_WINDOW_CORNER_PREFERENCE = 33, DWMWCP_ROUND = 2 };
-        DWORD corner = DWMWCP_ROUND;
-        DwmSetWindowAttribute(hwnd, DWMWA_WINDOW_CORNER_PREFERENCE, &corner, sizeof(corner));
-        ShowWindow(hwnd, SW_SHOW);
-        UpdateWindow(hwnd);
-        SetForegroundWindow(hwnd);
+        g_parkedNote = nullptr;
     }
-    else {
-        // WM_CREATE не выполнялся — shared_ptr не создан, владеем вручную.
-        delete st;
+
+    CreateNoteWindow(parent, noteId, noteTitle, true);
+}
+
+void NativeNoteWindow_Prewarm(HWND parent, const std::wstring& noteId, const std::wstring& noteTitle) {
+    if (g_noteShutdown || noteId.empty()) return;
+    if (g_parkedNote && IsWindow(g_parkedNote)) return;
+    for (auto it = g_openWindows.begin(); it != g_openWindows.end(); ) {
+        if (!IsWindow(*it)) {
+            it = g_openWindows.erase(it);
+            continue;
+        }
+        NoteState* s = (NoteState*)GetWindowLongPtr(*it, GWLP_USERDATA);
+        if (s && (s->prewarm || s->parked)) return;
+        ++it;
     }
+    CreateNoteWindow(parent, noteId, noteTitle, false);
 }

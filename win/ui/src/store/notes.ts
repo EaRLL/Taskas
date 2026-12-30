@@ -204,6 +204,10 @@ export const NotesProvider: React.FC<{children: React.ReactNode}>=({
     return React.createElement(NotesContext.Provider,{value},children);
 };
 
+export function useNotesOptional(): NotesContextValue | null {
+    return useContext(NotesContext);
+}
+
 export function useNotes(): NotesContextValue {
     const v=useContext(NotesContext);
     if(!v) {

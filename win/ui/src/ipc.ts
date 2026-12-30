@@ -32,9 +32,23 @@ function getBridge(): WebViewBridge | null {
     return g.chrome?.webview ?? null;
 }
 
+// Несколько провайдеров на старте просят одни и те же настройки.
+// Ответ C++ широковещательный, поэтому одинаковые запросы в пределах
+// короткого окна можно схлопнуть в один (иначе 5-6 GET_SETTINGS подряд).
+const lastSharedRequestAt: Record<string, number> = {};
+function isDuplicateSharedRequest(type: string): boolean {
+    if(type!=='GET_SETTINGS'&&type!=='GET_MARKDOWN_EXTRAS') return false;
+    const now=performance.now();
+    const prev=lastSharedRequestAt[type];
+    if(prev!==undefined&&now-prev<80) return true;
+    lastSharedRequestAt[type]=now;
+    return false;
+}
+
 // Отправить сообщение в C++. Если мы в браузере (нет WebView2) —
 // логируем в консоль (удобно при разработке через npm run dev).
 export function sendMessage(type: string, payload?: unknown): void {
+    if(payload===undefined&&isDuplicateSharedRequest(type)) return;
     const msg: IpcMessage = payload === undefined
         ? { type }
         : { type, payload };

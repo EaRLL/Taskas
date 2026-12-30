@@ -24,6 +24,10 @@ namespace UiHost {
     // (нет Runtime, нет прав, не нашли index.html и т.п.).
     bool Initialize(HWND parent, const std::wstring& uiIndexPath);
 
+    // Заранее поднять окружение WebView2, пока окно ещё не создано:
+    // запуск браузерного процесса перекрывается с загрузкой данных и PIN.
+    void PrewarmEnvironment();
+
     // Позиция и размеры (в клиентских координатах родителя).
     void SetBounds(int x, int y, int w, int h);
 

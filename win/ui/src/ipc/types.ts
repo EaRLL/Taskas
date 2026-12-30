@@ -164,6 +164,10 @@ export interface TagCountPayload {
 export interface NoteTextPayload {
     id: string;
     text: string;
+    /** Заголовок заметки: окно получает его вместе с текстом, без GET_NOTES. */
+    title?: string;
+    /** false — заметка удалена/не найдена; окно показывает сообщение, а не пустой редактор. */
+    found?: boolean;
     /** Полный путь папки заметки для шапки; "" — без папки. */
     folderPath?: string;
     /** Поколение заметки (для сверки без передачи текста). */
@@ -172,6 +176,14 @@ export interface NoteTextPayload {
     scrollPos?: number;
     scrollMax?: number;
     error?: string;
+}
+
+/** PAYLOAD NOTE_WINDOW_LOAD: скрытое окно заметки переключается на другую. */
+export interface NoteWindowLoadPayload {
+    id: string;
+    title?: string;
+    /** Токен загрузки: NOTE_UI_READY должен вернуть его же. */
+    token?: number;
 }
 
 /** Активность одной заметки в локальной таблице note_activity. */
@@ -335,6 +347,12 @@ export function isCANVASES_UPDATED(msg: unknown): msg is {type: 'CANVASES_UPDATE
 export function isNOTE_TEXT(msg: unknown): msg is {type: 'NOTE_TEXT'; payload: NoteTextPayload} {
     return typeof msg==='object'&&msg!==null&&
         (msg as {type?: string}).type==='NOTE_TEXT'&&
+        typeof (msg as {payload?: {id?: unknown}}).payload?.id==='string';
+}
+
+export function isNOTE_WINDOW_LOAD(msg: unknown): msg is {type: 'NOTE_WINDOW_LOAD'; payload: NoteWindowLoadPayload} {
+    return typeof msg==='object'&&msg!==null&&
+        (msg as {type?: string}).type==='NOTE_WINDOW_LOAD'&&
         typeof (msg as {payload?: {id?: unknown}}).payload?.id==='string';
 }
 

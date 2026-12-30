@@ -33,6 +33,8 @@ const SIDEBAR_KEY='taskas.notes.sidebarWidth';
 const MIN_SIDEBAR=220;
 const MIN_CONTENT=480;
 const SPLITTER=10;
+// Прогрев скрытого окна заметки запрашиваем один раз за жизнь окна.
+let prewarmRequested=false;
 
 const FOLDER_COLORS=[
     '#2B2A27','#5A5750','#8C877D','#B3A898','#D6CCBC',
@@ -251,6 +253,19 @@ const NotesPanel: React.FC<Props>=({disabled}) => {
         createNote,deleteNote,moveNote,
         createFolder,renameFolder,moveFolder,deleteFolder,
     }=useNotes();
+
+    // Пока пользователь выбирает заметку, заранее поднимаем WebView2.
+    // Окно остаётся скрытым; повторное открытие заметок станет быстрым.
+    useEffect(() => {
+        if(prewarmRequested||disabled||notes.length===0) return;
+        const note=notes[0];
+        const timer=window.setTimeout(() => {
+            if(prewarmRequested) return;
+            prewarmRequested=true;
+            sendMessage('PREWARM_NOTE_WINDOW',{id:note.id,title:note.title});
+        },300);
+        return () => window.clearTimeout(timer);
+    },[notes,disabled]);
 
     const [view,setView]=useState<FolderView>('all');
     const [mode,setMode]=useState<'folders'|'overview'>('folders');

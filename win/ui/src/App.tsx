@@ -2,7 +2,7 @@
 import React,{useCallback,useEffect,useRef,useState} from 'react';
 import {sendMessage,onMessage} from './ipc';
 import {TasksProvider,useTasks} from './store/tasks';
-import {NotesProvider,useNotes} from './store/notes';
+import {NotesProvider} from './store/notes';
 import {ShareProvider} from './store/share';
 import {CanvasesProvider} from './store/canvases';
 import {ThemeProvider} from './store/theme';
@@ -24,7 +24,10 @@ import TaskViewSwitch,{type TaskView} from './components/TaskViewSwitch';
 import AddEditTaskDialog from './components/dialogs/AddEditTaskDialog';
 import SettingsDialog from './components/dialogs/SettingsDialog';
 import TaskDateDialog from './components/dialogs/TaskDateDialog';
-import {Task,isSETTINGS,isWINDOW_STATE,isMARKDOWN_EXTRAS,MarkdownAsset} from './ipc/types';
+import {
+    Note,NoteTextPayload,Task,
+    isERROR,isFLUSH_NOTE,isMARKDOWN_EXTRAS,isNOTE_TEXT,isNOTE_WINDOW_LOAD,isSETTINGS,isWINDOW_STATE,MarkdownAsset,
+} from './ipc/types';
 import {YMD} from './lib/calendar';
 import {
     DEFAULT_BOARD_FIXED_WIDTH,
@@ -52,32 +55,65 @@ const SYNC_STUCK_MS=120000;
 type ScriptIssue={name: string; message: string};
 
 const StandaloneNoteWindow: React.FC<{noteId: string}>=({noteId}) => {
-    const {notes,loading}=useNotes();
-    // Если список заметок не пришёл вовсе, не показываем вечное «Загрузка...».
+    const [payload,setPayload]=useState<NoteTextPayload|null>(null);
+    const [loadError,setLoadError]=useState<string|null>(null);
+    // Если текст не пришёл вовсе, не показываем вечное «Загрузка...».
     const [waitedTooLong,setWaitedTooLong]=useState(false);
+    // Пока редактор не смонтирован (загрузка/заметка не найдена), закрытие
+    // всё равно подтверждаем, иначе окно ждёт 5-секундный таймер.
+    const editorMountedRef=useRef(false);
+    editorMountedRef.current=!!(payload&&payload.found!==false);
+    useEffect(() => onMessage((msg) => {
+        if(isFLUSH_NOTE(msg)&&!editorMountedRef.current) {
+            sendMessage('NOTE_FLUSH_RESULT',{ok:true});
+        }
+    }),[]);
     useEffect(() => {
+        setPayload(null);
+        setLoadError(null);
+        setWaitedTooLong(false);
+        const off=onMessage((msg) => {
+            if(isNOTE_TEXT(msg)&&msg.payload.id===noteId) {
+                setPayload(msg.payload);
+                setLoadError(null);
+            } else if(isERROR(msg)&&msg.payload.op==='note_text'&&
+                (!msg.payload.id||msg.payload.id===noteId)) {
+                setLoadError(msg.payload.message);
+            }
+        });
+        sendMessage('GET_NOTE_TEXT',{id:noteId});
         const t=window.setTimeout(() => setWaitedTooLong(true),6000);
-        return () => window.clearTimeout(t);
+        return () => {
+            off();
+            window.clearTimeout(t);
+        };
+    },[noteId]);
+    const saveNoteText=useCallback((id: string,title: string,text: string) => {
+        sendMessage('SAVE_NOTE_TEXT',{id,title,text});
     },[]);
 
-    const note=notes.find((n) => n.id===noteId);
-
-    if(!note) {
-        if(loading&&!waitedTooLong) {
+    if(!payload||payload.found===false) {
+        if(!loadError&&!waitedTooLong) {
             return <div style={{padding: 20,color: 'var(--taskas-text)'}}>{t('lng_loading')}</div>;
         }
         return (
             <div style={{padding: 20,color: 'var(--taskas-text)'}}>
-                <div>{t('lng_note_found_may_deleted')}</div>
+                <div>{loadError??t('lng_note_found_may_deleted')}</div>
                 <button className="modal-btn" style={{marginTop: 12}} onClick={() => window.close()}>
                     {t('lng_close')}
                 </button>
             </div>
         );
     }
+    const note: Note={
+        id: noteId,
+        title: payload.title||noteId,
+        folderId: '',
+        modified: payload.modified??'',
+    };
     return (
         <div style={{height: '100vh',width: '100vw',background: 'var(--taskas-bg)',display: 'flex',flexDirection: 'column'}}>
-            <NoteWindow note={note} onClose={() => window.close()} standalone/>
+            <NoteWindow note={note} onClose={() => window.close()} onSaveText={saveNoteText} standalone/>
         </div>
     );
 };
@@ -243,8 +279,6 @@ const AppInner: React.FC=() => {
         return off;
     },[]);
 
-    const noteIdFromUrl=(window as any).__taskas_note_id as string|undefined;
-
     const {status: syncStatus}=useSyncStatus();
     const isSyncing=syncStatus
         ? syncStatus.stage>=1&&syncStatus.stage<=6
@@ -317,12 +351,6 @@ const AppInner: React.FC=() => {
     useEffect(() => {
         if(!boardAvailable&&taskView!=='list') setTaskView('list');
     }, [boardAvailable,taskView]);
-
-    // Условный return — только после всех хуков (иначе при динамическом
-    // note id React меняет число хуков между рендерами).
-    if(noteIdFromUrl) {
-        return <StandaloneNoteWindow noteId={noteIdFromUrl} />;
-    }
 
     const stageHint=syncStatus?.stage ? t('lng_stage',{stage:syncStatus.stage}) : '';
     const sectionLabel=tab==='tasks'
@@ -558,7 +586,35 @@ const AppInner: React.FC=() => {
 };
 
 const App: React.FC=() => {
+    const initialNoteId=(window as any).__taskas_note_id as string|undefined;
+    const [noteWindow,setNoteWindow]=useState<{id:string;rev:number;token:number}|null>(
+        initialNoteId?{id:initialNoteId,rev:0,token:0}:null);
     const [scriptIssues,setScriptIssues]=useState<ScriptIssue[]>([]);
+
+    // C++ переиспользует скрытое окно заметки: по NOTE_WINDOW_LOAD редактор
+    // перемонтируется под новый id и заново получает текст.
+    useEffect(() => {
+        if(!initialNoteId) return;
+        return onMessage((msg) => {
+            if(isNOTE_WINDOW_LOAD(msg)) {
+                const id=msg.payload.id;
+                const token=typeof msg.payload.token==='number'? msg.payload.token:0;
+                setNoteWindow((prev) => ({id,rev:(prev?.rev??0)+1,token}));
+            }
+        });
+    },[initialNoteId]);
+
+    // UI готов принять новую заметку; после переключения скрытого окна
+    // C++ показывает WebView только по этому сигналу.
+    useEffect(() => {
+        if(!noteWindow) return;
+        sendMessage('NOTE_UI_READY',{
+            id:noteWindow.id,
+            rev:noteWindow.rev,
+            token:noteWindow.token,
+        });
+    },[noteWindow]);
+
     const handleScriptIssue=useCallback((issue: ScriptIssue) => {
         setScriptIssues((prev) => {
             if(prev.some((p) => p.name===issue.name&&p.message===issue.message)) {
@@ -587,18 +643,28 @@ const App: React.FC=() => {
                 </div>
             )}
             <ThemeProvider>
-                <SyncStatusProvider>
-                    <TasksProvider>
-                        <NotesProvider>
-                            <ShareProvider>
-                                <CanvasesProvider>
-                                    <MarkdownExtras onIssue={handleScriptIssue} />
-                                    <AppInner />
-                                </CanvasesProvider>
-                            </ShareProvider>
-                        </NotesProvider>
-                    </TasksProvider>
-                </SyncStatusProvider>
+                {noteWindow ? (
+                    <>
+                        <MarkdownExtras onIssue={handleScriptIssue} />
+                        <StandaloneNoteWindow
+                            key={`${noteWindow.id}:${noteWindow.rev}`}
+                            noteId={noteWindow.id}
+                        />
+                    </>
+                ) : (
+                    <SyncStatusProvider>
+                        <TasksProvider>
+                            <NotesProvider>
+                                <ShareProvider>
+                                    <CanvasesProvider>
+                                        <MarkdownExtras onIssue={handleScriptIssue} />
+                                        <AppInner />
+                                    </CanvasesProvider>
+                                </ShareProvider>
+                            </NotesProvider>
+                        </TasksProvider>
+                    </SyncStatusProvider>
+                )}
             </ThemeProvider>
         </>
     );

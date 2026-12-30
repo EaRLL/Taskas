@@ -10,7 +10,7 @@ import {
     isNOTE_WINDOW_STATE,
 } from '../ipc/types';
 import {sendMessage,onMessage} from '../ipc';
-import {useNotes} from '../store/notes';
+import {useNotesOptional} from '../store/notes';
 import RenderedMarkdown from '../lib/markdown';
 import {
     wrapSelection,
@@ -27,6 +27,7 @@ import './notes.css';
 interface Props {
     note: Note;
     onClose: () => void;
+    onSaveText?: (id: string,title: string,text: string) => void;
     initialX?: number;
     initialY?: number;
     standalone?: boolean;
@@ -64,12 +65,19 @@ function breadcrumbFromPath(rawPath: string, hasFolder: boolean): string {
 const NoteWindow: React.FC<Props>=({
     note,
     onClose,
+    onSaveText,
     initialX=60,
     initialY=60,
     standalone=false,
     disabled=false
 }) => {
-    const {saveNoteText,folders}=useNotes();
+    const notesStore=useNotesOptional();
+    const folders=notesStore?.folders??[];
+    const resolvedSaveNoteText=onSaveText??notesStore?.saveNoteText;
+    if(!resolvedSaveNoteText) {
+        throw new Error('NoteWindow must be inside <NotesProvider> or receive onSaveText');
+    }
+    const saveNoteText: (id: string,title: string,text: string) => void=resolvedSaveNoteText;
     const [tab,setTab]=useState<'edit'|'view'>('view');
     const [maximized,setMaximized]=useState(false);
     const [folderPath,setFolderPath]=useState('');
@@ -234,7 +242,12 @@ const NoteWindow: React.FC<Props>=({
             // поставил pending: NOTE_SYNCED придёт отдельно.
             setSyncState(prev => prev==='pending'? 'pending':'idle');
         }
-        sendFlushResult(true);
+        // Закрытие подтверждаем только когда все сохранения подтверждены
+        // и более свежих несохранённых правок нет.
+        if(flushPendingRef.current&&!stillSending) {
+            if(stillDirty) beginSave(textRef.current);
+            else sendFlushResult(true);
+        }
     }
 
     // Отправить текст на сохранение (кнопка и автосохранение).
@@ -430,7 +443,10 @@ const NoteWindow: React.FC<Props>=({
                         }
                         setSaveError(null);
                         setSaveState(textRef.current===originalRef.current? 'saved':'idle');
-                        sendFlushResult(true);
+                        if(flushPendingRef.current) {
+                            if(textRef.current===originalRef.current) sendFlushResult(true);
+                            else beginSave(textRef.current);
+                        }
                     } else {
                         applySaveConfirmed(!!msg.payload.cloudPending);
                     }
@@ -457,8 +473,10 @@ const NoteWindow: React.FC<Props>=({
                 const needSave=!g.disabled&&!g.loading&&!g.loadError&&
                     dirtyRef.current&&textRef.current!==originalRef.current;
                 if(!needSave) {
-                    if(sentQueueRef.current.length>0) flushPendingRef.current=true;
-                    else sendFlushResult(true);
+                    // C++ ждёт NOTE_FLUSH_RESULT; без флага sendFlushResult
+                    // молча выходил, и окно закрывалось только по таймеру.
+                    flushPendingRef.current=true;
+                    if(sentQueueRef.current.length===0) sendFlushResult(true);
                     return;
                 }
                 flushPendingRef.current=true;

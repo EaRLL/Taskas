@@ -1841,6 +1841,16 @@ namespace Ipc {
             NativeNoteWindow_Open(g_hMainWnd, id, title);
             return;
         }
+        if (type == "PREWARM_NOTE_WINDOW") {
+            // Подсказка от UI: заранее поднять скрытое окно заметки, пока
+            // пользователь выбирает заметку в списке. Ошибки не критичны.
+            if (!j.contains("payload") || !j["payload"].is_object()) return;
+            std::wstring id = U82W(j["payload"].value("id", std::string{}));
+            std::wstring title = U82W(j["payload"].value("title", std::string{}));
+            if (id.empty() || !NotesStore_IsValidId(id)) return;
+            NativeNoteWindow_Prewarm(g_hMainWnd, id, title);
+            return;
+        }
         if (type == "NOTE_SCROLL") {
             // Прокрутка в режиме просмотра: обновляем локальную активность
             // без инкремента view_count. Ответ не нужен, ошибки — в debug-лог.

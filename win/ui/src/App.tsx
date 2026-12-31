@@ -15,6 +15,7 @@ import CalendarPanel from './components/CalendarPanel';
 import TagCloud from './components/TagCloud';
 import NotesPanel from './components/NotesPanel';
 import NoteWindow from './components/NoteWindow';
+import TagSearchWindow from './components/TagSearchWindow';
 import SharePanel from './components/SharePanel';
 import CanvasPanel from './components/CanvasPanel';
 import StatusBar from './components/StatusBar';
@@ -587,6 +588,8 @@ const AppInner: React.FC=() => {
 
 const App: React.FC=() => {
     const initialNoteId=(window as any).__taskas_note_id as string|undefined;
+    const initialTagRaw=(window as any).__taskas_tag as string|undefined;
+    const initialTag=typeof initialTagRaw==='string'? initialTagRaw.trim():'';
     const [noteWindow,setNoteWindow]=useState<{id:string;rev:number;token:number}|null>(
         initialNoteId?{id:initialNoteId,rev:0,token:0}:null);
     const [scriptIssues,setScriptIssues]=useState<ScriptIssue[]>([]);
@@ -643,7 +646,9 @@ const App: React.FC=() => {
                 </div>
             )}
             <ThemeProvider>
-                {noteWindow ? (
+                {initialTag ? (
+                    <TagSearchWindow tag={initialTag}/>
+                ) : noteWindow ? (
                     <>
                         <MarkdownExtras onIssue={handleScriptIssue} />
                         <StandaloneNoteWindow

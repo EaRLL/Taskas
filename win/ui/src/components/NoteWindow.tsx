@@ -3,6 +3,7 @@ import {
     Note,
     isNOTE_TEXT,
     isNOTE_SAVE_RESULT,
+    isNOTE_RENAME_RESULT,
     isNOTE_SYNCED,
     isNOTES_UPDATED,
     isFLUSH_NOTE,
@@ -39,6 +40,8 @@ type SyncState='idle'|'pending'|'synced'|'failed';
 
 // Общий счётчик z-index: клик по окну поднимает его поверх остальных.
 let topZ=100;
+const NOTE_TITLE_MAX=120;
+const TITLE_SAVE_DEBOUNCE_MS=650;
 
 function folderPathFromStore(folders: {id:string;parentId:string;name:string}[], folderId?: string): string {
     if(!folderId) return '';
@@ -88,12 +91,25 @@ const NoteWindow: React.FC<Props>=({
     const [saveError,setSaveError]=useState<string|null>(null);
     const [dirty,setDirty]=useState(false);
     const [loadError,setLoadError]=useState<string|null>(null);
+    const [title,setTitle]=useState(note.title);
+    const [titleSaving,setTitleSaving]=useState(false);
+    const [titleError,setTitleError]=useState<string|null>(null);
+    const [statusNotice,setStatusNotice]=useState<{text:string;error:boolean}|null>(null);
 
     // Актуальные значения для async-колбэков (state в замыкании устаревает).
     const textRef=useRef('');
     const originalRef=useRef('');
     const dirtyRef=useRef(false);
     const setDirtyBoth=(v: boolean) => { dirtyRef.current=v; setDirty(v); };
+    // Заголовок сохраняется отдельным RENAME_NOTE; очередь не смешивается
+    // с автосохранением текста. В полёте всегда не более одного запроса.
+    const titleRef=useRef(note.title);
+    const savedTitleRef=useRef(note.title);
+    const titleSentRef=useRef(note.title);
+    const titleInFlightRef=useRef(false);
+    const titleFlushPendingRef=useRef(false);
+    const titleTimerRef=useRef<number|null>(null);
+    const statusNoticeTimerRef=useRef<number|null>(null);
 
     // Кастомная шапка нативного окна заметки: состояние maximize и команды
     // окну идут напрямую в NativeNoteWindow, минуя главное окно.
@@ -105,6 +121,56 @@ const NoteWindow: React.FC<Props>=({
         sendMessage('NOTE_WINDOW_GET_STATE');
         return off;
     },[standalone]);
+
+    // Имя заметки, как и имя холста, сохраняется после короткой паузы в наборе.
+    useEffect(() => {
+        if(loading||loadError||disabled) return;
+        if(titleTimerRef.current!==null) {
+            window.clearTimeout(titleTimerRef.current);
+            titleTimerRef.current=null;
+        }
+        const trimmed=title.trim();
+        if(!trimmed||trimmed===savedTitleRef.current||titleInFlightRef.current) return;
+        titleTimerRef.current=window.setTimeout(() => {
+            titleTimerRef.current=null;
+            if(titleRef.current.trim()===trimmed) requestTitleSave();
+        },TITLE_SAVE_DEBOUNCE_MS);
+        return () => {
+            if(titleTimerRef.current!==null) {
+                window.clearTimeout(titleTimerRef.current);
+                titleTimerRef.current=null;
+            }
+        };
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    },[title,loading,loadError,disabled]);
+
+    // Временное сообщение в статусбаре для JS-расширений Markdown:
+    // window.dispatchEvent(new CustomEvent('taskas-note-status',
+    //   {detail:{text:'…', tone:'error', timeoutMs:4000}})).
+    useEffect(() => {
+        const onNoteStatus=(e: Event) => {
+            const detail=(e as CustomEvent<{text?:unknown;tone?:unknown;timeoutMs?:unknown}>).detail;
+            if(!detail||typeof detail.text!=='string'||!detail.text.trim()) return;
+            const error=detail.tone==='error';
+            const timeout=typeof detail.timeoutMs==='number'&&
+                Number.isFinite(detail.timeoutMs)&&detail.timeoutMs>0
+                ? Math.min(detail.timeoutMs,10000) : 3000;
+            if(statusNoticeTimerRef.current!==null) window.clearTimeout(statusNoticeTimerRef.current);
+            setStatusNotice({text:detail.text,error});
+            statusNoticeTimerRef.current=window.setTimeout(() => {
+                statusNoticeTimerRef.current=null;
+                setStatusNotice(null);
+            },timeout);
+        };
+        window.addEventListener('taskas-note-status',onNoteStatus);
+        return () => {
+            window.removeEventListener('taskas-note-status',onNoteStatus);
+            if(statusNoticeTimerRef.current!==null) {
+                window.clearTimeout(statusNoticeTimerRef.current);
+                statusNoticeTimerRef.current=null;
+            }
+        };
+    },[]);
 
     // Тексты, отправленные на сохранение и ещё не подтверждённые C++.
     // Очередь (а не одно поле), потому что при закрытии окна FLUSH_NOTE может
@@ -151,6 +217,24 @@ const NoteWindow: React.FC<Props>=({
         if (!flushPendingRef.current) return;
         flushPendingRef.current=false;
         sendMessage('NOTE_FLUSH_RESULT',{ok});
+    }
+
+    function sendTitleRequest(value: string) {
+        titleInFlightRef.current=true;
+        titleSentRef.current=value;
+        setTitleSaving(true);
+        setTitleError(null);
+        sendMessage('RENAME_NOTE',{id:note.id,title:value});
+    }
+
+    // true — заголовок ещё не подтверждён (запрос отправлен или уже в полёте).
+    function requestTitleSave(): boolean {
+        const desired=titleRef.current.trim();
+        if(desired&&desired!==savedTitleRef.current) {
+            if(!titleInFlightRef.current) sendTitleRequest(desired);
+            return true;
+        }
+        return titleInFlightRef.current;
     }
 
     function clearSaveTimer() {
@@ -266,7 +350,7 @@ const NoteWindow: React.FC<Props>=({
         setSyncState('idle');
         setSaveError(null);
         armSaveTimer();
-        saveNoteText(note.id,note.title,saveText);
+        saveNoteText(note.id,savedTitleRef.current,saveText);
     }
 
     const [pos,setPos]=useState({x: initialX,y: initialY});
@@ -340,6 +424,19 @@ const NoteWindow: React.FC<Props>=({
         setSyncState('idle');
         setSaveError(null);
         setDirtyBoth(false);
+        const initialTitle=note.title||note.id;
+        titleRef.current=initialTitle;
+        savedTitleRef.current=initialTitle;
+        titleSentRef.current=initialTitle;
+        titleInFlightRef.current=false;
+        titleFlushPendingRef.current=false;
+        setTitle(initialTitle);
+        setTitleSaving(false);
+        setTitleError(null);
+        if(titleTimerRef.current!==null) {
+            window.clearTimeout(titleTimerRef.current);
+            titleTimerRef.current=null;
+        }
         sentQueueRef.current=[];
         pendingSelRef.current=null;
         clearProbe();
@@ -363,6 +460,30 @@ const NoteWindow: React.FC<Props>=({
             typingBurst.current.timer=null;
         }
 
+        const runFlushText=() => {
+            const g=saveGuardRef.current;
+            const needSave=!g.disabled&&!g.loading&&!g.loadError&&
+                dirtyRef.current&&textRef.current!==originalRef.current;
+            if(!needSave) {
+                if(sentQueueRef.current.length===0) sendFlushResult(true);
+                return;
+            }
+            if(lastSent()===textRef.current) return;   // сохранение уже в полёте
+            if(probeRef.current) {
+                clearProbe();
+                beginSave(textRef.current);
+            } else {
+                requestProbe(() => {
+                    if(textRef.current!==originalRef.current) {
+                        beginSave(textRef.current);
+                    }
+                    else {
+                        sendFlushResult(true);
+                    }
+                },150);
+            }
+        };
+
         const off=onMessage((msg) => {
             if(import.meta.env.DEV) console.log('[NoteWindow] msg:',msg);
             if(isNOTE_TEXT(msg)&&msg.payload.id===note.id) {
@@ -382,6 +503,14 @@ const NoteWindow: React.FC<Props>=({
                     setSaveError(null);
                     setSyncState('idle');
                     setLoading(false);
+                    const freshTitle=(msg.payload.title??'').trim();
+                    if(freshTitle) {
+                        titleRef.current=freshTitle;
+                        savedTitleRef.current=freshTitle;
+                        titleSentRef.current=freshTitle;
+                        setTitle(freshTitle);
+                        setTitleError(null);
+                    }
                     acceptScroll(msg.payload);
                     return;
                 }
@@ -420,6 +549,16 @@ const NoteWindow: React.FC<Props>=({
                 // Поздний ответ не должен затирать несохранённый черновик
                 // (в т.ч. текст, набранный во время сохранения).
                 if(dirtyRef.current||sentQueueRef.current.length>0) return;
+                const loadedTitle=(msg.payload.title??'').trim();
+                const currentTitle=titleRef.current.trim();
+                const titleDirty=!!currentTitle&&currentTitle!==savedTitleRef.current;
+                if(loadedTitle&&!titleDirty&&!titleInFlightRef.current) {
+                    titleRef.current=loadedTitle;
+                    savedTitleRef.current=loadedTitle;
+                    titleSentRef.current=loadedTitle;
+                    setTitle(loadedTitle);
+                    setTitleError(null);
+                }
                 setText(msg.payload.text);
                 textRef.current=msg.payload.text;
                 originalRef.current=msg.payload.text;
@@ -469,30 +608,37 @@ const NoteWindow: React.FC<Props>=({
                 // Окно закрывают: C++ ждёт явный NOTE_FLUSH_RESULT и только
                 // затем уничтожает окно. При конфликте/ошибке окно остаётся
                 // открытым с уже существующими элементами решения конфликта.
-                const g=saveGuardRef.current;
-                const needSave=!g.disabled&&!g.loading&&!g.loadError&&
-                    dirtyRef.current&&textRef.current!==originalRef.current;
-                if(!needSave) {
-                    // C++ ждёт NOTE_FLUSH_RESULT; без флага sendFlushResult
-                    // молча выходил, и окно закрывалось только по таймеру.
-                    flushPendingRef.current=true;
-                    if(sentQueueRef.current.length===0) sendFlushResult(true);
+                flushPendingRef.current=true;
+                const desired=titleRef.current.trim();
+                if(!desired) {
+                    titleRef.current=savedTitleRef.current;
+                    setTitle(savedTitleRef.current);
+                    setTitleError(null);
+                }
+                if(requestTitleSave()) {
+                    // Сначала дожидаемся сохранения имени, потом флашим текст.
+                    titleFlushPendingRef.current=true;
                     return;
                 }
-                flushPendingRef.current=true;
-                if(lastSent()===textRef.current) return;   // сохранение уже в полёте
-                if(probeRef.current) {
-                    clearProbe();
-                    beginSave(textRef.current);
+                runFlushText();
+            } else if(isNOTE_RENAME_RESULT(msg)&&msg.payload.id===note.id) {
+                titleInFlightRef.current=false;
+                setTitleSaving(false);
+                if(msg.payload.ok) {
+                    savedTitleRef.current=(msg.payload.title??titleSentRef.current).trim();
+                    setTitleError(null);
+                    if(requestTitleSave()) return;
                 } else {
-                    requestProbe(() => {
-                        if(textRef.current!==originalRef.current) {
-                            beginSave(textRef.current);
-                        }
-                        else {
-                            sendFlushResult(true);
-                        }
-                    },150);
+                    setTitleError(msg.payload.error??t('lng_failed_save'));
+                    if(titleFlushPendingRef.current) {
+                        titleFlushPendingRef.current=false;
+                        sendFlushResult(false);
+                        return;
+                    }
+                }
+                if(titleFlushPendingRef.current) {
+                    titleFlushPendingRef.current=false;
+                    runFlushText();
                 }
             } else if(isNOTE_SYNCED(msg)) {
                 // NOTE_SYNCED глобальный (без id заметки): не трогаем окна,
@@ -523,8 +669,48 @@ const NoteWindow: React.FC<Props>=({
             off();
             clearSaveTimer();
             clearProbe();
+            if(titleTimerRef.current!==null) {
+                window.clearTimeout(titleTimerRef.current);
+                titleTimerRef.current=null;
+            }
         };
     },[note.id]);
+
+    const handleTitleChange=(e: React.ChangeEvent<HTMLInputElement>) => {
+        titleRef.current=e.target.value;
+        setTitle(e.target.value);
+        setTitleError(null);
+    };
+
+    const handleTitleBlur=() => {
+        const raw=titleRef.current;
+        const trimmed=raw.trim();
+        setTitleError(null);
+        if(!trimmed) {
+            titleRef.current=savedTitleRef.current;
+            setTitle(savedTitleRef.current);
+            return;
+        }
+        if(trimmed!==raw) {
+            titleRef.current=trimmed;
+            setTitle(trimmed);
+        }
+        if(titleInFlightRef.current) return;
+        if(trimmed!==savedTitleRef.current) requestTitleSave();
+    };
+
+    const handleTitleKeyDown=(e: React.KeyboardEvent<HTMLInputElement>) => {
+        if(e.key==='Enter') {
+            e.preventDefault();
+            e.currentTarget.blur();
+        } else if(e.key==='Escape') {
+            e.preventDefault();
+            titleRef.current=savedTitleRef.current;
+            setTitle(savedTitleRef.current);
+            setTitleError(null);
+            e.currentTarget.blur();
+        }
+    };
 
     const handleChange=(e: React.ChangeEvent<HTMLTextAreaElement>) => {
         const v=e.target.value;
@@ -769,7 +955,7 @@ const NoteWindow: React.FC<Props>=({
                 textRef.current!==originalRef.current&&
                 lastSent()!==textRef.current) {
                 sentQueueRef.current.push(textRef.current);
-                saveNoteText(note.id,note.title,textRef.current);
+                saveNoteText(note.id,savedTitleRef.current,textRef.current);
             }
         };
         const onVisibility=() => {
@@ -919,6 +1105,8 @@ const NoteWindow: React.FC<Props>=({
     } else {
         statusText=t('lng_done');
     }
+    const footerStatusText=statusNotice?statusNotice.text:statusText;
+    const footerStatusIsError=statusNotice?statusNotice.error:statusIsError;
 
     const storeFolderPath=folderPathFromStore(folders,note.folderId);
     const rawFolderPath=(folderPath||storeFolderPath).trim();
@@ -960,8 +1148,27 @@ style={{cursor:'default'}}
                         </svg>
                     </span>
                     <div className="note-head-text">
-                        <div className="note-floating-title" title={note.title}>{note.title}</div>
-                        {breadcrumb&&(
+                        <input
+                            className={`note-title-input${titleError? ' has-error':''}`}
+                            value={title}
+                            maxLength={NOTE_TITLE_MAX}
+                            placeholder={t('lng_note_name')}
+                            aria-label={t('lng_note_name')}
+                            aria-busy={titleSaving}
+                            title={titleError??t('lng_note_name')}
+                            disabled={disabled||loading||!!loadError}
+                            autoComplete="off"
+                            spellCheck={false}
+                            onChange={handleTitleChange}
+                            onBlur={handleTitleBlur}
+                            onKeyDown={handleTitleKeyDown}
+                            onMouseDown={(e) => e.stopPropagation()}
+                        />
+                        {titleError ? (
+                            <div className="note-head-breadcrumb note-head-error" role="alert" title={titleError}>
+                                {titleError}
+                            </div>
+                        ) : breadcrumb&&(
                             <div className="note-head-breadcrumb" title={breadcrumb}>{breadcrumb}</div>
                         )}
                     </div>
@@ -1090,7 +1297,7 @@ onKeyDown={(e) => {
                 )}
 </div>
 
-    <div className={`note-footer${statusIsError? ' error':''}`}>
+    <div className={`note-footer${footerStatusIsError? ' error':''}`}>
         <div className="note-wordcount">{wordLabel}</div>
         <div className="note-footer-right">
             {saveState==='conflict'&&(
@@ -1113,7 +1320,7 @@ onKeyDown={(e) => {
                     {t('lng_retry')}
                 </button>
             )}
-            <div className="note-status" role="status" aria-live="polite">{statusText}</div>
+            <div className="note-status" role="status" aria-live="polite">{footerStatusText}</div>
         </div>
     </div>
             </div>

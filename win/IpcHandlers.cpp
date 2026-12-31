@@ -769,37 +769,54 @@ namespace Ipc {
         return true;
     }
 
-    // Полный канонический путь к ассету рядом с .exe. false — имя недопустимо
-    // либо после канонизации путь оказался вне каталога приложения.
+    // Полный канонический путь к ассету: рядом с .exe или в подпапке ui.
+    // false — имя недопустимо либо путь оказался вне каталога приложения.
     static bool ResolveAssetPath(const std::wstring& name, std::wstring& outFull) {
         outFull.clear();
         if (!IsSimpleAssetName(name)) return false;
         const std::wstring exeDir = AppPaths::ExeDir();
         if (exeDir.empty()) return false;
-        const std::wstring joined = exeDir +
-            (exeDir.back() == L'\\' ? L"" : L"\\") + name;
 
         wchar_t dirBuf[MAX_PATH] = {};
         const DWORD dirLen = GetFullPathNameW(exeDir.c_str(), MAX_PATH,
             dirBuf, nullptr);
         if (dirLen == 0 || dirLen >= MAX_PATH) return false;
-        wchar_t pathBuf[MAX_PATH] = {};
-        const DWORD pathLen = GetFullPathNameW(joined.c_str(), MAX_PATH,
-            pathBuf, nullptr);
-        if (pathLen == 0 || pathLen >= MAX_PATH) return false;
-
         std::wstring dir(dirBuf, dirLen);
-        std::wstring path(pathBuf, pathLen);
         if (dir.back() != L'\\') dir += L'\\';
-        if (path.size() <= dir.size()) return false;
-        // Префикс каталога проверяем без учёта регистра: окончательный путь
-        // обязан лежать внутри ExeDir.
-        if (CompareStringOrdinal(path.c_str(), (int)dir.size(),
-            dir.c_str(), (int)dir.size(), TRUE) != CSTR_EQUAL) {
-            return false;
+        const std::wstring base = exeDir +
+            (exeDir.back() == L'\\' ? L"" : L"\\");
+        // Сначала файл рядом с .exe (как было), затем — в подпапке ui:
+        // расширения могут лежать вместе с остальными файлами интерфейса.
+        const std::wstring candidates[2] = {
+            base + name,
+            base + L"ui\\" + name,
+        };
+        std::wstring firstValid;
+        for (int i = 0; i < 2; ++i) {
+            wchar_t pathBuf[MAX_PATH] = {};
+            const DWORD pathLen = GetFullPathNameW(candidates[i].c_str(),
+                MAX_PATH, pathBuf, nullptr);
+            if (pathLen == 0 || pathLen >= MAX_PATH) continue;
+            std::wstring path(pathBuf, pathLen);
+            if (path.size() <= dir.size()) continue;
+            // Префикс каталога проверяем без учёта регистра: окончательный
+            // путь обязан лежать внутри ExeDir.
+            if (CompareStringOrdinal(path.c_str(), (int)dir.size(),
+                dir.c_str(), (int)dir.size(), TRUE) != CSTR_EQUAL) continue;
+            if (firstValid.empty()) firstValid = path;
+            const DWORD attrs = GetFileAttributesW(path.c_str());
+            if (attrs != INVALID_FILE_ATTRIBUTES &&
+                !(attrs & FILE_ATTRIBUTE_DIRECTORY)) {
+                outFull = path;
+                return true;
+            }
         }
-        outFull = path;
-        return true;
+        // Файла нет — пусть ReadAssetText вернёт понятную ошибку открытия.
+        if (!firstValid.empty()) {
+            outFull = firstValid;
+            return true;
+        }
+        return false;
     }
 
     static json MarkdownAssetList(const std::wstring& names,
@@ -854,12 +871,20 @@ namespace Ipc {
     }
 
 
-    static void ReplyMarkdownExtras() {
+    static json BuildMarkdownExtrasJson() {
         json j;
         j["type"] = "MARKDOWN_EXTRAS";
         j["payload"]["css"] = MarkdownAssetList(g_markdownCssFiles, L".css");
         j["payload"]["js"] = MarkdownAssetList(g_markdownJsFiles, L".js");
-        Reply(j);
+        return j;
+    }
+
+    static void ReplyMarkdownExtras() {
+        Reply(BuildMarkdownExtrasJson());
+    }
+
+    std::string BuildMarkdownExtrasMessage() {
+        return BuildMarkdownExtrasJson().dump();
     }
 
     // ---- Tags ----
@@ -1839,6 +1864,12 @@ namespace Ipc {
                     SqlStore::LastError() + L"\n").c_str());
             }
             NativeNoteWindow_Open(g_hMainWnd, id, title);
+            return;
+        }
+        if (type == "OPEN_TAG_SEARCH") {
+            if (!j.contains("payload") || !j["payload"].is_object()) return;
+            const std::wstring tag = U82W(j["payload"].value("tag", std::string{}));
+            NativeNoteWindow_OpenTagSearch(g_hMainWnd, tag);
             return;
         }
         if (type == "PREWARM_NOTE_WINDOW") {

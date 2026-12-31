@@ -657,6 +657,27 @@
     "lng_canvas_list_title": "Canvases",
     "lng_canvas_search_placeholder": "Search canvases",
     "lng_canvas_all": "All canvases",
-    "lng_canvas_nothing_found": "Nothing found"
+    "lng_canvas_nothing_found": "Nothing found",
+    "lng_hashtag_search_done": "Search complete",
+    "lng_hashtag_search_esc_hint": "Esc to close",
+    "lng_hashtag_search_failed": "Search failed",
+    "lng_hashtag_search_fill_hint": "Results appear as notes are read",
+    "lng_hashtag_search_found_count": "Notes found: {count}",
+    "lng_hashtag_search_kicker": "Search notes",
+    "lng_hashtag_search_loading_notes": "Loading notes…",
+    "lng_hashtag_search_mentions": "Mentions: {count}",
+    "lng_hashtag_search_no_matches": "No notes contain #{tag}",
+    "lng_hashtag_search_nothing_yet": "Nothing found yet",
+    "lng_hashtag_search_open_hint": "Click a note to open it in a separate window",
+    "lng_hashtag_search_processed": "Processed {done} of {total}",
+    "lng_hashtag_search_progress_label": "Search progress",
+    "lng_hashtag_search_reading": "Reading: {title}",
+    "lng_hashtag_search_results": "Found notes",
+    "lng_hashtag_search_results_label": "Found notes list",
+    "lng_hashtag_search_running": "Searching notes",
+    "lng_hashtag_search_subtitle": "Notes whose text contains this hashtag",
+    "lng_hashtag_search_title": "Hashtag search",
+    "lng_hashtag_search_unread": "Could not read notes: {count}",
+    "lng_hashtag_search_window_tag": "Search #{tag}"
   }
 }

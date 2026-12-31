@@ -186,6 +186,15 @@ export interface NoteWindowLoadPayload {
     token?: number;
 }
 
+/** PAYLOAD NOTE_RENAME_RESULT: результат переименования из окна заметки. */
+export interface NoteRenameResultPayload {
+    ok: boolean;
+    id: string;
+    title?: string;
+    error?: string;
+    modified?: string;
+}
+
 /** Активность одной заметки в локальной таблице note_activity. */
 export interface NoteActivity {
     id: string;
@@ -353,6 +362,13 @@ export function isNOTE_TEXT(msg: unknown): msg is {type: 'NOTE_TEXT'; payload: N
 export function isNOTE_WINDOW_LOAD(msg: unknown): msg is {type: 'NOTE_WINDOW_LOAD'; payload: NoteWindowLoadPayload} {
     return typeof msg==='object'&&msg!==null&&
         (msg as {type?: string}).type==='NOTE_WINDOW_LOAD'&&
+        typeof (msg as {payload?: {id?: unknown}}).payload?.id==='string';
+}
+
+export function isNOTE_RENAME_RESULT(msg: unknown): msg is {type: 'NOTE_RENAME_RESULT'; payload: NoteRenameResultPayload} {
+    return typeof msg==='object'&&msg!==null&&
+        (msg as {type?: string}).type==='NOTE_RENAME_RESULT'&&
+        typeof (msg as {payload?: {ok?: unknown}}).payload?.ok==='boolean'&&
         typeof (msg as {payload?: {id?: unknown}}).payload?.id==='string';
 }
 

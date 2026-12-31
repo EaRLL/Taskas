@@ -8,6 +8,8 @@ void NativeNoteWindow_Register(HINSTANCE hInst);
 // (освобождение WebView2-контроллеров закрытых окон заметок).
 void NativeNoteWindow_SetHostWindow(HWND hWnd);
 void NativeNoteWindow_Open(HWND parent, const std::wstring& noteId, const std::wstring& noteTitle);
+// Отдельное окно поиска заметок по хештегу (без сохранения и без резерва).
+void NativeNoteWindow_OpenTagSearch(HWND parent, const std::wstring& tag);
 // Скрытое окно для прогрева WebView2: после загрузки UI остаётся в резерве
 // и используется при следующем открытии заметки.
 void NativeNoteWindow_Prewarm(HWND parent, const std::wstring& noteId, const std::wstring& noteTitle);

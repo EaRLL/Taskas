@@ -44,4 +44,8 @@ namespace Ipc {
     void NotifyNotesChanged();
     void NotifyCanvasesChanged();
 
+    // Сериализованное сообщение MARKDOWN_EXTRAS (CSS/JS из настроек).
+    // Нужно окнам заметок: они загружают пользовательские файлы сами.
+    std::string BuildMarkdownExtrasMessage();
+
 } // namespace Ipc

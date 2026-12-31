@@ -364,6 +364,51 @@
     flex-direction: column;
     gap: 2px;
     min-width: 0;
+    flex: 1 1 auto;
+}
+
+.note-title-input {
+    display: block;
+    width: min(100%, 560px);
+    min-width: 0;
+    height: 26px;
+    margin: 0 0 0 -5px;
+    padding: 0 5px;
+    border: 1px solid transparent;
+    border-radius: 6px;
+    background: transparent;
+    color: var(--taskas-text);
+    font-family: var(--taskas-font-display);
+    font-size: 18px;
+    font-weight: 700;
+    line-height: 1.2;
+    text-overflow: ellipsis;
+    outline: none;
+    cursor: text;
+    user-select: text;
+    -webkit-user-select: text;
+    box-sizing: border-box;
+}
+
+.note-title-input:hover:not(:disabled) {
+    border-color: var(--taskas-border);
+}
+
+.note-title-input:focus {
+    border-color: var(--taskas-accent);
+    background: var(--taskas-panel);
+}
+
+.note-title-input.has-error {
+    border-color: var(--taskas-error);
+}
+
+.note-title-input::placeholder {
+    color: var(--taskas-text-muted);
+}
+
+.note-title-input:disabled {
+    opacity: .7;
 }
 
 .note-floating-title {
@@ -382,6 +427,10 @@
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
+}
+
+.note-head-breadcrumb.note-head-error {
+    color: var(--taskas-error);
 }
 
 .note-floating-actions {

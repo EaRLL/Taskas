@@ -12,6 +12,7 @@
 #include "NotesStore.h"
 #include "NoteTextEdit.h"
 #include "SqlStore.h"
+#include "IpcHandlers.h"
 #include "UtfConv.h"
 #include "WebView2.h"
 #include <wrl.h>
@@ -54,6 +55,23 @@ namespace {
         return n;
     }
     constexpr size_t kMaxNoteTextCodePoints = 1048576;
+    constexpr size_t kMaxNoteTitleCodePoints = 255;
+
+    std::wstring TrimWhitespaceW(const std::wstring& s) {
+        const size_t first = s.find_first_not_of(L" \t\r\n");
+        if (first == std::wstring::npos) return L"";
+        const size_t last = s.find_last_not_of(L" \t\r\n");
+        return s.substr(first, last - first + 1);
+    }
+
+    long long NoteNowUnixMs() {
+        FILETIME ft{};
+        GetSystemTimeAsFileTime(&ft);
+        ULARGE_INTEGER u{};
+        u.LowPart = ft.dwLowDateTime;
+        u.HighPart = ft.dwHighDateTime;
+        return (long long)((u.QuadPart - 116444736000000000ULL) / 10000ULL);
+    }
 
     const wchar_t* kNoteClass = L"NativeNoteWindowClass";
     const int RESIZE_BORDER = 6; // Отступ WebView2 от краёв для ресайза
@@ -88,6 +106,10 @@ namespace {
         // Токен последнего NOTE_WINDOW_LOAD: NOTE_UI_READY с чужим id или
         // токеном игнорируется, чтобы старый DOM не был показан под новым id.
         unsigned long long loadToken = 0;
+        // Окно поиска по хештегу: отдельный режим того же WebView-окна,
+        // без заметки, автосохранения и переиспользования из резерва.
+        bool tagSearch = false;
+        std::wstring tag;
     };
 
     // Владелец состояний окон: shared_ptr живёт, пока им пользуются
@@ -205,21 +227,28 @@ namespace {
         return out;
     }
 
-    std::string BuildFullHtml(const std::wstring& noteId, const std::wstring& noteTitle,
-        std::wstring& outError) {
+    std::string BuildBootScript(const NoteState& st) {
+        if (st.tagSearch) {
+            return "window.__taskas_tag = '" +
+                EscapeJsSingleQuoted(W2U8(st.tag)) + "';";
+        }
+        return "window.__taskas_note_id = '" +
+            EscapeJsSingleQuoted(W2U8(st.id)) + "';";
+    }
+
+    std::string BuildFullHtml(const NoteState& st, std::wstring& outError) {
         UiHtml::Options opt;
         opt.indexHtmlPath = AppPaths::ExeDir() + L"ui\\index.html";
 
         // CSS темы: единый CSS-файл, тот же, что и для главного окна.
         opt.themeCss = ThemeStore::CurrentCss();
 
-        // id приходит из UI: экранируем для JS-строки, чтобы через него
-        // нельзя было внедрить код в WebView2 (доступ к chrome.webview).
-        opt.preBodyScript = "window.__taskas_note_id = '" +
-            EscapeJsSingleQuoted(W2U8(noteId)) + "';";
+        // id заметки или тег поиска приходит из UI: экранируем для JS-строки,
+        // чтобы через него нельзя было внедрить код в WebView2.
+        opt.preBodyScript = BuildBootScript(st);
 
         // title приходит из UI — экранируем как HTML-текст.
-        opt.htmlTitleUtf8 = EscapeHtml(W2U8(noteTitle));
+        opt.htmlTitleUtf8 = EscapeHtml(W2U8(st.title));
 
         std::string html;
         if (!UiHtml::Build(opt, html, outError)) {
@@ -234,7 +263,7 @@ namespace {
     void NavigateNoteFallback(const std::shared_ptr<NoteState>& sp) {
         if (!sp || !sp->alive.load() || !sp->webview) return;
         std::wstring buildErr;
-        std::string html = BuildFullHtml(sp->id, sp->title, buildErr);
+        std::string html = BuildFullHtml(*sp, buildErr);
         std::wstring htmlW;
         if (html.empty()) {
             // Вместо пустого окна — понятное сообщение.
@@ -277,8 +306,7 @@ namespace {
             outError = L"SetVirtualHostNameToFolderMapping failed";
             return false;
         }
-        const std::string script = "window.__taskas_note_id = '" +
-            EscapeJsSingleQuoted(W2U8(sp->id)) + "';";
+        const std::string script = BuildBootScript(*sp);
         const std::wstring scriptW = Utf8ToW(script);
         const HRESULT scriptHr = sp->webview->AddScriptToExecuteOnDocumentCreated(
             scriptW.c_str(),
@@ -423,6 +451,12 @@ namespace {
             PostWindowState(st);
             return S_OK;
         }
+        if (st->tagSearch && (type == "NOTE_UI_READY" ||
+            type == "NOTE_FLUSH_RESULT" || type == "NOTE_SCROLL" ||
+            type == "SAVE_NOTE_TEXT" || type == "RENAME_NOTE")) {
+            // Окно поиска только читает заметки и открывает их.
+            return S_OK;
+        }
         if (type == "NOTE_UI_READY") {
             if (!st || !j.contains("payload") || !j["payload"].is_object())
                 return S_OK;
@@ -464,14 +498,27 @@ namespace {
         }
 
         if (type == "GET_NOTE_TEXT") {
+            // Обычное окно читает только свою заметку; окно поиска — любую
+            // заметку по id из запроса.
+            std::wstring targetId = st->id;
+            if (st->tagSearch) {
+                targetId.clear();
+                if (j.contains("payload") && j["payload"].is_object() &&
+                    j["payload"].contains("id") && j["payload"]["id"].is_string()) {
+                    targetId = U82W(j["payload"]["id"].get<std::string>());
+                }
+                if (!targetId.empty() && !NotesStore_IsValidId(targetId)) {
+                    targetId.clear();
+                }
+            }
             std::wstring text;
-            const bool hasText=NotesStore_GetLocalText(st->id, text);
+            const bool hasText=NotesStore_GetLocalText(targetId, text);
             std::wstring modified;
             std::wstring folderId;
             std::wstring title;
             bool found=false;
             for (const auto& n : g_notes) {
-                if (n.id == st->id) {
+                if (n.id == targetId) {
                     found=true;
                     title=n.title;
                     modified = n.modified;
@@ -481,7 +528,7 @@ namespace {
             }
             json reply;
             reply["type"] = "NOTE_TEXT";
-            reply["payload"]["id"] = W2U8(st->id);
+            reply["payload"]["id"] = W2U8(targetId);
             reply["payload"]["text"] = W2U8(text);
             // Окно заметки получает заголовок сразу, не дожидаясь полного GET_NOTES.
             if (!title.empty()) reply["payload"]["title"] = W2U8(title);
@@ -495,7 +542,7 @@ namespace {
             int scrollPos = 0;
             int scrollMax = 0;
             NoteActivityInfo activity;
-            if (SqlStore::NoteActivity_Get(st->id, activity)) {
+            if (!st->tagSearch && SqlStore::NoteActivity_Get(targetId, activity)) {
                 scrollPos = activity.scrollPos;
                 scrollMax = activity.scrollMax;
             }
@@ -672,10 +719,109 @@ namespace {
             }
             return S_OK;
         }
+        if (type == "RENAME_NOTE") {
+            std::wstring id;
+            auto replyError = [&](const std::wstring& message) -> HRESULT {
+                json err;
+                err["type"] = "NOTE_RENAME_RESULT";
+                err["payload"]["ok"] = false;
+                err["payload"]["id"] = W2U8(id);
+                err["payload"]["error"] = W2U8(message);
+                PostJson(st, err);
+                return S_OK;
+            };
+            if (!j.contains("payload") || !j["payload"].is_object())
+                return replyError(Tr(L"lng_failed_save_note"));
+            id = U82W(j["payload"].value("id", std::string{}));
+            std::wstring title = TrimWhitespaceW(
+                U82W(j["payload"].value("title", std::string{})));
+            if (id.empty() || !NotesStore_IsValidId(id))
+                return replyError(Tr(L"lng_invalid_note_id_2"));
+            if (title.empty())
+                return replyError(Tr(L"lng_name_cannot_empty"));
+            if (CodePointCountW(title) > kMaxNoteTitleCodePoints)
+                return replyError(Tr(L"lng_failed_save_note"));
+
+            Note* cur = nullptr;
+            for (auto& n : g_notes) {
+                if (n.id == id) { cur = &n; break; }
+            }
+            if (!cur) return replyError(Tr(L"lng_failed_save_note"));
+
+            if (cur->title == title) {
+                if (id == st->id) {
+                    st->title = cur->title;
+                    if (st->hwnd) SetWindowTextW(st->hwnd, st->title.c_str());
+                }
+                json reply;
+                reply["type"] = "NOTE_RENAME_RESULT";
+                reply["payload"]["ok"] = true;
+                reply["payload"]["id"] = W2U8(id);
+                reply["payload"]["title"] = W2U8(cur->title);
+                reply["payload"]["modified"] = W2U8(cur->modified);
+                reply["payload"]["unchanged"] = true;
+                PostJson(st, reply);
+                return S_OK;
+            }
+
+            NoteTextEdit::Backup backup;
+            backup.existed = true;
+            backup.note = *cur;
+            const std::wstring nowTs = NotesStore_MakeId();
+            cur->title = title;
+            cur->modified = nowTs;
+            const bool saved = NotesStore_SaveLocalRaw(g_notes, g_noteFolders,
+                g_deletedNotes, g_deletedNoteFolders, nowTs);
+            if (!saved) {
+                NoteTextEdit::Restore(*cur, backup);
+                return replyError(Tr(L"lng_failed_save_note"));
+            }
+
+            ServerSync::MarkNoteMetaDirty(id);
+            const bool cloudPending = (g_syncMode.load() == SyncMode::Server) &&
+                ServerSync::IsConfigured();
+            if (cloudPending && g_hMainWnd && IsWindow(g_hMainWnd)) {
+                PostMessage(g_hMainWnd, WM_APP_NOTES_SYNC_AFTER_SAVE, 0, 0);
+            }
+            if (id == st->id) {
+                st->title = title;
+                if (st->hwnd) SetWindowTextW(st->hwnd, st->title.c_str());
+            }
+            Ipc::NotifyNotesChanged();
+
+            json reply;
+            reply["type"] = "NOTE_RENAME_RESULT";
+            reply["payload"]["ok"] = true;
+            reply["payload"]["id"] = W2U8(id);
+            reply["payload"]["title"] = W2U8(title);
+            reply["payload"]["modified"] = W2U8(nowTs);
+            reply["payload"]["cloudPending"] = cloudPending;
+            PostJson(st, reply);
+            return S_OK;
+        }
+        if (type == "OPEN_NOTE_WINDOW") {
+            // Переход по [[ссылке]] из пользовательского Markdown-расширения.
+            if (!j.contains("payload") || !j["payload"].is_object()) return S_OK;
+            std::wstring id = U82W(j["payload"].value("id", std::string{}));
+            std::wstring title = U82W(j["payload"].value("title", std::string{}));
+            if (id.empty() || !NotesStore_IsValidId(id)) return S_OK;
+            if (!SqlStore::NoteActivity_RecordOpen(id, NoteNowUnixMs())) {
+                OutputDebugStringW((L"[NativeNote] note_activity open failed: " +
+                    SqlStore::LastError() + L"\n").c_str());
+            }
+            NativeNoteWindow_Open(g_hMainWnd, id, title);
+            return S_OK;
+        }
+        if (type == "OPEN_TAG_SEARCH") {
+            if (!j.contains("payload") || !j["payload"].is_object()) return S_OK;
+            const std::wstring tag = U82W(j["payload"].value("tag", std::string{}));
+            NativeNoteWindow_OpenTagSearch(g_hMainWnd, tag);
+            return S_OK;
+        }
         if (type == "GET_NOTES") {
             std::vector<Note> notes;
             std::wstring ts;
-            NotesStore_LoadLocalRaw(notes, ts);
+            const bool loaded = NotesStore_LoadLocalRaw(notes, ts);
             json arr = json::array();
             for (auto& n : notes) {
                 json item;
@@ -687,6 +833,7 @@ namespace {
             json reply;
             reply["type"] = "NOTES";
             reply["payload"]["notes"] = arr;
+            if (!loaded) reply["payload"]["error"] = W2U8(Tr(L"lng_failed_load_notes"));
             PostJson(st, reply);
             return S_OK;
         }
@@ -700,11 +847,18 @@ namespace {
             json reply;
             reply["type"] = "SETTINGS";
             reply["payload"]["system"] = json::object();
-            reply["payload"]["markdown"] = json::object();
+            reply["payload"]["markdown"]["CssFiles"] = W2U8(g_markdownCssFiles);
+            reply["payload"]["markdown"]["JsFiles"] = W2U8(g_markdownJsFiles);
+            reply["payload"]["markdown"]["JsEnabled"] = g_markdownJsEnabled;
             reply["payload"]["themes"] = json::object();
             reply["payload"]["colors"] = colors;
             reply["payload"]["css"] = ThemeStore::CurrentCss();
             reply["payload"]["language"] = BuildLanguageJson();
+            PostJson(st, reply);
+            return S_OK;
+        }
+        if (type == "GET_MARKDOWN_EXTRAS") {
+            json reply = json::parse(Ipc::BuildMarkdownExtrasMessage());
             PostJson(st, reply);
             return S_OK;
         }
@@ -935,25 +1089,20 @@ namespace {
         SetWindowPos(hwnd, nullptr, x, y, 0, 0, SWP_NOSIZE | SWP_NOZORDER);
     }
 
-    HWND CreateNoteWindow(HWND parent, const std::wstring& noteId,
-        const std::wstring& noteTitle, bool show)
+    HWND CreateNoteWindowFromState(HWND parent, NoteState* st,
+        int width, int height, bool show)
     {
         HINSTANCE hInst = parent
             ? (HINSTANCE)GetWindowLongPtr(parent, GWLP_HINSTANCE)
             : nullptr;
         if (!hInst) hInst = GetModuleHandle(nullptr);
 
-        NoteState* st = new NoteState();
-        st->id = noteId;
-        st->title = noteTitle.empty() ? noteId : noteTitle;
-        st->prewarm = !show;
-
         const DWORD style = WS_POPUP | WS_THICKFRAME | WS_MINIMIZEBOX |
             WS_MAXIMIZEBOX | WS_CLIPCHILDREN;
         HWND hwnd = CreateWindowExW(
             WS_EX_APPWINDOW, kNoteClass, st->title.c_str(),
             style,
-            CW_USEDEFAULT, CW_USEDEFAULT, 920, 580,
+            CW_USEDEFAULT, CW_USEDEFAULT, width, height,
             nullptr, nullptr, hInst, st);
         if (!hwnd) {
             // WM_CREATE не выполнялся — shared_ptr не создан, владеем вручную.
@@ -982,6 +1131,26 @@ namespace {
         return hwnd;
     }
 
+    HWND CreateNoteWindow(HWND parent, const std::wstring& noteId,
+        const std::wstring& noteTitle, bool show)
+    {
+        NoteState* st = new NoteState();
+        st->id = noteId;
+        st->title = noteTitle.empty() ? noteId : noteTitle;
+        st->prewarm = !show;
+        return CreateNoteWindowFromState(parent, st, 920, 580, show);
+    }
+
+    HWND CreateTagSearchWindow(HWND parent, const std::wstring& tag) {
+        NoteState* st = new NoteState();
+        st->tagSearch = true;
+        st->tag = tag;
+        st->title = Lang_Format(Tr(L"lng_hashtag_search_window_tag"),
+            {{L"tag", tag}});
+        // Ширина как у окна заметки: список результатов читается удобнее.
+        return CreateNoteWindowFromState(parent, st, 900, 620, true);
+    }
+
     LRESULT CALLBACK NoteWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
         NoteState* st = (NoteState*)GetWindowLongPtr(hwnd, GWLP_USERDATA);
         switch (msg) {
@@ -999,8 +1168,14 @@ namespace {
         }
         case WM_GETMINMAXINFO: {
             MINMAXINFO* mmi = (MINMAXINFO*)lParam;
-            mmi->ptMinTrackSize.x = 900;
-            mmi->ptMinTrackSize.y = 560;
+            if (st && st->tagSearch) {
+                mmi->ptMinTrackSize.x = 600;
+                mmi->ptMinTrackSize.y = 520;
+            }
+            else {
+                mmi->ptMinTrackSize.x = 900;
+                mmi->ptMinTrackSize.y = 560;
+            }
             return 0;
         }
         case WM_APP_NOTE_THEME_CHANGED: {
@@ -1165,6 +1340,12 @@ namespace {
             DestroyWindow(hwnd);
             return 0;
         case WM_CLOSE:
+            // Окно поиска ничего не сохраняет и не паркуется в резерв.
+            if (st && st->tagSearch) {
+                KillTimer(hwnd, kNoteFlushTimerId);
+                DestroyWindow(hwnd);
+                return 0;
+            }
             // UI при закрытии отправляет SAVE_NOTE_TEXT и сразу зовёт
             // window.close(). Сообщение доставляется асинхронно, поэтому
             // мгновенный DestroyWindow терял хвост правок. Просим UI
@@ -1297,7 +1478,7 @@ int NativeNoteWindow_CloseAll(bool force) {
         ++closing;
         const bool hidden = !IsWindowVisible(hwnd) ||
             (s && (s->parked || s->prewarm));
-        if (force || hidden) {
+        if (force || hidden || (s && s->tagSearch)) {
             PostMessage(hwnd, WM_APP_NOTE_DISCARD_CLOSE, 0, 0);
         }
         else {
@@ -1329,12 +1510,21 @@ void NativeNoteWindow_BroadcastLangChanged() {
 
 void NativeNoteWindow_Open(HWND parent, const std::wstring& noteId, const std::wstring& noteTitle) {
     if (g_noteShutdown) return;
+    // Заголовок из памяти — источник истины: список в главном окне мог ещё
+    // не получить NOTES_UPDATED после переименования.
+    std::wstring effectiveTitle = noteTitle.empty() ? noteId : noteTitle;
+    for (const auto& n : g_notes) {
+        if (n.id == noteId && !n.title.empty()) {
+            effectiveTitle = n.title;
+            break;
+        }
+    }
 
     for (auto it = g_openWindows.begin(); it != g_openWindows.end(); ) {
         if (!IsWindow(*it)) it = g_openWindows.erase(it);
         else {
             NoteState* s = (NoteState*)GetWindowLongPtr(*it, GWLP_USERDATA);
-            if (s && !s->parked && !s->prewarm && s->id == noteId) {
+            if (s && !s->tagSearch && !s->parked && !s->prewarm && s->id == noteId) {
                 if (IsIconic(*it)) ShowWindow(*it, SW_RESTORE);
                 SetForegroundWindow(*it);
                 return;
@@ -1350,7 +1540,7 @@ void NativeNoteWindow_Open(HWND parent, const std::wstring& noteId, const std::w
             g_parkedNote = nullptr;
             ps->parked = false;
             ps->id = noteId;
-            ps->title = noteTitle.empty() ? noteId : noteTitle;
+            ps->title = effectiveTitle;
             ps->closePending = false;
             ps->revealPending = true;
             ps->pageReady = false;
@@ -1372,7 +1562,39 @@ void NativeNoteWindow_Open(HWND parent, const std::wstring& noteId, const std::w
         g_parkedNote = nullptr;
     }
 
-    CreateNoteWindow(parent, noteId, noteTitle, true);
+    CreateNoteWindow(parent, noteId, effectiveTitle, true);
+}
+
+void NativeNoteWindow_OpenTagSearch(HWND parent, const std::wstring& rawTag) {
+    if (g_noteShutdown) return;
+    std::wstring tag = TrimWhitespaceW(rawTag);
+    while (!tag.empty() && tag[0] == L'#') tag.erase(0, 1);
+    tag = TrimWhitespaceW(tag);
+    if (tag.empty() || CodePointCountW(tag) > 100) return;
+    for (wchar_t ch : tag) {
+        // Хештег не содержит пробелов и управляющих символов; это также
+        // защищает заголовок окна и JS-строку с именем хештега.
+        if (ch <= 0x20 || ch == 0x7F || ch == 0x2028 || ch == 0x2029) return;
+    }
+
+    for (auto it = g_openWindows.begin(); it != g_openWindows.end(); ) {
+        if (!IsWindow(*it)) {
+            it = g_openWindows.erase(it);
+            continue;
+        }
+        NoteState* s = (NoteState*)GetWindowLongPtr(*it, GWLP_USERDATA);
+        if (s && s->tagSearch &&
+            CompareStringOrdinal(s->tag.c_str(), (int)s->tag.size(),
+                tag.c_str(), (int)tag.size(), TRUE) == CSTR_EQUAL) {
+            if (IsIconic(*it)) ShowWindow(*it, SW_RESTORE);
+            else ShowWindow(*it, SW_SHOW);
+            SetForegroundWindow(*it);
+            return;
+        }
+        ++it;
+    }
+
+    CreateTagSearchWindow(parent, tag);
 }
 
 void NativeNoteWindow_Prewarm(HWND parent, const std::wstring& noteId, const std::wstring& noteTitle) {

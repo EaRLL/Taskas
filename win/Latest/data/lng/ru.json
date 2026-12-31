@@ -657,6 +657,27 @@
     "lng_canvas_list_title": "Холсты",
     "lng_canvas_search_placeholder": "Поиск по холстам",
     "lng_canvas_all": "Все холсты",
-    "lng_canvas_nothing_found": "Ничего не найдено"
+    "lng_canvas_nothing_found": "Ничего не найдено",
+    "lng_hashtag_search_done": "Поиск завершён",
+    "lng_hashtag_search_esc_hint": "Esc — закрыть окно",
+    "lng_hashtag_search_failed": "Не удалось выполнить поиск",
+    "lng_hashtag_search_fill_hint": "Список пополняется по мере чтения заметок",
+    "lng_hashtag_search_found_count": "Найдено заметок: {count}",
+    "lng_hashtag_search_kicker": "Поиск по заметкам",
+    "lng_hashtag_search_loading_notes": "Загружаем список заметок…",
+    "lng_hashtag_search_mentions": "Упоминаний: {count}",
+    "lng_hashtag_search_no_matches": "В заметках нет хештега #{tag}",
+    "lng_hashtag_search_nothing_yet": "Пока ничего не найдено",
+    "lng_hashtag_search_open_hint": "Нажмите на заметку, чтобы открыть её в отдельном окне",
+    "lng_hashtag_search_processed": "Обработано {done} из {total}",
+    "lng_hashtag_search_progress_label": "Ход поиска",
+    "lng_hashtag_search_reading": "Сейчас читаем: {title}",
+    "lng_hashtag_search_results": "Найденные заметки",
+    "lng_hashtag_search_results_label": "Список найденных заметок",
+    "lng_hashtag_search_running": "Идёт поиск по заметкам",
+    "lng_hashtag_search_subtitle": "Заметки, в тексте которых встречается этот хештег",
+    "lng_hashtag_search_title": "Поиск по хештегу",
+    "lng_hashtag_search_unread": "Не удалось прочитать заметок: {count}",
+    "lng_hashtag_search_window_tag": "Поиск #{tag}"
   }
 }
